@@ -5,8 +5,25 @@ using Phew.Infrastructure.Data;
 
 namespace Phew.Infrastructure.Services;
 
+public sealed record DeletedTodoItemSnapshot(
+    int OriginalItemId,
+    int TodoListId,
+    string Title,
+    string? Notes,
+    bool IsCompleted,
+    DateTimeOffset? CompletedAt,
+    int SortOrder,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    long RestoreGeneration);
+
 public class TodoService
 {
+    public const string ActiveDuplicateListNameMessage = "Det finns redan en lista med det namnet.";
+    public const string ArchivedDuplicateListNameMessage = "Det finns redan en arkiverad lista med det namnet.";
+    public const string ListEditConflictMessage = "Listan har ändrats på en annan enhet. Läs in den senaste versionen innan du sparar igen.";
+    public const string ItemEditConflictMessage = "Uppgiften har ändrats på en annan enhet. Läs in den senaste versionen innan du sparar igen.";
+
     private static readonly SemaphoreSlim WriteLock = new(1, 1);
 
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
@@ -25,6 +42,23 @@ public class TodoService
 
     public TodoNotifier Notifier => _notifier;
     public long CurrentVersion => _notifier.Version;
+    public long CurrentRestoreGeneration => _notifier.RestoreGeneration;
+
+    internal static Task AcquireWriteLockAsync(CancellationToken cancellationToken = default) =>
+        WriteLock.WaitAsync(cancellationToken);
+
+    internal static void ReleaseWriteLock() =>
+        WriteLock.Release();
+
+    public static bool AreListNamesEquivalent(string? nameA, string? nameB)
+    {
+        if (string.IsNullOrWhiteSpace(nameA) || string.IsNullOrWhiteSpace(nameB))
+        {
+            return false;
+        }
+
+        return string.Equals(nameA.Trim(), nameB.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
 
     public event Action<long>? OnChanged
     {
@@ -74,13 +108,20 @@ public class TodoService
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-            var now = _timeProvider.GetUtcNow();
+            var existingLists = await db.TodoLists
+                .OrderBy(l => l.IsArchived)
+                .ThenBy(l => l.IsArchived ? 0 : l.SortOrder)
+                .ThenBy(l => l.Id)
+                .ToListAsync(cancellationToken);
 
-            var activeLists = await db.TodoLists
+            EnsureUniqueListName(existingLists, normalizedName, excludeListId: null);
+
+            var now = _timeProvider.GetUtcNow();
+            var activeLists = existingLists
                 .Where(l => !l.IsArchived)
                 .OrderBy(l => l.SortOrder)
                 .ThenBy(l => l.Id)
-                .ToListAsync(cancellationToken);
+                .ToList();
 
             var list = new TodoList
             {
@@ -105,7 +146,17 @@ public class TodoService
         }
     }
 
-    public async Task<TodoList> RenameListAsync(int listId, string name, CancellationToken cancellationToken = default)
+    public Task<TodoList> RenameListAsync(
+        int listId,
+        string name,
+        CancellationToken cancellationToken = default) =>
+        RenameListAsync(listId, name, expectedOriginalName: null, cancellationToken);
+
+    public async Task<TodoList> RenameListAsync(
+        int listId,
+        string name,
+        string? expectedOriginalName,
+        CancellationToken cancellationToken = default)
     {
         var normalizedName = NormalizeListName(name);
 
@@ -113,12 +164,27 @@ public class TodoService
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-            var list = await db.TodoLists
+            var allLists = await db.TodoLists
                 .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
-                .FirstOrDefaultAsync(l => l.Id == listId, cancellationToken)
+                .ToListAsync(cancellationToken);
+
+            var list = allLists.FirstOrDefault(l => l.Id == listId)
                 ?? throw new KeyNotFoundException($"Att göra-lista med ID {listId} hittades inte.");
 
             EnsureListIsWritable(list);
+
+            if (expectedOriginalName != null &&
+                !string.Equals(list.Name, expectedOriginalName, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(ListEditConflictMessage);
+            }
+
+            EnsureUniqueListName(allLists, normalizedName, excludeListId: listId);
+
+            if (string.Equals(list.Name, normalizedName, StringComparison.Ordinal))
+            {
+                return list;
+            }
 
             list.Name = normalizedName;
             list.UpdatedAt = _timeProvider.GetUtcNow();
@@ -224,21 +290,27 @@ public class TodoService
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-            var list = await db.TodoLists
+            var allLists = await db.TodoLists
                 .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
-                .FirstOrDefaultAsync(l => l.Id == listId, cancellationToken)
+                .ToListAsync(cancellationToken);
+
+            var list = allLists.FirstOrDefault(l => l.Id == listId)
                 ?? throw new KeyNotFoundException($"Att göra-lista med ID {listId} hittades inte.");
 
             if (!list.IsArchived)
                 return list;
 
-            var activeLists = await db.TodoLists
+            var normalizedName = NormalizeListName(list.Name);
+            EnsureUniqueListName(allLists, normalizedName, excludeListId: listId);
+
+            var activeLists = allLists
                 .Where(l => !l.IsArchived)
                 .OrderBy(l => l.SortOrder)
                 .ThenBy(l => l.Id)
-                .ToListAsync(cancellationToken);
+                .ToList();
 
             var now = _timeProvider.GetUtcNow();
+            list.Name = normalizedName;
             list.IsArchived = false;
             list.ArchivedAt = null;
             list.UpdatedAt = now;
@@ -347,14 +419,48 @@ public class TodoService
         }
     }
 
-    public async Task<TodoItem> UpdateItemAsync(
+    public Task<TodoItem> UpdateItemAsync(
         int itemId,
         string title,
         string? notes = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        UpdateItemAsync(
+            itemId,
+            title,
+            notes,
+            expectedOriginalTitle: null,
+            expectedOriginalNotes: null,
+            verifyOriginalValues: false,
+            cancellationToken);
+
+    public Task<TodoItem> UpdateItemAsync(
+        int itemId,
+        string title,
+        string? notes,
+        string expectedOriginalTitle,
+        string? expectedOriginalNotes,
+        CancellationToken cancellationToken = default) =>
+        UpdateItemAsync(
+            itemId,
+            title,
+            notes,
+            expectedOriginalTitle,
+            expectedOriginalNotes,
+            verifyOriginalValues: true,
+            cancellationToken);
+
+    private async Task<TodoItem> UpdateItemAsync(
+        int itemId,
+        string title,
+        string? notes,
+        string? expectedOriginalTitle,
+        string? expectedOriginalNotes,
+        bool verifyOriginalValues,
+        CancellationToken cancellationToken)
     {
         var normalizedTitle = NormalizeItemTitle(title);
         var normalizedNotes = NormalizeItemNotes(notes);
+        var normalizedExpectedNotes = verifyOriginalValues ? NormalizeItemNotes(expectedOriginalNotes) : null;
 
         await WriteLock.WaitAsync(cancellationToken);
         try
@@ -366,6 +472,22 @@ public class TodoService
                 ?? throw new KeyNotFoundException($"Uppgift med ID {itemId} hittades inte.");
 
             EnsureListIsWritable(item.TodoList);
+
+            if (verifyOriginalValues)
+            {
+                var currentNormalizedNotes = NormalizeItemNotes(item.Notes);
+                if (!string.Equals(item.Title, expectedOriginalTitle, StringComparison.Ordinal) ||
+                    !string.Equals(currentNormalizedNotes, normalizedExpectedNotes, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(ItemEditConflictMessage);
+                }
+            }
+
+            if (string.Equals(item.Title, normalizedTitle, StringComparison.Ordinal) &&
+                string.Equals(item.Notes, normalizedNotes, StringComparison.Ordinal))
+            {
+                return item;
+            }
 
             var now = _timeProvider.GetUtcNow();
             item.Title = normalizedTitle;
@@ -479,6 +601,14 @@ public class TodoService
 
     public async Task<bool> DeleteItemAsync(int itemId, CancellationToken cancellationToken = default)
     {
+        var snapshot = await DeleteItemWithSnapshotAsync(itemId, cancellationToken);
+        return snapshot != null;
+    }
+
+    public async Task<DeletedTodoItemSnapshot?> DeleteItemWithSnapshotAsync(
+        int itemId,
+        CancellationToken cancellationToken = default)
+    {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
@@ -489,9 +619,21 @@ public class TodoService
                 .FirstOrDefaultAsync(i => i.Id == itemId, cancellationToken);
 
             if (item == null)
-                return false;
+                return null;
 
             EnsureListIsWritable(item.TodoList);
+
+            var snapshot = new DeletedTodoItemSnapshot(
+                OriginalItemId: item.Id,
+                TodoListId: item.TodoListId,
+                Title: item.Title,
+                Notes: item.Notes,
+                IsCompleted: item.IsCompleted,
+                CompletedAt: item.CompletedAt,
+                SortOrder: item.SortOrder,
+                CreatedAt: item.CreatedAt,
+                UpdatedAt: item.UpdatedAt,
+                RestoreGeneration: _notifier.RestoreGeneration);
 
             var remaining = item.TodoList.Items
                 .Where(i => i.Id != itemId)
@@ -505,7 +647,7 @@ public class TodoService
 
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
-            return true;
+            return snapshot;
         }
         finally
         {
@@ -513,8 +655,96 @@ public class TodoService
         }
     }
 
-    public async Task<int> ClearCompletedItemsAsync(int listId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Restores a previously deleted task from an immutable snapshot (Undo delete).
+    /// Assigns a new database identity so that concurrent insertions or SQLite identity reuse
+    /// can never collide with or overwrite another task, and verifies <see cref="TodoNotifier.RestoreGeneration"/>
+    /// so snapshots captured prior to a replace-all backup restore are rejected safely.
+    /// </summary>
+    public async Task<TodoItem?> RestoreDeletedItemAsync(
+        DeletedTodoItemSnapshot snapshot,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var normalizedTitle = NormalizeItemTitle(snapshot.Title);
+        var normalizedNotes = NormalizeItemNotes(snapshot.Notes);
+
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (snapshot.RestoreGeneration != _notifier.RestoreGeneration)
+            {
+                return null;
+            }
+
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var list = await db.TodoLists
+                .Include(l => l.Items)
+                .FirstOrDefaultAsync(l => l.Id == snapshot.TodoListId, cancellationToken);
+
+            if (list == null)
+            {
+                return null;
+            }
+
+            EnsureListIsWritable(list);
+
+            var now = _timeProvider.GetUtcNow();
+            var orderedItems = list.Items
+                .OrderBy(i => i.SortOrder)
+                .ThenBy(i => i.Id)
+                .ToList();
+
+            var restoredItem = new TodoItem
+            {
+                TodoListId = list.Id,
+                Title = normalizedTitle,
+                Notes = normalizedNotes,
+                IsCompleted = snapshot.IsCompleted,
+                CompletedAt = snapshot.IsCompleted ? (snapshot.CompletedAt ?? now) : null,
+                CreatedAt = snapshot.CreatedAt != default ? snapshot.CreatedAt : now,
+                UpdatedAt = now
+            };
+
+            var desiredIndex = snapshot.SortOrder > 0
+                ? Math.Clamp(snapshot.SortOrder - 1, 0, orderedItems.Count)
+                : orderedItems.Count;
+
+            orderedItems.Insert(desiredIndex, restoredItem);
+            NormalizeItemSortOrders(orderedItems);
+            list.Items.Add(restoredItem);
+            list.UpdatedAt = now;
+
+            await db.SaveChangesAsync(cancellationToken);
+            _notifier.NotifyChanged();
+            return restoredItem;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public Task<int> ClearCompletedItemsAsync(
+        int listId,
+        CancellationToken cancellationToken = default) =>
+        ClearCompletedItemsAsync(listId, confirmedItemIds: null, cancellationToken);
+
+    public async Task<int> ClearCompletedItemsAsync(
+        int listId,
+        IReadOnlyCollection<int>? confirmedItemIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (confirmedItemIds != null && confirmedItemIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var confirmedSet = confirmedItemIds != null
+            ? new HashSet<int>(confirmedItemIds)
+            : null;
+
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
@@ -526,28 +756,55 @@ public class TodoService
 
             EnsureListIsWritable(list);
 
-            var completed = list.Items.Where(i => i.IsCompleted).ToList();
-            if (completed.Count == 0)
+            var toDelete = list.Items
+                .Where(i => i.IsCompleted && (confirmedSet == null || confirmedSet.Contains(i.Id)))
+                .ToList();
+
+            if (toDelete.Count == 0)
                 return 0;
 
+            var deletedIds = toDelete.Select(i => i.Id).ToHashSet();
             var remaining = list.Items
-                .Where(i => !i.IsCompleted)
+                .Where(i => !deletedIds.Contains(i.Id))
                 .OrderBy(i => i.SortOrder)
                 .ThenBy(i => i.Id)
                 .ToList();
 
             list.UpdatedAt = _timeProvider.GetUtcNow();
-            db.TodoItems.RemoveRange(completed);
+            db.TodoItems.RemoveRange(toDelete);
             NormalizeItemSortOrders(remaining);
 
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
-            return completed.Count;
+            return toDelete.Count;
         }
         finally
         {
             WriteLock.Release();
         }
+    }
+
+    private static void EnsureUniqueListName(
+        IEnumerable<TodoList> existingLists,
+        string normalizedName,
+        int? excludeListId)
+    {
+        var conflicts = existingLists
+            .Where(l => (!excludeListId.HasValue || l.Id != excludeListId.Value) &&
+                        AreListNamesEquivalent(l.Name, normalizedName))
+            .ToList();
+
+        if (conflicts.Count == 0)
+        {
+            return;
+        }
+
+        if (conflicts.Any(l => !l.IsArchived))
+        {
+            throw new InvalidOperationException(ActiveDuplicateListNameMessage);
+        }
+
+        throw new InvalidOperationException(ArchivedDuplicateListNameMessage);
     }
 
     private static void EnsureListIsWritable(TodoList list)
@@ -574,7 +831,7 @@ public class TodoService
         }
     }
 
-    private static string NormalizeListName(string name)
+    public static string NormalizeListName(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Ange ett namn på listan.", nameof(name));
@@ -586,7 +843,7 @@ public class TodoService
         return trimmed;
     }
 
-    private static string NormalizeItemTitle(string title)
+    public static string NormalizeItemTitle(string title)
     {
         if (string.IsNullOrWhiteSpace(title))
             throw new ArgumentException("Ange en titel på uppgiften.", nameof(title));
@@ -598,7 +855,7 @@ public class TodoService
         return trimmed;
     }
 
-    private static string? NormalizeItemNotes(string? notes)
+    public static string? NormalizeItemNotes(string? notes)
     {
         if (string.IsNullOrWhiteSpace(notes))
             return null;

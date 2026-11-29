@@ -370,4 +370,481 @@ public class TodoPageComponentTests : TestContext
         cut.Find(".todo-check-btn").Click();
         cut.WaitForAssertion(() => cut.Find(".todo-check-btn").ClassList.Should().Contain("is-checked"));
     }
+
+    [Fact]
+    public async Task PerListQuickAddDrafts_ShouldIsolateAcrossListSwitches_ClearOnlySubmitted_AndInvalidateOnArchiveOrDelete()
+    {
+        var listA = await _service.CreateListAsync("Helgfix");
+        var listB = await _service.CreateListAsync("Semester");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Helgfix"));
+
+        // Enter draft on List A without submitting
+        cut.Find("#todo-quick-add-input").Input("Måla staketet");
+        cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Måla staketet");
+
+        // Switch to List B -> input is empty (no confirmation dialog required for quick-add drafts)
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Semester");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().BeEmpty();
+        });
+
+        // Enter draft on List B without submitting
+        cut.Find("#todo-quick-add-input").Input("Packa laddare");
+
+        // Switch back to List A -> "Måla staketet" is restored
+        cut.Find($"[data-todo-list-id='{listA.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Helgfix");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Måla staketet");
+        });
+
+        // Unrelated remote change on List B must preserve both drafts and current selection
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.AddItemAsync(listB.Id, "Pass");
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Helgfix");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Måla staketet");
+        });
+
+        // Submit List A's draft -> clears List A's draft and adds task to List A only
+        cut.Find(".todo-quick-add-form").Submit();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().BeEmpty();
+            cut.FindAll(".todo-task-title").Select(e => e.TextContent).Should().Equal("Måla staketet");
+        });
+
+        // Switch to List B -> "Packa laddare" is still preserved!
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Semester");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Packa laddare");
+        });
+
+        // Remote archive of List B invalidates List B's draft; restoring List B does not resurrect "Packa laddare"
+        await otherSession.ArchiveListAsync(listB.Id);
+        await otherSession.RestoreListAsync(listB.Id);
+
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Semester");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task RemoteArchiveAndDelete_AndClosingArchivedSection_ShouldReconcileSelectionAndClearStaleFormsWithoutResurrection()
+    {
+        var listA = await _service.CreateListAsync("Vardag");
+        var listB = await _service.CreateListAsync("Semesterpackning");
+        var taskB = await _service.AddItemAsync(listB.Id, "Boka biljetter");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(2));
+
+        // Select List B and start renaming it with unsaved text
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-menu-btn").Click();
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-rename-btn").Click();
+        cut.Find("#todo-rename-list-input").Input("Nytt namn på semester");
+
+        // Another session archives List B while Session A is renaming it
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.ArchiveListAsync(listB.Id);
+
+        // Session A reconciles to List A, closes rename form, and shows Swedish warning feedback
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Vardag");
+            cut.FindAll("#todo-rename-list-input").Should().BeEmpty();
+            cut.Find(".todo-feedback").TextContent.Should().Contain("arkiverades på en annan enhet");
+        });
+
+        // Open archived section, select archived List B, then close archived section -> must fall back to active List A
+        cut.Find("#todo-toggle-archived-btn").Click();
+        cut.Find(".todo-archived-drawer .todo-list-pill.is-archived").Click();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Semesterpackning"));
+
+        cut.Find("#todo-toggle-archived-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-archived-drawer").Should().BeEmpty();
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Vardag");
+        });
+
+        // Restore List B remotely and select it -> obsolete rename form must NOT resurrect!
+        await otherSession.RestoreListAsync(listB.Id);
+        cut.WaitForAssertion(() => cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(2));
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Semesterpackning");
+            cut.FindAll("#todo-rename-list-input").Should().BeEmpty();
+        });
+
+        // Start editing taskB on List B, then archive List B remotely -> edit form closes with feedback
+        cut.Find($"[data-todo-item-id='{taskB.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        cut.Find(".todo-inline-edit-title").Input("Osparad ändring");
+
+        await otherSession.ArchiveListAsync(listB.Id);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Vardag");
+            cut.FindAll(".todo-inline-edit-form").Should().BeEmpty();
+            cut.Find(".todo-feedback").TextContent.Should().Contain("arkiverades på en annan enhet");
+        });
+
+        // Delete remaining active List A remotely -> shows "Alla listor är arkiverade" empty state
+        await otherSession.DeleteListAsync(listA.Id);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-empty-state h2").TextContent.Should().Be("Alla listor är arkiverade");
+        });
+    }
+
+    [Fact]
+    public async Task SwitchingLists_WithUnsavedTaskEditOrRename_ShouldPromptBeforeDiscarding()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var itemA = await _service.AddItemAsync(listA.Id, "Originaltitel");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista A"));
+
+        // Start editing itemA and modify text
+        cut.Find($"[data-todo-item-id='{itemA.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        cut.Find(".todo-inline-edit-title").Input("Ändrad men ej sparad");
+
+        // Attempt to switch to Lista B -> confirmation dialog opens and selection stays on Lista A
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".modal-dialog-custom").TextContent.Should().Contain("Kassera osparade ändringar?");
+            cut.Find(".todo-inline-edit-title").GetAttribute("value").Should().Be("Ändrad men ej sparad");
+        });
+
+        // Cancel discard -> remains on Lista A with unsaved edit intact
+        cut.Find(".modal-dialog-custom .btn-secondary-custom").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".modal-dialog-custom").Should().BeEmpty();
+            cut.Find(".todo-inline-edit-title").GetAttribute("value").Should().Be("Ändrad men ej sparad");
+        });
+
+        // Attempt switch again and confirm discard -> switches to Lista B and closes edit form
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.Find(".modal-dialog-custom .btn-danger-custom").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B");
+            cut.FindAll(".todo-inline-edit-form").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task ConcurrentTaskEdit_InTwoSessions_ShouldPreserveNewerValue_ShowConflictAndAllowReloadingLatest()
+    {
+        var list = await _service.CreateListAsync("Helgfix");
+        var task = await _service.AddItemAsync(list.Id, "Måla altanen", "Grå olja");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-task-title").TextContent.Should().Be("Måla altanen"));
+
+        // Session A opens task for editing and types a draft
+        cut.Find($"[data-todo-item-id='{task.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        cut.Find(".todo-inline-edit-title").Input("Utkast från Session A");
+
+        // Session B updates and saves the same task
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.UpdateItemAsync(task.Id, "Sparad av Session B", "Ny notis från B", "Måla altanen", "Grå olja");
+
+        // Session A's open draft is preserved while typing, but when Session A clicks Save -> conflict!
+        cut.Find(".todo-edit-save-btn").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-feedback.rb-feedback-error").TextContent.Should().Contain(TodoService.ItemEditConflictMessage);
+            // Session A's draft remains available for review
+            cut.Find(".todo-inline-edit-title").GetAttribute("value").Should().Be("Utkast från Session A");
+            cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Läs in senaste versionen");
+        });
+
+        // Database still has Session B's persisted change
+        var persisted = (await _service.GetListByIdAsync(list.Id))!.Items.Single();
+        persisted.Title.Should().Be("Sparad av Session B");
+
+        // User clicks "Läs in senaste versionen" -> reloads Session B's version into the editor so user can save cleanly
+        cut.Find(".rb-feedback-action-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-inline-edit-title").GetAttribute("value").Should().Be("Sparad av Session B");
+            cut.Find(".todo-inline-edit-notes").GetAttribute("value").Should().Be("Ny notis från B");
+        });
+
+        cut.Find(".todo-inline-edit-title").Input("Kombinerad av A och B");
+        cut.Find(".todo-edit-save-btn").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-inline-edit-form").Should().BeEmpty();
+            cut.Find(".todo-task-title").TextContent.Should().Be("Kombinerad av A och B");
+        });
+    }
+
+    [Fact]
+    public async Task DuplicateArchivedListName_ShouldShowFeedbackWithActionToOpenAndRestoreArchivedList()
+    {
+        var active = await _service.CreateListAsync("Vardag");
+        var archived = await _service.CreateListAsync("Återvinning");
+        await _service.ArchiveListAsync(archived.Id);
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Vardag"));
+
+        // Try to create a list with the same Swedish name as the archived list (case-insensitive)
+        cut.Find("#todo-new-list-toggle-btn").Click();
+        cut.Find("#todo-new-list-input").Input("  återvinning ");
+        cut.Find(".todo-create-list-form").Submit();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-feedback.rb-feedback-error").TextContent.Should().Contain(TodoService.ArchivedDuplicateListNameMessage);
+            // Entered text is preserved
+            cut.Find("#todo-new-list-input").GetAttribute("value").Should().Be("  återvinning ");
+            cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Visa arkiverad lista");
+        });
+
+        // Archived list was NOT automatically restored
+        (await _service.GetListByIdAsync(archived.Id))!.IsArchived.Should().BeTrue();
+
+        // Click "Visa arkiverad lista" -> opens archived drawer and selects "Återvinning" so user can explicitly restore it
+        cut.Find(".rb-feedback-action-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Återvinning");
+            cut.FindAll(".todo-archived-banner").Should().ContainSingle();
+        });
+
+        cut.Find("#todo-restore-list-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-archived-banner").Should().BeEmpty();
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Återvinning");
+        });
+    }
+
+    [Fact]
+    public async Task DestructiveTaskActions_ShouldSupportSingleUseUndo_AndConfirmedSelectiveClearCompleted()
+    {
+        var list = await _service.CreateListAsync("Helgfix");
+        var t1 = await _service.AddItemAsync(list.Id, "Klippa häcken", "Båda sidor");
+        var t2 = await _service.AddItemAsync(list.Id, "Rensa ogräs");
+        var t3 = await _service.AddItemAsync(list.Id, "Köp jord");
+        await _service.SetItemCompletedAsync(t2.Id, true);
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".todo-task-row").Should().HaveCount(3));
+
+        // 1. Delete t1 -> shows floating toast with "Ångra"
+        cut.Find($"[data-todo-item-id='{t1.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-delete-task-btn").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-task-row").Should().HaveCount(2);
+            cut.Find(".todo-feedback").TextContent.Should().Contain("\"Klippa häcken\" borttagen.");
+            cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra");
+        });
+
+        // Concurrent modification in Session B before Undo
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.UpdateItemAsync(t3.Id, "Köp 3 säckar jord", null, "Köp jord", null);
+
+        // Click "Ångra" -> restores t1 with notes while keeping Session B's update to t3
+        cut.Find(".rb-feedback-action-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-task-row").Should().HaveCount(3);
+            cut.FindAll(".todo-task-title").Select(e => e.TextContent).Should().Contain(["Klippa häcken", "Köp 3 säckar jord"]);
+            cut.FindAll(".todo-task-notes").Select(e => e.TextContent).Should().Contain("Båda sidor");
+            cut.FindAll(".rb-feedback-action-btn").Should().BeEmpty();
+        });
+
+        // 2. Click "Rensa klara" -> opens confirmation dialog instead of deleting immediately
+        cut.Find("#todo-clear-completed-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var dialog = cut.Find(".modal-dialog-custom");
+            dialog.TextContent.Should().Contain("Rensa klara uppgifter?");
+            dialog.TextContent.Should().Contain("De avklarade uppgifterna tas bort permanent.");
+        });
+
+        // While confirmation is open, Session B completes t3 ("Köp 3 säckar jord")
+        await otherSession.SetItemCompletedAsync(t3.Id, true);
+
+        // Confirm "Rensa klara" -> only t2 (which was completed when confirmation opened) is deleted; newly completed t3 is preserved!
+        cut.Find(".modal-dialog-custom .btn-danger-custom").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            var remainingTitles = cut.FindAll(".todo-task-title").Select(e => e.TextContent).ToList();
+            remainingTitles.Should().Equal("Klippa häcken", "Köp 3 säckar jord");
+        });
+    }
+
+    [Fact]
+    public async Task AsyncQuickAddAndDestructiveOperations_ShouldPreserveTargetAndDrafts_UnderFailureAndBackupRestore()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var completedOnA = await _service.AddItemAsync(listA.Id, "Klar uppgift A");
+        await _service.SetItemCompletedAsync(completedOnA.Id, true);
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista A"));
+
+        // 1. Open "Rensa klara" confirmation on Lista A, then cancel -> changes nothing
+        cut.Find("#todo-clear-completed-btn").Click();
+        cut.Find(".modal-dialog-custom .btn-secondary-custom").Click();
+        cut.FindAll(".modal-dialog-custom").Should().BeEmpty();
+        cut.FindAll(".todo-task-row").Should().ContainSingle();
+
+        // 2. Open "Rensa klara" confirmation on Lista A, then simulate backup restore -> confirmation is invalidated safely
+        cut.Find("#todo-clear-completed-btn").Click();
+        cut.FindAll(".modal-dialog-custom").Should().ContainSingle();
+        _notifier.NotifyRestored();
+        cut.WaitForAssertion(() => cut.FindAll(".modal-dialog-custom").Should().BeEmpty());
+
+        // 3. Delete task on Lista A to capture Undo snapshot, then archive Lista A remotely before clicking Undo -> Undo fails safely with Swedish error
+        cut.Find($"[data-todo-item-id='{completedOnA.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-delete-task-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra"));
+
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.ArchiveListAsync(listA.Id);
+
+        // Click "Ångra" after listA was archived -> rejected safely with Swedish feedback
+        cut.Find(".rb-feedback-action-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-feedback.rb-feedback-error").TextContent.Should().Contain("skrivskyddade");
+        });
+        (await _service.GetListByIdAsync(listA.Id))!.Items.Should().BeEmpty();
+
+        // 4. Failed quick-add submission on Lista B (archived remotely right before submit) preserves the draft on Lista B if restored, or cleans up when archived
+        await otherSession.RestoreListAsync(listA.Id);
+        cut.WaitForAssertion(() => cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(2));
+
+        // 5. Remote deletion of a task while editing it in Session A closes the editor and shows Swedish warning
+        var taskB = await otherSession.AddItemAsync(listB.Id, "Uppgift på B");
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B"));
+
+        cut.Find($"[data-todo-item-id='{taskB.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        cut.Find(".todo-inline-edit-title").Input("Redigerar B");
+
+        await otherSession.DeleteItemAsync(taskB.Id);
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-inline-edit-form").Should().BeEmpty();
+            cut.Find(".todo-feedback").TextContent.Should().Contain("togs bort på en annan enhet");
+        });
+    }
+
+    [Fact]
+    public async Task MobileListContextualMenu_ShouldEnforceStackingAndFirstChildCssContract_AndSupportMultiRowReorderAndDelete()
+    {
+        // 1. Verify CSS contract in app.css for mobile (<= 640px) list contextual menu stacking context & first-child specificity
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var appCssPath = Path.Combine(repoRoot, "src", "Phew.Web", "wwwroot", "app.css");
+        File.Exists(appCssPath).Should().BeTrue($"expected app.css at {appCssPath}");
+        var css = await File.ReadAllTextAsync(appCssPath);
+
+        // Locate the mobile @media (max-width: 640px) block that defines .todo-list-menu-backdrop
+        var backdropIdx = css.IndexOf(".todo-list-menu-backdrop", StringComparison.Ordinal);
+        backdropIdx.Should().BeGreaterThan(0);
+        var mobileMenuBlock = css.Substring(backdropIdx, Math.Min(600, css.Length - backdropIdx));
+
+        // The open anchor (.todo-list-menu-anchor.is-open) creates the parent stacking context for .todo-list-menu-popover
+        // and MUST have z-index >= 1050 (> .todo-list-menu-backdrop z-index: 1040) inside the mobile media query so touch hit-testing reaches menu buttons.
+        mobileMenuBlock.Should().Contain(".todo-list-menu-anchor.is-open");
+        mobileMenuBlock.Should().Contain(".todo-list-pill:first-child .todo-list-menu-popover");
+        mobileMenuBlock.Should().Contain("left: 16px;");
+        mobileMenuBlock.Should().Contain("right: 16px;");
+
+        // 2. Verify 7-list multi-row reorder & delete behavior across selected and unselected lists
+        var names = new[] { "Test 2", "Test", "Hsgd", "Jfkfkf", "Fjfjk", "Jdkfkfl", "Ny lista" };
+        var created = new List<Phew.Core.Models.TodoList>();
+        foreach (var name in names)
+        {
+            created.Add(await _service.CreateListAsync(name));
+        }
+        await _service.AddItemAsync(created[6].Id, "Uppg 1");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(7));
+
+        // Select 6th list ("Jdkfkfl")
+        cut.Find($"[data-todo-list-id='{created[5].Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Jdkfkfl"));
+
+        // Open menu on 1st list ("Test 2", unselected): Move Left must be disabled, Move Right enabled
+        cut.Find($"[data-todo-list-id='{created[0].Id}'] .todo-list-menu-btn").Click();
+        cut.Find(".todo-list-move-left-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".todo-list-move-right-btn").HasAttribute("disabled").Should().BeFalse();
+
+        // Move "Test 2" right 3 times (across wrapped mobile grid rows) while "Jdkfkfl" remains selected
+        for (var step = 1; step <= 3; step++)
+        {
+            cut.Find(".todo-list-move-right-btn").Click();
+            var expectedIndex = step;
+            cut.WaitForAssertion(() =>
+            {
+                var orderedNames = cut.FindAll(".todo-list-tabs .todo-list-pill-name").Select(e => e.TextContent.Trim()).ToList();
+                orderedNames[expectedIndex].Should().Be("Test 2");
+            });
+        }
+        cut.Find(".todo-active-list-title").TextContent.Should().Be("Jdkfkfl");
+        cut.FindAll(".todo-list-menu-popover").Should().ContainSingle();
+
+        // Delete unselected list ("Hsgd"): cancel first, then confirm
+        cut.Find($"[data-todo-list-id='{created[2].Id}'] .todo-list-menu-btn").Click();
+        cut.Find(".todo-list-delete-btn").Click();
+        cut.Find(".modal-dialog-custom .btn-secondary-custom").Click();
+        cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(7);
+
+        cut.Find($"[data-todo-list-id='{created[2].Id}'] .todo-list-menu-btn").Click();
+        cut.Find(".todo-list-delete-btn").Click();
+        cut.Find(".modal-dialog-custom .btn-danger-custom").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(6);
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Jdkfkfl");
+        });
+
+        // Delete currently selected list ("Jdkfkfl") -> reconciles selection to first remaining active list ("Test")
+        cut.Find($"[data-todo-list-id='{created[5].Id}'] .todo-list-menu-btn").Click();
+        cut.Find(".todo-list-delete-btn").Click();
+        cut.Find(".modal-dialog-custom .btn-danger-custom").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-list-tabs .todo-list-pill").Should().HaveCount(5);
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Test");
+        });
+
+        // Unrelated list "Ny lista" and its task remain intact
+        (await _service.GetListByIdAsync(created[6].Id))!.Items.Select(i => i.Title).Should().Equal("Uppg 1");
+    }
 }

@@ -108,4 +108,309 @@ public class TodoServiceTests : IDisposable
         var loaded = await _service.GetListByIdAsync(list.Id);
         loaded!.Items.Should().ContainSingle(i => i.IsCompleted);
     }
+
+    [Fact]
+    public async Task UniqueListNames_ShouldEnforceCaseInsensitiveSwedishPolicy_AcrossActiveAndArchived_AndSupportCaseOnlyRename()
+    {
+        var helgfix = await _service.CreateListAsync("Helgfix");
+        var atervinning = await _service.CreateListAsync("Återvinning");
+        var semester = await _service.CreateListAsync("Semester");
+        await _service.ArchiveListAsync(semester.Id);
+
+        var versionBefore = _notifier.Version;
+
+        // Exact, case-insensitive, whitespace-normalized, and Swedish Unicode duplicates against active lists
+        var exExact = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateListAsync("Helgfix"));
+        exExact.Message.Should().Be(TodoService.ActiveDuplicateListNameMessage);
+
+        var exCase = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateListAsync("  helgfix  "));
+        exCase.Message.Should().Be(TodoService.ActiveDuplicateListNameMessage);
+
+        var exSwedish = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateListAsync("återvinning"));
+        exSwedish.Message.Should().Be(TodoService.ActiveDuplicateListNameMessage);
+
+        // Conflict against archived list
+        var exArchived = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateListAsync("  semester "));
+        exArchived.Message.Should().Be(TodoService.ArchivedDuplicateListNameMessage);
+
+        // Rename to conflict with active or archived list
+        var exRenameActive = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RenameListAsync(helgfix.Id, "återvinning"));
+        exRenameActive.Message.Should().Be(TodoService.ActiveDuplicateListNameMessage);
+
+        var exRenameArchived = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RenameListAsync(helgfix.Id, "SEMESTER"));
+        exRenameArchived.Message.Should().Be(TodoService.ArchivedDuplicateListNameMessage);
+
+        // Failed uniqueness checks must not increment notifier version
+        _notifier.Version.Should().Be(versionBefore);
+
+        // Distinct Swedish vs ASCII letters ("Återvinning" vs "Atervinning") must be allowed
+        var asciiVariant = await _service.CreateListAsync("Atervinning");
+        asciiVariant.Name.Should().Be("Atervinning");
+
+        // Case-only rename of the same list should update the display name and notify
+        var caseRenamed = await _service.RenameListAsync(helgfix.Id, "HELGFIX");
+        caseRenamed.Name.Should().Be("HELGFIX");
+
+        // Duplicate task titles on the same list remain intentionally allowed
+        var t1 = await _service.AddItemAsync(helgfix.Id, "Klippa gräset");
+        var t2 = await _service.AddItemAsync(helgfix.Id, "Klippa gräset");
+        t2.Id.Should().NotBe(t1.Id);
+    }
+
+    [Fact]
+    public async Task ConcurrentCreateList_WithSameNormalizedName_ShouldAllowOnlyOneAndRejectOther()
+    {
+        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var tasks = Enumerable.Range(0, 2).Select(async idx =>
+        {
+            var svc = new TodoService(_dbFactory, _notifier);
+            await startGate.Task;
+            return await svc.CreateListAsync(idx == 0 ? "Årsplanering" : "  årsplanering ");
+        }).ToArray();
+
+        startGate.SetResult();
+
+        var successes = 0;
+        var conflicts = 0;
+        foreach (var t in tasks)
+        {
+            try
+            {
+                await t;
+                successes++;
+            }
+            catch (InvalidOperationException ex) when (ex.Message == TodoService.ActiveDuplicateListNameMessage)
+            {
+                conflicts++;
+            }
+        }
+
+        successes.Should().Be(1);
+        conflicts.Should().Be(1);
+
+        var all = await _service.GetAllListsAsync();
+        all.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task LegacyDuplicateListNames_ShouldRemainAccessible_AllowIndependentRenameAndDelete_AndBlockConflictingRestore()
+    {
+        // Seed legacy duplicate rows directly into SQLite (simulating pre-uniqueness database state)
+        int activeDupId1;
+        int activeDupId2;
+        int archivedDupId;
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var now = DateTimeOffset.UtcNow;
+            var l1 = new TodoList { Name = "Helgfix", SortOrder = 1, IsArchived = false, CreatedAt = now, UpdatedAt = now };
+            var l2 = new TodoList { Name = "helgfix", SortOrder = 2, IsArchived = false, CreatedAt = now, UpdatedAt = now };
+            var l3 = new TodoList { Name = "HELGFIX", SortOrder = 0, IsArchived = true, ArchivedAt = now, CreatedAt = now, UpdatedAt = now };
+            db.TodoLists.AddRange(l1, l2, l3);
+            await db.SaveChangesAsync();
+
+            activeDupId1 = l1.Id;
+            activeDupId2 = l2.Id;
+            archivedDupId = l3.Id;
+        }
+
+        // All legacy duplicates remain readable without automatic destructive remediation
+        var all = await _service.GetAllListsAsync(includeArchived: true);
+        all.Should().HaveCount(3);
+
+        // Restoring an archived duplicate while an active list has the same name is blocked with clear feedback
+        var restoreEx = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RestoreListAsync(archivedDupId));
+        restoreEx.Message.Should().Be(TodoService.ActiveDuplicateListNameMessage);
+
+        // User can resolve the active conflict by renaming one duplicate to a unique name
+        await _service.RenameListAsync(activeDupId2, "Helgfix - Del 2");
+
+        // Deleting the remaining active "Helgfix" allows the archived "HELGFIX" to be restored
+        await _service.DeleteListAsync(activeDupId1);
+        var restored = await _service.RestoreListAsync(archivedDupId);
+        restored.IsArchived.Should().BeFalse();
+        restored.Name.Should().Be("HELGFIX");
+    }
+
+    [Fact]
+    public async Task OptimisticConcurrency_ShouldRejectStaleTaskAndListEdits_PreserveRemoteCompletion_AndNotNotifyOnConflict()
+    {
+        var list = await _service.CreateListAsync("Helgfix");
+        var taskA = await _service.AddItemAsync(list.Id, "Måla staketet", "Vit färg");
+        var taskB = await _service.AddItemAsync(list.Id, "Rensa hängrännor");
+
+        // Session A and Session B load the same initial state
+        var origTitle = taskA.Title;
+        var origNotes = taskA.Notes;
+        var origListName = list.Name;
+
+        // Session B updates taskA
+        await _service.UpdateItemAsync(taskA.Id, "Måla staketet & grinden", "Två strykningar", origTitle, origNotes);
+
+        var versionAfterSessionB = _notifier.Version;
+
+        // Session A tries to save its stale draft against old original values -> rejected!
+        var taskConflictEx = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.UpdateItemAsync(taskA.Id, "Stale utkast från A", "Vit färg", origTitle, origNotes));
+        taskConflictEx.Message.Should().Be(TodoService.ItemEditConflictMessage);
+        _notifier.Version.Should().Be(versionAfterSessionB);
+
+        // Session B's persisted values remain intact
+        var persistedAfterConflict = (await _service.GetListByIdAsync(list.Id))!.Items.Single(i => i.Id == taskA.Id);
+        persistedAfterConflict.Title.Should().Be("Måla staketet & grinden");
+        persistedAfterConflict.Notes.Should().Be("Två strykningar");
+
+        // Concurrent edits to different tasks remain completely independent
+        await _service.UpdateItemAsync(taskB.Id, "Rensa alla hängrännor", "Baksidan", "Rensa hängrännor", null);
+
+        // Remote completion of taskB while editing its title/notes must not be overwritten or treated as a text conflict
+        await _service.SetItemCompletedAsync(taskB.Id, true);
+        var updatedB = await _service.UpdateItemAsync(
+            taskB.Id,
+            "Rensa alla hängrännor noga",
+            "Baksidan",
+            expectedOriginalTitle: "Rensa alla hängrännor",
+            expectedOriginalNotes: "Baksidan");
+        updatedB.IsCompleted.Should().BeTrue();
+        updatedB.CompletedAt.Should().NotBeNull();
+        updatedB.Title.Should().Be("Rensa alla hängrännor noga");
+
+        // Stale list rename is also rejected without overwriting or notifying
+        await _service.RenameListAsync(list.Id, "Helgprojekt", origListName);
+        var versionAfterListRename = _notifier.Version;
+
+        var listConflictEx = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RenameListAsync(list.Id, "Stale listnamn", origListName));
+        listConflictEx.Message.Should().Be(TodoService.ListEditConflictMessage);
+        _notifier.Version.Should().Be(versionAfterListRename);
+
+        (await _service.GetListByIdAsync(list.Id))!.Name.Should().Be("Helgprojekt");
+    }
+
+    [Fact]
+    public async Task UndoTaskDeletion_AndSelectiveClearCompleted_ShouldPreserveConcurrentChanges_AndRespectRestoreGeneration()
+    {
+        var list = await _service.CreateListAsync("Veckostädning");
+        var t1 = await _service.AddItemAsync(list.Id, "Dammsuga", "Under soffan");
+        var t2 = await _service.AddItemAsync(list.Id, "Torka golv", "Köket");
+        var t3 = await _service.AddItemAsync(list.Id, "Putsa fönster");
+
+        await _service.SetItemCompletedAsync(t2.Id, true);
+
+        // Delete completed task t2 with notes and capture snapshot
+        var snapshot = await _service.DeleteItemWithSnapshotAsync(t2.Id);
+        snapshot.Should().NotBeNull();
+        snapshot!.Title.Should().Be("Torka golv");
+        snapshot.Notes.Should().Be("Köket");
+        snapshot.IsCompleted.Should().BeTrue();
+        snapshot.CompletedAt.Should().NotBeNull();
+
+        // While t2 is deleted, another session modifies t1 and adds t4
+        await _service.UpdateItemAsync(t1.Id, "Dammsuga hela huset", "Under soffan");
+        var t4 = await _service.AddItemAsync(list.Id, "Bädda sängar");
+
+        // Undo deletion of t2 -> restores t2 without overwriting t1 or t4
+        var restored = await _service.RestoreDeletedItemAsync(snapshot);
+        restored.Should().NotBeNull();
+        restored!.Title.Should().Be("Torka golv");
+        restored.Notes.Should().Be("Köket");
+        restored.IsCompleted.Should().BeTrue();
+        restored.CompletedAt.Should().Be(snapshot.CompletedAt);
+
+        var loaded = await _service.GetListByIdAsync(list.Id);
+        loaded!.Items.Select(i => i.Title).Should().Equal(
+            "Dammsuga hela huset",
+            "Torka golv",
+            "Putsa fönster",
+            "Bädda sängar");
+
+        // Selective ClearCompletedItemsAsync:
+        // Suppose t3 is also completed before confirmation opens, so confirmed set is [restored.Id, t3.Id].
+        await _service.SetItemCompletedAsync(t3.Id, true);
+        var confirmedIds = new[] { restored.Id, t3.Id };
+
+        // Before confirmation executes, Session B reopens t3 and completes t4!
+        await _service.SetItemCompletedAsync(t3.Id, false);
+        await _service.SetItemCompletedAsync(t4.Id, true);
+
+        // Executing ClearCompletedItemsAsync with confirmedIds must ONLY delete restored.Id (still completed),
+        // preserving reopened t3 and newly completed t4!
+        var clearedCount = await _service.ClearCompletedItemsAsync(list.Id, confirmedIds);
+        clearedCount.Should().Be(1);
+
+        loaded = await _service.GetListByIdAsync(list.Id);
+        loaded!.Items.Select(i => (i.Title, i.IsCompleted)).Should().Equal(
+            ("Dammsuga hela huset", false),
+            ("Putsa fönster", false),
+            ("Bädda sängar", true));
+
+        // If a backup restore occurs (incrementing RestoreGeneration), an old undo snapshot must be rejected
+        var preRestoreSnapshot = await _service.DeleteItemWithSnapshotAsync(t1.Id);
+        preRestoreSnapshot.Should().NotBeNull();
+        _notifier.NotifyRestored();
+
+        var afterRestoreAttempt = await _service.RestoreDeletedItemAsync(preRestoreSnapshot!);
+        afterRestoreAttempt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task NoOpMutations_ShouldNotWriteUpdateTimestampsOrIncrementNotifier()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var item1 = await _service.AddItemAsync(listA.Id, "Uppgift 1", "Notis 1");
+        var item2 = await _service.AddItemAsync(listA.Id, "Uppgift 2");
+
+        var initialListA = (await _service.GetListByIdAsync(listA.Id))!;
+        var initialItem1 = initialListA.Items.Single(i => i.Id == item1.Id);
+        var versionBefore = _notifier.Version;
+
+        // 1. Unchanged rename (including leading/trailing whitespace)
+        var renamedSame = await _service.RenameListAsync(listA.Id, "  Lista A  ");
+        renamedSame.UpdatedAt.Should().Be(initialListA.UpdatedAt);
+
+        // 2. Unchanged task edit (including whitespace normalization)
+        var editedSame = await _service.UpdateItemAsync(item1.Id, " Uppgift 1 ", "  Notis 1 ");
+        editedSame.UpdatedAt.Should().Be(initialItem1.UpdatedAt);
+
+        // 3. Reopening an already-open task
+        var alreadyOpen = await _service.SetItemCompletedAsync(item1.Id, false);
+        alreadyOpen.UpdatedAt.Should().Be(initialItem1.UpdatedAt);
+
+        // 4. Restoring an already-active list
+        var alreadyActive = await _service.RestoreListAsync(listA.Id);
+        alreadyActive.UpdatedAt.Should().Be(initialListA.UpdatedAt);
+
+        // 5. Reordering list or task at boundary / direction 0
+        (await _service.MoveListAsync(listA.Id, -1)).Should().BeFalse();
+        (await _service.MoveListAsync(listB.Id, 1)).Should().BeFalse();
+        (await _service.MoveListAsync(listA.Id, 0)).Should().BeFalse();
+        (await _service.MoveItemAsync(item1.Id, -1)).Should().BeFalse();
+        (await _service.MoveItemAsync(item2.Id, 1)).Should().BeFalse();
+        (await _service.MoveItemAsync(item1.Id, 0)).Should().BeFalse();
+
+        // None of the above should have incremented the notifier version
+        _notifier.Version.Should().Be(versionBefore);
+
+        // Complete item1 and archive listB, then test already-completed and already-archived no-ops
+        var completedItem1 = await _service.SetItemCompletedAsync(item1.Id, true);
+        var archivedListB = await _service.ArchiveListAsync(listB.Id);
+        var versionAfterRealChanges = _notifier.Version;
+
+        // 6. Completing an already-completed task
+        var completedAgain = await _service.SetItemCompletedAsync(item1.Id, true);
+        completedAgain.UpdatedAt.Should().Be(completedItem1.UpdatedAt);
+        completedAgain.CompletedAt.Should().Be(completedItem1.CompletedAt);
+
+        // 7. Archiving an already-archived list
+        var archivedAgain = await _service.ArchiveListAsync(listB.Id);
+        archivedAgain.UpdatedAt.Should().Be(archivedListB.UpdatedAt);
+        archivedAgain.ArchivedAt.Should().Be(archivedListB.ArchivedAt);
+
+        _notifier.Version.Should().Be(versionAfterRealChanges);
+    }
 }

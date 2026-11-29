@@ -8702,7 +8702,12 @@ fluent-dialog.recipe-picker-dialog::part(control) {
     z-index: 1040;
   }
 
-  .todo-list-menu-popover {
+  .todo-list-menu-anchor.is-open {
+    z-index: 1050;
+  }
+
+  .todo-list-menu-popover,
+  .todo-list-pill:first-child .todo-list-menu-popover {
     position: fixed;
     left: 16px;
     right: 16px;

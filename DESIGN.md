@@ -66,7 +66,7 @@ Prefer consistent, reusable patterns built on the existing Microsoft Fluent UI B
 - **Icons:** Prefer a coherent Fluent icon style over decorative emoji for functional controls.
 - **Cards and lists:** Use containers only where they improve grouping or comprehension.
 - **Filters:** Make active selections obvious; prefer immediate feedback where appropriate.
-- **Forms and dialogs:** Clear labels, validation, predictable focus and explicit confirmation for destructive actions.
+- **Forms and dialogs:** Clear labels, validation, predictable focus and explicit confirmation for destructive actions (such as deleting a list or bulk-clearing completed tasks). For single-item task or shopping-list deletion, a floating feedback toast with a single-use `"Ångra"` action provides low-friction recovery; transient per-list quick-add drafts remain isolated to their list in memory while switching lists prompts before discarding meaningful unsaved inline edits.
 - **Empty and loading states:** Concise, helpful and visually calm. Distinguish genuinely empty content from filtered results.
 - **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption.
 - **Touch gestures:** Gestures should enhance existing navigation, never replace accessible visible controls or interfere with normal scrolling.
@@ -222,3 +222,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29 (`ARCH-1B`):** Recorded owner approval of `CAL-UX-1`, `CAL-UX-1.1` (Hybrid) and `CAL-UX-1.2` on physical Android (with iOS unconfirmed and desktop optimization deferred to Phase 2), added the 3-phase *Mobile First, Desktop Refined* strategy, added the *Adaptive, but predictable* principle, and recorded `HOME-UX-2` and `HOME-NAV-1` as planned design directions.
 - **2026-11-29 (`HOME-NAV-1` & `HOME-UX-2`):** Recorded the owner-approved Home v0.5 design (removal of tomorrow's dinner and static shortcut cards, adaptive quick navigation `"Dina vanligaste sidor"`, today's dinner states, and Calendar Hybrid Home summary) and documented that stability must not become stagnation.
 - **2026-11-29 (`HOME-UX-2.1`):** Documented the four Home v0.5 visual polish refinements (`Food` fork-and-knife icon for `Veckomeny`, `8 px` info button-to-panel separation, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner vertical spacing).
+- **2026-11-29 (`TODO-1B.2B`):** Documented the owner-approved destructive-action and draft interaction principles for To-Do lists (single-task deletion with floating `"Ångra"`, explicit confirmation for `"Rensa klara"` and list deletion, and per-list in-memory quick-add draft isolation).

@@ -2,7 +2,7 @@
 
 **Family life, sorted.**
 
-Senast sammanställd: 2026-11-25
+Senast sammanställd: 2026-11-29
 
 Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på våra utvecklingsdiskussioner och rapporterade implementationer, inte en ny granskning av repot. Prioriteringarna nedan är förslag där inget annat beslutats.
 
@@ -80,9 +80,13 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd och godkänd av ägaren)*.
 2.  `BUG-2` --- Delad receptbildsintegritet *(driftsatt och verifierad av ägaren)*.
 3.  `BUG-1` --- Midnattsomslag *(Medium; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens fysiska midnattsverifiering)*.
-4.  `HOME-NAV-1` & `HOME-UX-2` --- Adaptiva snabbval och minimalistisk Startsida v0.5 *(prioriterad av ägaren före `TODO-1C`; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens verifiering)*.
-5.  `TODO-1C` --- Jarvis REST-API *(nästa planerade funktionella uppgift)*.
-6.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
+4.  `HOME-NAV-1`, `HOME-UX-2` & `HOME-UX-2.1` --- Adaptiva snabbval och minimalistisk Startsida v0.5 *(prioriterad av ägaren före `TODO-1C`; implementerad, driftsatt och visuellt granskad med fysiska Android-skärmbilder; slutlig explicit ägarstängning ej registrerad ännu)*.
+5.  `TODO-1B.2A` --- Funktionell granskning av Att göra-listor & Jarvis-beredskap *(slutförd av Argon 2026-11-29; 19 fynd identifierade, utlåtande: `NOT READY — FUNCTIONAL REPAIRS REQUIRED`)*.
+6.  `TODO-1B.2B` --- Funktionell reparation av Att göra-listor *(implementerad lokalt, men ägarens fysiska Android-verifiering efter deploy underkände kontextmenyn för listor på mobil; se `TODO-1B.2B.1`)*.
+7.  `TODO-1B.2B.1` --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny *(implementerad och verifierad lokalt med faktisk CDP-touch-inmatning, hit-testing och 12-vyports-/temamatris; inväntar produktionsdeploy och ägarens fysiska Android-omtest)*.
+8.  `TODO-1B.2C` --- Interaktions- och livscykelreparation för Att göra-listor *(nästa planerade reparationssteg efter `TODO-1B.2B.1`, före `TODO-1C`)*.
+9.  `TODO-1C` --- Jarvis REST-API *(fortsatt blockerad tills `TODO-1B.2B.1` och `TODO-1B.2C` är slutförda och verifierade)*.
+10. `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
@@ -98,10 +102,66 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 -   **Vald lösning:** Tidszonsmedveten live-beräkning i `SwedishLocalDateProvider` (lagrar klientens IANA-tidszon tillsammans med `TimeProvider`, med säker relativ fallback vid enbart datumöverstyrning eller saknad tidszon), kretsscoped `LocalDateSyncService` som bara aviserar prenumererande sidor när det lokala datumet faktiskt ändras, samt `local-date.js` (`window.phewLocalDate`) med en enda engångstimer (`setTimeout`) till nästa lokala midnatt och händelsestyrd förgrundsavstämning (`visibilitychange`, `pageshow`, `online`, `components-reconnect-state-changed`). Båda 30-sekunders `PeriodicTimer`-looparna togs bort och inga nya bakgrundstjänster, pollingloopar, Wake Locks eller databasmigreringar infördes.
 -   **Verifiering:** `13` nya .NET-regressionstester (`8` i `SwedishLocalDateProviderTests`, `5` i `LocalDateRolloverComponentTests`) och `7` nya JS-tester (`local-date.test.js`); full Release-testsvit `1 090` godkända .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester, `7` lokaldatum-JS-tester samt rent Release-bygge (`0` varningar). Fysisk mobil-/PWA-verifiering över midnatt och viloläge återstår för ägaren.
 
+### TODO-1B.2A --- Funktionell granskning av Att göra-listor & Jarvis-beredskap
+
+-   [x] Oberoende skrivskyddad granskning slutförd av Argon (2026-11-29).
+-   **Granskningsresultat & utlåtande:** `19` fynd identifierade (`0 P0`, `3 P1`, `10 P2`, `6 P3`). Utlåtande: **`NOT READY — FUNCTIONAL REPAIRS REQUIRED`**.
+-   **Ägargodkända produktbeslut:**
+    1.  **Unika listnamn:** Listnamn ska vara skiftlägesokänsligt unika (med trimmad vitrymd och korrekt hantering av svenska tecken `Å`, `Ä`, `Ö`) över både aktiva och arkiverade listor. Arkiverade listor reserverar fortsatt sitt namn och återställs aldrig automatiskt utan uttrycklig användaråtgärd.
+    2.  **Dubblettitlar på uppgifter:** Fortsatt medvetet tillåtna vid manuell inmatning i PHEW!; för framtida Jarvis-integration (`TODO-1C`) är godkänd standard att undvika att lägga till en identisk redan öppen uppgift i samma lista (separat från API-idempotens).
+    3.  **Destruktiva åtgärder:** Enskild uppgiftsradering ska erbjuda `"Ångra"` enligt inköpslistans mönster; `"Rensa klara"` ska kräva uttrycklig bekräftelse (`ConfirmDialog`); listradering behåller befintlig bekräftelsedialog.
+    4.  **Vald lista per webbläsare:** Senast valda aktiva lista sparas oberoende per webbläsare i `localStorage` (implementeras i `TODO-1B.2C`).
+    5.  **Utkast per lista:** Osparad snabbinmatningstext (*quick-add*) isoleras per lista i komponentminnet utan databas-/localStorage-lagring eller extra servertrafik.
+    6.  **Jarvis-säkerhet:** Framtida Jarvis REST-API (`TODO-1C`) ska vara autentiserat även på det lokala nätverket och ska initialt inte tillåtas att permanent radera hela listor.
+-   **Godkänd reparationssekvens:** Uppdelad i `TODO-1B.2B` (funktionell kärn-, synk-, samtidighets-, unikhets-, destruktiv- och backup-reparation) följt av `TODO-1B.2C` (interaktions-, fokus-, mobilmeny- och PWA-livscykelreparation) före `TODO-1C`, medan den fullständiga mobila UI-omdesignen kvarstår sist i `TODO-UX-1`.
+
+### TODO-1B.2B --- Funktionell reparation av Att göra-listor
+
+-   [x] Implementerad och verifierad lokalt i kod, automatiserade tester och tvåsessions-webbläsarverifiering (`TodoNotifier.cs`, `TodoService.cs`, `ZipBackupService.cs`, `TodoPage.razor`, `TodoServiceTests.cs`, `ZipBackupServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`). **Fysisk verifiering på Android underkändes av ägaren** på grund av blockerande kontextmenyfel på mobil (hanterat i `TODO-1B.2B.1` nedan).
+-   **Implementerad omfattning och status per fynd:**
+    -   `TODO-AUD-03` *(Fullt åtgärdad)*: Enhetlig `ReconcileState`-avstämning i `TodoPage.razor` för både lokala mutationer och externa `TodoNotifier`-händelser samt sekvensvakt i `ReloadAsync`. Fjärrarkivering eller stängning av arkivsektionen medan en arkiverad lista visas återgår deterministiskt till första aktiva lista, rensar ogiltiga namnbytes-/redigerings-/menytillstånd med svensk varning vid osparad ändring och förhindrar att gammalt namnbytestillstånd återuppstår vid återställning.
+    -   `TODO-AUD-04` *(Fullt åtgärdad)*: Osparade snabbinmatningsutkast (*quick-add*) isoleras per `TodoList.Id` i `quickAddDraftsByListId` i komponentminnet, fångar mållistans ID och inskickad text före `await`, bevarar nyare inmatad text och utkast vid fel, samt rensas vid arkivering/radering/dispose. Listbyte stänger menyer och varnar via bekräftelsedialog innan meningsfulla osparade ändringar i namnbyte, uppgiftsredigering eller ny-lista-formulär kasseras.
+    -   `TODO-AUD-10` *(Fullt åtgärdad)*: Optimistiskt samtidighetsskydd i `TodoService.UpdateItemAsync` och `RenameListAsync` inuti skrivlåset (verifierar ursprunglig titel/anteckning respektive listnamn utan att påverkas av samtidig avbockning). Vid konflikt bevaras den nyare sparade versionen i SQLite utan notisutskick, medan användarens utkast behålls i UI med felmeddelande och snabbknapp (`"Läs in senaste versionen"`).
+    -   `TODO-AUD-11` *(Fullt åtgärdad)*: Skiftlägesokänslig listnamnsunikhet med trimmad vitrymd och fullt stöd för `Å`, `Ä`, `Ö` över aktiva och arkiverade listor vid skapande, namnbyte, återställning och backup-återställning. Vid konflikt med arkiverad lista visas `"Det finns redan en arkiverad lista med det namnet."` och direktknappen `"Visa arkiverad lista"`. Befintliga legacy-dubbletter i databasen rörs inte automatiskt och förblir åtkomliga för manuell namnändring eller radering.
+    -   `TODO-AUD-12` *(Fullt åtgärdad)*: Enskild uppgiftsradering skapar en oföränderlig `DeletedTodoItemSnapshot` (bunden till `TodoNotifier.RestoreGeneration`) och visar flytande återkoppling med engångs-`"Ångra"` som återställer titel, anteckningar, klarmarkering, tidsstämplar och relativ position med ny databasidentitet utan att skriva över samtidiga ändringar. `"Rensa klara"` kräver `ConfirmDialog` (`"Rensa klara uppgifter?"`) bunden till list-ID och den bekräftade uppsättningen uppgifts-ID:n som fortfarande är klara vid exekvering.
+    -   `TODO-AUD-13` *(Fullt åtgärdad)*: `ZipBackupService.RestoreFromArchiveAsync` validerar icke-tomma listnamn och uppgiftstitlar, maxlängder (`100` / `200` / `1000` via domänkonstanter) samt skiftlägesokänslig listnamnsunikhet, normaliserar `SortOrder` deterministiskt och rullar tillbaka hela transaktionen utan `TodoNotifier`-utskick vid ogiltig data.
+    -   `TODO-AUD-14` *(Fullt åtgärdad för To-Do)*: Kortslutning av no-op-operationer i `TodoService` (oförändrat namnbyte, oförändrad uppgiftsredigering, redan klar/öppen uppgift, redan arkiverad/aktiv lista, gränsflytt) utan databas- eller `UpdatedAt`-skrivning och utan notifier-inkrement. `ZipBackupService.RestoreFromArchiveAsync` koordinerar nu med `TodoService`s skrivlås och stegar upp `TodoNotifier.RestoreGeneration` (`NotifyRestored()`) efter commit.
+-   **Regressionsskydd & verifiering:** `20` nya automatiserade testfall (`5` i `TodoServiceTests`, `7` i `ZipBackupServiceTests` via `[Theory]`/`[Fact]`, `8` i `TodoPageComponentTests`); full Release-testsvit `1 117` godkända .NET-tester (`0` misslyckade, `0` hoppade, `0` byggvarningar), `45` godkända JS-tester samt live tvåsessionsverifiering i headless Edge (Scenario A–F samt vyportar `320×568`, `390×844`, `768×1024`, `1280×800` i ljust och mörkt tema utan horisontell overflow).
+-   **Kända begränsningar och kvarvarande risker:**
+    -   Äldre backuparkiv som innehåller tomma/vita listnamn (som tidigare tyst ersattes med `"Lista"`), dubblettlistnamn, tomma uppgiftstitlar eller strängar över maxlängd avvisas nu med tydligt valideringsfel och full transaktions-rollback enligt de godkända integritetsreglerna.
+    -   `ZipBackupService` koordinerar nu med `TodoService`s skrivlås och `TodoNotifier.RestoreGeneration`, men övriga applikationstjänster (`RecipeService`, `CalendarService`, `WeeklyMenuService`, `ShoppingListService`, `FamilyMemberService`) har fortsatt egna tjänstelokala `SemaphoreSlim`-lås (dokumenterat under *Övriga verifierade observationer och risker*).
+
+### TODO-1B.2B.1 --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny
+
+-   [x] Utredning och reparation slutförd lokalt (`app.css`, `TodoPageComponentTests.cs`, `BACKLOG.md`); `TODO-AUD-01` flyttades fram från `TODO-1B.2C` till denna blockerande reparation. Inväntar produktionsdeploy och ägarens fysiska Android-omtest.
+-   **Ägarens fysiska Android-observationer efter deploy av `TODO-1B.2B`:**
+    -   Listradering och omordning via kontextmenyn (`⋯`) fungerade på desktop men **fungerade inte alls på mobil** (även i inkognitoläge).
+    -   Första listans kontextmeny visades som en smal meny längst ned till vänster på skärmen (`~133 px` bred vid `left: 0`), medan övriga listor visade en bred bottenmeny med `16 px` horisontella marginaler.
+-   **Verifierade grundorsaker:**
+    1.  **Interaktionsfel på alla mobila listkontextmenyer (CSS stacking-context-fälla):** `.todo-list-menu-popover` renderas inuti `.ingredient-row-menu-anchor.todo-list-menu-anchor.is-open`, som har `position: relative; z-index: 100;` och därmed skapar ett föräldra-*stacking context* låst till `z-index: 100` i sidans rotkontext. På desktop (`> 640px`) har `.ingredient-row-menu-backdrop` `z-index: 90` (`< 100`), så klick når menyknapparna. I `@media (max-width: 640px)` höjdes däremot `.todo-list-menu-backdrop` till `z-index: 1040` och `.todo-list-menu-popover` till `position: fixed; z-index: 1050` *utan* att höja `.todo-list-menu-anchor.is-open`. Enligt CSS-specifikationen för *stacking contexts* utvärderas barnets `z-index: 1050` endast inom föräldern (`z-index: 100`), vilket gjorde att den osynliga helskärmsbackdropen (`.todo-list-menu-backdrop`, `z-index: 1040`) låg *ovanför* hela menyträdet på mobila vyportar (`<= 640px`). `document.elementFromPoint()` vid alla synliga menyknappar returnerade `DIV.ingredient-row-menu-backdrop.todo-list-menu-backdrop`, så varje fysiskt tryck träffade backdropen och anropade `CloseAllMenus` i stället för menyåtgärden. Tidigare automatiserade tester missade detta eftersom bUnit `.Click()` och JS `element.click()` skickar syntetiska händelser direkt till DOM-noden utan koordinatbaserad hit-testing (`elementFromPoint`).
+    2.  **Första listans smala mobilmeny (`TODO-AUD-01`, CSS-specificitetskonflikt):** Desktopregeln `.todo-list-pill:first-child .todo-list-menu-popover { left: 0; right: auto; }` har specificitet `(0, 3, 0)` och vann över mobilregeln `.todo-list-menu-popover { left: 16px; right: 16px; ... }` med specificitet `(0, 1, 0)` i `@media (max-width: 640px)`.
+-   **Implementerad åtgärd i `src/Phew.Web/wwwroot/app.css`:**
+    -   Höjde `.todo-list-menu-anchor.is-open` till `z-index: 1050` i `@media (max-width: 640px)` så att det öppna ankar-stacking-contextet ligger ovanför `.todo-list-menu-backdrop` (`z-index: 1040`).
+    -   Utökade mobilregeln till `.todo-list-menu-popover, .todo-list-pill:first-child .todo-list-menu-popover` så att alla listor (`1..N`) använder samma bottenplacerade mobilmeny (`position: fixed; left: 16px; right: 16px; bottom: 16px; top: auto; min-width: 0; z-index: 1050;`) på `<= 640px` medan desktop/surfplatta (`> 640px`) behåller sin förankrade `position: absolute`-popover.
+-   **Verifiering:**
+    -   Reproducerat och verifierat med 7 listor över 4 rader i headless Edge med mobil touch-emulering, `document.elementFromPoint()` / `elementsFromPoint()` och faktiska CDP-touchhändelser (`Input.dispatchTouchEvent` `touchStart`/`touchEnd`) för samtliga menyåtgärder (`Flytta vänster`, `Flytta höger`, `Byt namn`, `Arkivera lista`, `Ta bort lista` inklusive avbryt, bekräfta på ovald/vald/sista lista, sidomladdning och realtidssynk till andra sessionen).
+    -   Full vyports- och temamatris (`320×568`, `360×740`, `390×844`, `430×932`, `768×1024`, `1280×800` i både ljust och mörkt tema) verifierad med både touch- och musinmatning.
+    -   Nytt regressionstest i `TodoPageComponentTests`; full Release-testsvit `1 118` godkända .NET-tester (`0` misslyckade, `0` hoppade, `0` byggvarningar) och `45` godkända JS-tester. Fysisk Android-omtest av ägaren återstår.
+
+### TODO-1B.2C --- Interaktions- och livscykelreparation för Att göra-listor
+
+-   [ ] Nästa planerade reparationsuppdrag efter `TODO-1B.2B.1`, före `TODO-1C` (`TODO-AUD-01` flyttades fram och åtgärdades i `TODO-1B.2B.1`):
+    -   `TODO-AUD-02` --- Webbläsarlokal persistens av senast valda aktiva lista (`localStorage['phew.todo.selectedListId']`) samordnad med `TodoPage`s tillståndsavstämning.
+    -   `TODO-AUD-05` --- `PWA-RECONNECT-1` dirty-state- och pending-markörer (`data-phew-unsaved`, `data-phew-pending`) på `/att-gora`, inklusive integration med per-lista-utkasten i minnet.
+    -   `TODO-AUD-06` --- Händelsestyrd förgrundsavstämning vid återkomst från viloläge/frånkoppling utan polling eller bakgrundstrafik.
+    -   `TODO-AUD-07` --- Redundanta/inaktiva knappar i tomtillståndet `"Alla listor är arkiverade"`.
+    -   `TODO-AUD-08` --- Automatisk fokushantering för inline-formulär (`+ Ny lista`, `Byt namn`, `Redigera`, `+ Lägg till anteckning`) samt `Escape`-avbryt vid namnbyte på lista.
+    -   `TODO-AUD-09` --- Kontextmenystängning via dokument-`Escape` (`phew.registerRowMenuHost`) och fokusåterställning till menyknappen (`⋯`).
+
 ### TODO-1C --- Jarvis REST-API
 
--   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis.
--   **Arkitektonisk inriktning:** Återanvänd `TodoService` och `TodoNotifier` (ingen duplicerad affärslogik), använd dedikerade request/response-DTO:er (undvik EF-navigeringscykler), bevara befintlig realtidssynkronisering, kräv explicit autentiserings- och auktoriseringsdesign före implementation (autentiserad åtkomst föredras även på betrott lokalt nätverk), samt fastställ listadressering, hantering av arkiverade listor, dubblett-/idempotenspolicy, validering, felmappning och samtidighet mot backup-återställning före implementation.
+-   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis *(fortsatt blockerad tills `TODO-1B.2B.1` och `TODO-1B.2C` är slutförda och verifierade)*.
+-   **Arkitektonisk inriktning och godkända beslut:** Återanvänd `TodoService` och `TodoNotifier` (ingen duplicerad affärslogik), använd dedikerade request/response-DTO:er (undvik EF-navigeringscykler), bevara befintlig realtidssynkronisering, kräv autentiserad åtkomst även på det lokala nätverket, tillåt initialt inte att Jarvis permanent raderar hela listor, och undvik som standard att lägga till en identisk redan öppen uppgift i samma lista (separat från API-idempotens).
 
 ### SHOP-IMPORT-5 --- Enhetlig receptimport
 
@@ -148,7 +208,7 @@ Godkänd trestegsstrategi och parallellt designspår enligt `DESIGN.md` (designg
 
 ### HOME-UX-2.1 --- Visuell finputsning av Startsidan (Home v0.5)
 
--   [x] **Implementerad och verifierad lokalt** efter ägarens positiva återkoppling på den övergripande Home v0.5-riktningen på fysisk Android och desktop (`QuickNavigationSection.razor`, `Home.razor`, `app.css`, `DESIGN.md`, `BACKLOG.md`). Slutligt ägargodkännande inväntas efter granskning av dessa fyra finjusteringar.
+-   [x] **Implementerad, driftsatt och visuellt granskad med fysiska Android-skärmbilder** efter ägarens positiva återkoppling på den övergripande Home v0.5-riktningen (`QuickNavigationSection.razor`, `Home.razor`, `app.css`, `DESIGN.md`, `BACKLOG.md`). Slutlig explicit ägarstängning är ännu inte registrerad.
 -   **Fyra begärda finjusteringar:**
     1.  **Informationsknapp & panelavstånd:** `8 px` synligt vertikalt avstånd mellan den `44 × 44 px` stora informationsknappen och den öppna `"Personliga snabbval"`-panelen (`margin-top: 8px` på `.home-quick-nav-info-panel`, borttaget negativt vänstermarginalöverlapp och `gap: 6px` i rubrikraden samt subtil aktiv/expanderad bakgrund utan extra tomt utrymme när panelen är stängd).
     2.  **Veckomeny-genvägsikon:** Utbytt från `Icons.Regular.Size24.CalendarLtr` till `Icons.Regular.Size24.Food` (gaffel och kniv) i `QuickNavigationSection.razor` så att `Kalender` och `Veckomeny` omedelbart går att skilja åt.
@@ -206,9 +266,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [ ] Favoritknapp: ARIA och tryckyta.
 -   [ ] Synliga focus-visible-markeringar.
 -   [ ] Dialoger: Escape och fokushantering.
--   [ ] Att-göra: radering utan ångra (samordnas med TODO-UX-1).
--   [ ] Att-göra: emoji-knappar (samordnas med TODO-UX-1).
--   [ ] Att-göra: ARIA och tabbhantering (samordnas med TODO-UX-1).
+-   [x] Att-göra: radering utan ångra *(åtgärdad i `TODO-1B.2B` med flytande `"Ångra"` vid uppgiftsradering och `ConfirmDialog` vid `"Rensa klara"`)*.
+-   [ ] Att-göra: emoji-knappar (`TODO-AUD-18`, samordnas med `TODO-UX-1`).
+-   [ ] Att-göra: ARIA och tabbhantering (`TODO-AUD-17`, samordnas med `TODO-UX-1`).
 -   [ ] Receptdetalj: hero och storlek på raderingsknapp.
 -   [ ] Receptdetalj: beskrivningstexten över den mörka hero-bilden har dålig kontrast och är svårläst i ljust tema.
 -   [ ] Receptimport/redigering: responsiva åtgärdsknappar.
@@ -231,9 +291,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Fas 4 --- TODO-UX-1 (sist bland aktiva UI-projekt)
 
--   [ ] Samlad UX-översyn av att-göra-listorna.
--   Samordna de uppskjutna Argon-punkterna om radering, emoji-knappar och tillgänglighet.
--   Fastställ konkret design och acceptanskriterier innan Hydrogen börjar.
+-   [ ] Samlad mobil-först UX-översyn av att-göra-listorna enligt *Prototype First* (hålls separat och sist bland de aktiva mobila UI-omdesignprojekten).
+-   Samordna de uppskjutna visuella och tillgänglighetsrelaterade Argon-fynden (`TODO-AUD-15` tryckytor `>= 44 × 44 px`, `TODO-AUD-16` delad modal `Escape`/fokusfälla i `UX-1B`, `TODO-AUD-17` ARIA/tablist-semantik och aktiv knappstil, `TODO-AUD-18` Fluent-ikoner och `.is-danger` i menyer, samt `TODO-AUD-19` harmoniserad mobil menypresentation).
+-   Fastställ konkret design och acceptanskriterier via interaktiv prototyp innan Hydrogen börjar.
 
 ## Genomfört --- referens
 
@@ -254,9 +314,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter BUG-1):** `1 090` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända gest-JS-tester, `10` godkända JS-återanslutningstester, `7` godkända JS-lokaldatumtester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter TODO-1B.2B):** `1 117` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester (`18` quick-nav, `7` local-date, `10` gest, `10` återanslutning), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2` och `BUG-1` är slutförd i kod och automatiserade tester (`BUG-2` driftsatt och verifierad av ägaren), men slutlig visuell/interaktiv granskning på fysisk Android/iOS-enhet (inklusive fysisk verifiering av `BUG-1` över midnatt/viloläge) samt produktionsdeploy av `BUG-1` återstår.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2`, `BUG-1`, `HOME-NAV-1`/`HOME-UX-2`/`HOME-UX-2.1` (driftsatt och visuellt granskad med fysiska Android-skärmbilder; slutlig explicit ägarstängning ej registrerad) samt `TODO-1B.2B` är slutförd i kod och automatiserade tester (`BUG-2` driftsatt och verifierad av ägaren), men fysisk verifiering av `BUG-1` över midnatt/viloläge samt produktionsdeploy och fysisk enhetsverifiering av `TODO-1B.2B` återstår.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -265,6 +325,8 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   Direkt migrering eller namnbyte av gamla produktionsvolymen. Ny installation och ZIP-restore valdes istället.
 
 ## Ändringslogg
+
+-   2026-11-29: `TODO-1B.2A` (Argons funktionella granskning med 19 fynd och ägargodkända produktbeslut) registrerad och `TODO-1B.2B` implementerad samt verifierad lokalt (`TodoNotifier.cs`, `TodoService.cs`, `ZipBackupService.cs`, `TodoPage.razor`, `TodoServiceTests.cs`, `ZipBackupServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): enhetlig tillståndsavstämning (`TODO-AUD-03`), per-lista snabbinmatningsutkast i minnet (`TODO-AUD-04`), optimistiskt samtidighetsskydd mot tysta överskrivningar (`TODO-AUD-10`), skiftlägesokänslig listnamnsunikhet över aktiva och arkiverade listor med stöd för `ÅÄÖ` (`TODO-AUD-11`), engångs-`"Ångra"` vid uppgiftsradering och selektiv `ConfirmDialog` för `"Rensa klara"` (`TODO-AUD-12`), domänvalidering och `SortOrder`-normalisering vid ZIP-återställning (`TODO-AUD-13`) samt no-op-kortslutning och skrivlåskoordinering/generationsspårning vid backup-återställning (`TODO-AUD-14`). `TODO-1B.2C` tillagd för kvarvarande interaktions- och livscykelfynd (`TODO-AUD-01`, `02`, `05`–`09`) före `TODO-1C`. Verifierad med `1 117` .NET-tester, `45` JS-tester (`0` varningar) och tvåsessionsverifiering i headless Edge (Scenario A–F).
 
 -   2026-11-29: `HOME-UX-2.1` implementerad och verifierad lokalt (`QuickNavigationSection.razor`, `Home.razor`, `app.css`, `DESIGN.md`, `BACKLOG.md`) efter ägarens positiva återkoppling på Home v0.5: `8 px` separation mellan informationsknapp och öppen panel, `Icons.Regular.Size24.Food` för `Veckomeny`-genvägen, kompakt horisontell rubrikrad i tomt middagstillstånd samt `10 px` tätare övergång mellan snabbval och `"Dagens middag"`. Verifierad med Release-bygge (`0` varningar), `1 097` .NET-tester, `45` JS-enhetstester (`18` quick-nav, `7` local-date, `10` reconnect, `10` swipe) och headless Edge över `12` vyport-/temakombinationer; slutligt ägargodkännande inväntas.
 -   2026-11-29: `HOME-NAV-1` och `HOME-UX-2` prioriterade före `TODO-1C`, implementerade och verifierade lokalt (`quick-nav.js`, `QuickNavigationSection.razor`, `Home.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `WeeklyMenuService.cs`, `MainLayout.razor`, `App.razor`, `app.css`, `quick-nav.test.js`, `HomeV05AndQuickNavTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`). Korrigerade prototypens 140-dagars inaktivitetsregression med `0.1` inaktivitetströskel, kallstartsskydd och `1.20x` relativ hysteres.

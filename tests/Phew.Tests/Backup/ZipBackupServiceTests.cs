@@ -1050,6 +1050,191 @@ public class ZipBackupServiceTests : IDisposable
         result.ErrorMessage.Should().Contain("Ogiltigt format");
     }
 
+    [Theory]
+    [InlineData("empty_list_name")]
+    [InlineData("oversized_list_name")]
+    [InlineData("duplicate_list_name")]
+    [InlineData("empty_task_title")]
+    [InlineData("oversized_task_title")]
+    [InlineData("oversized_task_notes")]
+    public async Task Restore_WithInvalidTodoData_ShouldRejectRollbackAndNotNotify(string scenario)
+    {
+        var targetTodoNotifier = new TodoNotifier();
+        var targetTodoService = new TodoService(_targetDbFactory, targetTodoNotifier);
+        var existingList = await targetTodoService.CreateListAsync("Befintlig lista");
+        await targetTodoService.AddItemAsync(existingList.Id, "Befintlig uppgift", "Befintlig notis");
+
+        var versionBefore = targetTodoNotifier.Version;
+        var restoreGenBefore = targetTodoNotifier.RestoreGeneration;
+        var notifications = 0;
+        targetTodoNotifier.OnChanged += _ => notifications++;
+
+        var oversizedListName = new string('L', TodoList.MaxNameLength + 1);
+        var oversizedTaskTitle = new string('T', TodoItem.MaxTitleLength + 1);
+        var oversizedTaskNotes = new string('N', TodoItem.MaxNotesLength + 1);
+
+        var todoListsJson = scenario switch
+        {
+            "empty_list_name" => """[{ "name": "   ", "sortOrder": 1, "isArchived": false, "items": [] }]""",
+            "oversized_list_name" => $$"""[{ "name": "{{oversizedListName}}", "sortOrder": 1, "isArchived": false, "items": [] }]""",
+            "duplicate_list_name" => """
+                [
+                  { "name": "Återvinning", "sortOrder": 1, "isArchived": false, "items": [] },
+                  { "name": "  återvinning ", "sortOrder": 0, "isArchived": true, "items": [] }
+                ]
+                """,
+            "empty_task_title" => """
+                [
+                  {
+                    "name": "Helgfix",
+                    "sortOrder": 1,
+                    "isArchived": false,
+                    "items": [{ "title": "   ", "isCompleted": false, "sortOrder": 1 }]
+                  }
+                ]
+                """,
+            "oversized_task_title" => $$"""
+                [
+                  {
+                    "name": "Helgfix",
+                    "sortOrder": 1,
+                    "isArchived": false,
+                    "items": [{ "title": "{{oversizedTaskTitle}}", "isCompleted": false, "sortOrder": 1 }]
+                  }
+                ]
+                """,
+            "oversized_task_notes" => $$"""
+                [
+                  {
+                    "name": "Helgfix",
+                    "sortOrder": 1,
+                    "isArchived": false,
+                    "items": [{ "title": "Giltig titel", "notes": "{{oversizedTaskNotes}}", "isCompleted": false, "sortOrder": 1 }]
+                  }
+                ]
+                """,
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+        };
+
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var manifestEntry = archive.CreateEntry("manifest.json");
+            await using (var s = manifestEntry.Open())
+            await using (var w = new StreamWriter(s, Encoding.UTF8))
+            {
+                await w.WriteAsync("""{"formatVersion":1,"application":"Phew","todoListCount":1,"todoItemCount":1}""");
+            }
+
+            var dataEntry = archive.CreateEntry("data.json");
+            await using (var s = dataEntry.Open())
+            await using (var w = new StreamWriter(s, Encoding.UTF8))
+            {
+                await w.WriteAsync($$"""
+                    {
+                      "categories": [],
+                      "recipes": [],
+                      "shoppingListItems": [],
+                      "weeklyMenus": [],
+                      "todoLists": {{todoListsJson}}
+                    }
+                    """);
+            }
+        }
+
+        ms.Position = 0;
+        var restorer = CreateBackupService(_targetDbFactory, "target", todoNotifier: targetTodoNotifier);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeFalse();
+        notifications.Should().Be(0);
+        targetTodoNotifier.Version.Should().Be(versionBefore);
+        targetTodoNotifier.RestoreGeneration.Should().Be(restoreGenBefore);
+
+        var remainingLists = await targetTodoService.GetAllListsAsync(includeArchived: true);
+        remainingLists.Should().ContainSingle(l => l.Name == "Befintlig lista");
+        remainingLists[0].Items.Should().ContainSingle(i => i.Title == "Befintlig uppgift" && i.Notes == "Befintlig notis");
+    }
+
+    [Fact]
+    public async Task Restore_WithNonDenseTodoSortOrders_ShouldNormalizeDeterministically_AndIncrementRestoreGeneration()
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var manifestEntry = archive.CreateEntry("manifest.json");
+            await using (var s = manifestEntry.Open())
+            await using (var w = new StreamWriter(s, Encoding.UTF8))
+            {
+                await w.WriteAsync("""{"formatVersion":1,"application":"Phew","todoListCount":3,"todoItemCount":3}""");
+            }
+
+            var dataEntry = archive.CreateEntry("data.json");
+            await using (var s = dataEntry.Open())
+            await using (var w = new StreamWriter(s, Encoding.UTF8))
+            {
+                await w.WriteAsync("""
+                    {
+                      "categories": [],
+                      "recipes": [],
+                      "shoppingListItems": [],
+                      "weeklyMenus": [],
+                      "todoLists": [
+                        {
+                          "name": "Lista Två",
+                          "sortOrder": 10,
+                          "isArchived": false,
+                          "items": [
+                            { "title": "Sista", "isCompleted": false, "sortOrder": 0 },
+                            { "title": "Första", "isCompleted": false, "sortOrder": 5 },
+                            { "title": "Andra", "isCompleted": true, "sortOrder": 5 }
+                          ]
+                        },
+                        {
+                          "name": "Arkiverad",
+                          "sortOrder": 99,
+                          "isArchived": true,
+                          "items": []
+                        },
+                        {
+                          "name": "Lista Ett",
+                          "sortOrder": 2,
+                          "isArchived": false,
+                          "items": []
+                        }
+                      ]
+                    }
+                    """);
+            }
+        }
+
+        ms.Position = 0;
+        var targetTodoNotifier = new TodoNotifier();
+        var restoreGenBefore = targetTodoNotifier.RestoreGeneration;
+        var restorer = CreateBackupService(_targetDbFactory, "target", todoNotifier: targetTodoNotifier);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeTrue();
+        targetTodoNotifier.RestoreGeneration.Should().Be(restoreGenBefore + 1);
+
+        var targetTodoService = new TodoService(_targetDbFactory, targetTodoNotifier);
+        var lists = await targetTodoService.GetAllListsAsync(includeArchived: true);
+
+        var active = lists.Where(l => !l.IsArchived).ToList();
+        active.Select(l => (l.Name, l.SortOrder)).Should().Equal(
+            ("Lista Ett", 1),
+            ("Lista Två", 2));
+
+        var archived = lists.Single(l => l.IsArchived);
+        archived.Name.Should().Be("Arkiverad");
+        archived.SortOrder.Should().Be(0);
+
+        active[1].Items.Select(i => (i.Title, i.SortOrder)).Should().Equal(
+            ("Första", 1),
+            ("Andra", 2),
+            ("Sista", 3));
+    }
+
     public void Dispose()
     {
         _sourceDbFactory.Dispose();

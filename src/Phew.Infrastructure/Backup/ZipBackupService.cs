@@ -7,6 +7,7 @@ using Phew.Core.Interfaces;
 using Phew.Core.Models;
 using Phew.Core.Services;
 using Phew.Infrastructure.Data;
+using Phew.Infrastructure.Services;
 using Phew.Infrastructure.Storage;
 
 namespace Phew.Infrastructure.Backup;
@@ -536,7 +537,12 @@ public class ZipBackupService : IBackupService
                 File.Copy(existingImg, Path.Combine(shadowImagesDir, Path.GetFileName(existingImg)), overwrite: true);
             }
 
-            // 5. Execute Database + Filesystem changes inside an atomic transaction with rollback recovery
+            // 5. Execute Database + Filesystem changes inside an atomic transaction with rollback recovery.
+            // Coordinate with TodoService.WriteLock so concurrent To-Do mutations cannot interleave
+            // with table replacement or read/write partially replaced IDs.
+            await TodoService.AcquireWriteLockAsync(cancellationToken);
+            try
+            {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -1010,30 +1016,125 @@ public class ZipBackupService : IBackupService
                 var restoredTodoItemsCount = 0;
                 if (todoListsToRestore.Count > 0)
                 {
-                    foreach (var listDto in todoListsToRestore)
+                    var seenTodoListNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!replaceExisting)
                     {
+                        var existingTodoNames = await db.TodoLists
+                            .AsNoTracking()
+                            .Select(l => l.Name)
+                            .ToListAsync(cancellationToken);
+                        foreach (var existingName in existingTodoNames)
+                        {
+                            seenTodoListNames.Add(existingName.Trim());
+                        }
+                    }
+
+                    var restoredTodoListPairs = new List<(TodoList List, int RawSortOrder, int OriginalIndex)>(todoListsToRestore.Count);
+
+                    for (var listIdx = 0; listIdx < todoListsToRestore.Count; listIdx++)
+                    {
+                        var listDto = todoListsToRestore[listIdx];
+                        var trimmedListName = (listDto.Name ?? string.Empty).Trim();
+                        if (string.IsNullOrWhiteSpace(trimmedListName))
+                        {
+                            throw new InvalidOperationException("Ogiltig att göra-lista i säkerhetskopian: listnamn saknas.");
+                        }
+
+                        if (trimmedListName.Length > TodoList.MaxNameLength)
+                        {
+                            throw new InvalidOperationException(
+                                $"Ogiltig att göra-lista i säkerhetskopian: listnamnet \"{trimmedListName}\" överskrider {TodoList.MaxNameLength} tecken.");
+                        }
+
+                        if (!seenTodoListNames.Add(trimmedListName))
+                        {
+                            throw new InvalidOperationException(
+                                $"Ogiltig säkerhetskopia: duplicerat namn på att göra-lista \"{trimmedListName}\".");
+                        }
+
+                        var rawItems = listDto.Items ?? [];
+                        var restoredItemPairs = new List<(TodoItem Item, int RawSortOrder, int OriginalIndex)>(rawItems.Count);
+
+                        for (var itemIdx = 0; itemIdx < rawItems.Count; itemIdx++)
+                        {
+                            var itemDto = rawItems[itemIdx];
+                            var trimmedTitle = (itemDto.Title ?? string.Empty).Trim();
+                            if (string.IsNullOrWhiteSpace(trimmedTitle))
+                            {
+                                throw new InvalidOperationException(
+                                    $"Ogiltig uppgift i att göra-listan \"{trimmedListName}\": titel saknas.");
+                            }
+
+                            if (trimmedTitle.Length > TodoItem.MaxTitleLength)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Ogiltig uppgift i att göra-listan \"{trimmedListName}\": titeln överskrider {TodoItem.MaxTitleLength} tecken.");
+                            }
+
+                            var trimmedNotes = string.IsNullOrWhiteSpace(itemDto.Notes) ? null : itemDto.Notes.Trim();
+                            if (trimmedNotes != null && trimmedNotes.Length > TodoItem.MaxNotesLength)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Ogiltig uppgift \"{trimmedTitle}\" i att göra-listan \"{trimmedListName}\": anteckningen överskrider {TodoItem.MaxNotesLength} tecken.");
+                            }
+
+                            var restoredItem = new TodoItem
+                            {
+                                Title = trimmedTitle,
+                                Notes = trimmedNotes,
+                                IsCompleted = itemDto.IsCompleted,
+                                CompletedAt = itemDto.IsCompleted ? itemDto.CompletedAt : null,
+                                CreatedAt = itemDto.CreatedAt,
+                                UpdatedAt = itemDto.UpdatedAt
+                            };
+
+                            restoredItemPairs.Add((restoredItem, itemDto.SortOrder, itemIdx));
+                        }
+
+                        var orderedItems = restoredItemPairs
+                            .OrderBy(p => p.RawSortOrder > 0 ? p.RawSortOrder : int.MaxValue)
+                            .ThenBy(p => p.OriginalIndex)
+                            .Select((p, idx) =>
+                            {
+                                p.Item.SortOrder = idx + 1;
+                                return p.Item;
+                            })
+                            .ToList();
+
                         var restoredList = new TodoList
                         {
-                            Name = string.IsNullOrWhiteSpace(listDto.Name) ? "Lista" : listDto.Name.Trim(),
-                            SortOrder = listDto.SortOrder,
+                            Name = trimmedListName,
+                            SortOrder = listDto.IsArchived ? 0 : listDto.SortOrder,
                             IsArchived = listDto.IsArchived,
                             ArchivedAt = listDto.IsArchived ? listDto.ArchivedAt : null,
                             CreatedAt = listDto.CreatedAt,
                             UpdatedAt = listDto.UpdatedAt,
-                            Items = (listDto.Items ?? []).Select(itemDto => new TodoItem
-                            {
-                                Title = itemDto.Title,
-                                Notes = string.IsNullOrWhiteSpace(itemDto.Notes) ? null : itemDto.Notes.Trim(),
-                                IsCompleted = itemDto.IsCompleted,
-                                CompletedAt = itemDto.IsCompleted ? itemDto.CompletedAt : null,
-                                SortOrder = itemDto.SortOrder,
-                                CreatedAt = itemDto.CreatedAt,
-                                UpdatedAt = itemDto.UpdatedAt
-                            }).ToList()
+                            Items = orderedItems
                         };
 
                         restoredTodoItemsCount += restoredList.Items.Count;
-                        db.TodoLists.Add(restoredList);
+                        restoredTodoListPairs.Add((restoredList, listDto.SortOrder, listIdx));
+                    }
+
+                    var orderedActiveLists = restoredTodoListPairs
+                        .Where(p => !p.List.IsArchived)
+                        .OrderBy(p => p.RawSortOrder > 0 ? p.RawSortOrder : int.MaxValue)
+                        .ThenBy(p => p.OriginalIndex)
+                        .Select(p => p.List)
+                        .ToList();
+
+                    for (var i = 0; i < orderedActiveLists.Count; i++)
+                    {
+                        orderedActiveLists[i].SortOrder = i + 1;
+                    }
+
+                    foreach (var pair in restoredTodoListPairs)
+                    {
+                        if (pair.List.IsArchived)
+                        {
+                            pair.List.SortOrder = 0;
+                        }
+                        db.TodoLists.Add(pair.List);
                     }
 
                     await db.SaveChangesAsync(cancellationToken);
@@ -1087,7 +1188,7 @@ public class ZipBackupService : IBackupService
                 _shoppingListNotifier?.ClearDeletedItems();
                 _shoppingListNotifier?.NotifyOrderingChanged();
                 _calendarNotifier?.NotifyChanged();
-                _todoNotifier?.NotifyChanged();
+                _todoNotifier?.NotifyRestored();
                 _familyMemberNotifier?.NotifyChanged();
                 _recipeRatingNotifier?.NotifyChanged();
 
@@ -1128,6 +1229,11 @@ public class ZipBackupService : IBackupService
                 }
 
                 return Fail($"Återställningen avbröts och rullades tillbaka: {innerEx.Message}");
+            }
+            }
+            finally
+            {
+                TodoService.ReleaseWriteLock();
             }
         }
         catch (InvalidDataException)
