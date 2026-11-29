@@ -206,15 +206,17 @@ public class CalendarPageAndHomeTests : TestContext
             mondayCard.TextContent.Should().Contain("Heldag");
             mondayCard.TextContent.Should().Contain("08:30");
             mondayCard.TextContent.Should().Contain("18:00–19:30");
-            // Collapsed state hides location and shows compact person count for 2+ people
+            // Collapsed state hides location and shows discreet participant count for 2+ people
             mondayCard.TextContent.Should().NotContain("Hallen");
-            mondayCard.QuerySelector(".calendar-event-person-badge.is-count")!.TextContent.Trim().Should().Be("2");
-            mondayCard.QuerySelectorAll(".calendar-indicator-badge").Should().NotBeEmpty();
+            mondayCard.QuerySelectorAll(".calendar-event-participant-text")[2].TextContent.Trim().Should().Be("2 deltagare");
+            mondayCard.QuerySelectorAll(".calendar-row-indicator").Should().NotBeEmpty();
             mondayCard.QuerySelector(".calendar-recurring-indicator svg").Should().NotBeNull();
+            mondayCard.QuerySelector(".calendar-reminder-indicator svg").Should().NotBeNull();
             mondayCard.TextContent.Should().NotContain("🔁");
+            mondayCard.TextContent.Should().NotContain("🔔");
 
             var tuesdayCard = cut.Find(".calendar-day-card[data-date='2026-11-10']");
-            tuesdayCard.TextContent.Should().Contain("Inga händelser planerade.");
+            tuesdayCard.TextContent.Should().Contain("Inga aktiviteter");
         });
 
         // Expanding Kvällsträning reveals location and full member names
@@ -292,7 +294,7 @@ public class CalendarPageAndHomeTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Inga händelser planerade.");
+            cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Inga aktiviteter");
             cut.Find(".weekly-feedback-banner.rb-feedback-success.rb-feedback-floating")
                 .TextContent.Should().Contain("togs bort");
         });
@@ -338,7 +340,7 @@ public class CalendarPageAndHomeTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".calendar-day-card[data-date='2026-11-09']").TextContent.Should().Contain("Inga händelser planerade.");
+            cut.Find(".calendar-day-card[data-date='2026-11-09']").TextContent.Should().Contain("Inga aktiviteter");
             cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Pianolektion (flyttad)");
             cut.Find(".calendar-day-card[data-date='2026-11-11']").TextContent.Should().Contain("Pianolektion");
         });
@@ -351,7 +353,7 @@ public class CalendarPageAndHomeTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".calendar-day-card[data-date='2026-11-11']").TextContent.Should().Contain("Inga händelser planerade.");
+            cut.Find(".calendar-day-card[data-date='2026-11-11']").TextContent.Should().Contain("Inga aktiviteter");
             cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Pianolektion (flyttad)");
         });
 
@@ -366,7 +368,7 @@ public class CalendarPageAndHomeTests : TestContext
         cut.Find(".calendar-scope-series-btn").Click();
 
         cut.WaitForAssertion(() =>
-            cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Inga händelser planerade."));
+            cut.Find(".calendar-day-card[data-date='2026-11-10']").TextContent.Should().Contain("Inga aktiviteter"));
     }
 
     [Fact]
@@ -397,11 +399,11 @@ public class CalendarPageAndHomeTests : TestContext
             mondayCard.TextContent.Should().NotContain("Veckomeny");
             mondayCard.QuerySelector($"a[href='/recept/{recipe.Id}']").Should().BeNull();
             mondayCard.QuerySelector("a[href='/veckomeny?datum=2026-11-09']").Should().BeNull();
-            mondayCard.TextContent.Should().Contain("Inga händelser planerade.");
+            mondayCard.TextContent.Should().Contain("Inga aktiviteter");
 
             var tuesdayCard = cut.Find(".calendar-day-card[data-date='2026-11-10']");
             tuesdayCard.QuerySelectorAll(".calendar-dinner-row").Should().BeEmpty();
-            tuesdayCard.TextContent.Should().Contain("Inga händelser planerade.");
+            tuesdayCard.TextContent.Should().Contain("Inga aktiviteter");
         });
     }
 
@@ -501,7 +503,7 @@ public class CalendarPageAndHomeTests : TestContext
         Services.AddSingleton<IJSRuntime>(new ThrowingJsRuntime(new JSDisconnectedException("Disconnected")));
 
         var cut = RenderComponent<CalendarPage>();
-        cut.WaitForAssertion(() => cut.Markup.Should().Contain("Familjekalender"));
+        cut.WaitForAssertion(() => cut.Find(".calendar-page-title").TextContent.Trim().Should().Be("Kalender"));
     }
 
     [Fact]
@@ -552,13 +554,12 @@ public class CalendarPageAndHomeTests : TestContext
         var mondayItems = cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-item").ToList();
         mondayItems.Should().HaveCount(3);
 
-        // 0 people -> no person badge; 1 person -> name badge; 3 people -> icon + count
-        mondayItems[0].QuerySelectorAll(".calendar-event-person-badge").Should().BeEmpty();
-        mondayItems[1].QuerySelector(".calendar-event-person-badge")!.TextContent.Trim().Should().Be("Leo");
-        var multiBadge = mondayItems[2].QuerySelector(".calendar-event-person-badge.is-count")!;
-        multiBadge.TextContent.Trim().Should().Be("3");
-        multiBadge.GetAttribute("title").Should().Be("Leo, Maya, Erik");
-        multiBadge.QuerySelector("svg").Should().NotBeNull();
+        // 0 people -> Gemensam; 1 person -> name; 3 people -> "3 deltagare"
+        mondayItems[0].QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("Gemensam");
+        mondayItems[1].QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("Leo");
+        var multiText = mondayItems[2].QuerySelector(".calendar-event-participant-text")!;
+        multiText.TextContent.Trim().Should().Be("3 deltagare");
+        multiText.GetAttribute("title").Should().Be("Leo, Maya, Erik");
 
         // All collapsed initially; no legacy expand button, floating menus, or permanently visible edit/delete buttons
         cut.FindAll(".calendar-event-expand-btn").Should().BeEmpty();
@@ -662,7 +663,7 @@ public class CalendarPageAndHomeTests : TestContext
             items.Should().HaveCount(2);
 
             // Event with location + 1 participant: name in summary, location in details, no participant section in details
-            items[0].QuerySelector(".calendar-event-summary-btn .calendar-event-person-badge")!.TextContent.Trim().Should().Be("Leo");
+            items[0].QuerySelector(".calendar-event-summary-btn .calendar-event-participant-text")!.TextContent.Trim().Should().Be("Leo");
             var firstDetails = items[0].QuerySelector(".calendar-event-details")!;
             firstDetails.QuerySelector(".calendar-event-location")!.TextContent.Should().Contain("Badhuset");
             firstDetails.QuerySelectorAll(".calendar-event-members").Should().BeEmpty();
@@ -671,7 +672,7 @@ public class CalendarPageAndHomeTests : TestContext
             firstDetails.QuerySelector(".calendar-event-delete-btn").Should().NotBeNull();
 
             // Event with no location/notes + 1 participant: name in summary, no empty meta container in details
-            items[1].QuerySelector(".calendar-event-summary-btn .calendar-event-person-badge")!.TextContent.Trim().Should().Be("Maya");
+            items[1].QuerySelector(".calendar-event-summary-btn .calendar-event-participant-text")!.TextContent.Trim().Should().Be("Maya");
             var secondDetails = items[1].QuerySelector(".calendar-event-details")!;
             secondDetails.QuerySelectorAll(".calendar-event-details-meta").Should().BeEmpty();
             secondDetails.QuerySelectorAll(".calendar-event-members").Should().BeEmpty();
@@ -713,8 +714,8 @@ public class CalendarPageAndHomeTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            var badge = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge.is-count");
-            badge.TextContent.Trim().Should().Be("2");
+            var participant = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text");
+            participant.TextContent.Trim().Should().Be("2 deltagare");
         });
 
         // Edit event: saved participants are selected, remove Erik, save
@@ -730,8 +731,8 @@ public class CalendarPageAndHomeTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            var badge = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge");
-            badge.TextContent.Trim().Should().Be("Anna");
+            var participant = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text");
+            participant.TextContent.Trim().Should().Be("Anna");
         });
     }
 
@@ -773,21 +774,21 @@ public class CalendarPageAndHomeTests : TestContext
         var homeCut = RenderComponent<Home>();
 
         calCut.WaitForAssertion(() =>
-            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge.is-count")
+            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text")
                 .GetAttribute("title").Should().Be("Anna, Erik"));
         homeCut.WaitForAssertion(() => homeCut.Markup.Should().Contain("Anna, Erik"));
 
         // Rename Anna -> Annika
         await bundle.FamilyMemberService.RenameAsync(anna.Id, "Annika");
         calCut.WaitForAssertion(() =>
-            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge.is-count")
+            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text")
                 .GetAttribute("title").Should().Be("Annika, Erik"));
         homeCut.WaitForAssertion(() => homeCut.Markup.Should().Contain("Annika, Erik"));
 
         // Permanently delete Erik -> event stays, only Annika remains
         await bundle.FamilyMemberService.DeleteAsync(erik.Id);
         calCut.WaitForAssertion(() =>
-            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge")
+            calCut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text")
                 .TextContent.Trim().Should().Be("Annika"));
         homeCut.WaitForAssertion(() =>
         {
@@ -865,7 +866,7 @@ public class CalendarPageAndHomeTests : TestContext
             items[0].QuerySelector(".calendar-event-delete-btn").Should().NotBeNull();
 
             // Event 2: 1 participant in summary, no location/notes -> placeholder shown in details + Saga in summary
-            items[1].QuerySelector(".calendar-event-summary-btn .calendar-event-person-badge")!.TextContent.Trim().Should().Be("Saga");
+            items[1].QuerySelector(".calendar-event-summary-btn .calendar-event-participant-text")!.TextContent.Trim().Should().Be("Saga");
             items[1].QuerySelector(".calendar-event-empty-details")!.TextContent.Trim().Should().Be("Ingen övrig information.");
 
             // Event 3: 2 participants -> participant chips shown, NO placeholder
@@ -906,8 +907,9 @@ public class CalendarPageAndHomeTests : TestContext
         var cut = RenderComponent<CalendarPage>();
         cut.WaitForAssertion(() =>
         {
-            var badge = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge");
-            badge.TextContent.Trim().Should().Be("Saga");
+            var participant = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text");
+            participant.TextContent.Trim().Should().Be("Saga");
+            participant.TextContent.Trim().Should().NotBe("Gemensam");
         });
 
         // Expand and click Edit -> Series
@@ -925,7 +927,7 @@ public class CalendarPageAndHomeTests : TestContext
         // Save without selecting relational chips -> legacy "Saga" is preserved, not silently discarded
         cut.Find("form.calendar-form-body").Submit();
         cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().BeEmpty());
-        cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge")
+        cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-participant-text")
             .TextContent.Trim().Should().Be("Saga");
 
         // Turning off shared events should not match legacy personal event as shared, nor match Erik
@@ -933,5 +935,41 @@ public class CalendarPageAndHomeTests : TestContext
         cut.WaitForAssertion(() =>
             cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-item").Should().BeEmpty());
         _ = saga;
+    }
+
+    [Fact]
+    public async Task CalendarPage_MinimalistLayout_ShouldRenderHeadingWeekNavSentenceCaseDaysTodayAndLongTitles()
+    {
+        var today = new DateOnly(2026, 11, 26); // Thursday, Week 48
+        using var bundle = SetupServices(today);
+
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Mycket lång händelsetitel som behöver kunna radbrytas naturligt utan att klippas av på smala mobila vyer",
+            StartDate = today,
+            IsAllDay = false,
+            StartTime = new TimeOnly(14, 15),
+            EndTime = new TimeOnly(15, 45)
+        });
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-page-title").TextContent.Trim().Should().Be("Kalender");
+            cut.Find(".calendar-new-event-btn").TextContent.Trim().Should().Be("+ Ny händelse");
+            cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 48, 2026");
+            cut.Find(".calendar-week-range").TextContent.Trim().Should().Be("23–29 november");
+
+            cut.Find(".calendar-prev-week-btn").GetAttribute("aria-label").Should().Be("Föregående vecka");
+            cut.Find(".calendar-next-week-btn").GetAttribute("aria-label").Should().Be("Nästa vecka");
+
+            var todaySection = cut.Find(".calendar-day-section[data-date='2026-11-26']");
+            todaySection.QuerySelector(".calendar-day-heading")!.TextContent.Trim().Should().Be("Torsdag 26 november");
+            todaySection.QuerySelector(".calendar-day-today-indicator")!.TextContent.Trim().Should().Be("Idag");
+            todaySection.QuerySelector(".calendar-day-add-btn")!.GetAttribute("aria-label").Should().Contain("torsdag 26 november");
+            todaySection.QuerySelector(".calendar-event-title")!.TextContent.Should()
+                .Contain("Mycket lång händelsetitel som behöver kunna radbrytas naturligt utan att klippas av på smala mobila vyer");
+            todaySection.QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("Gemensam");
+        });
     }
 }

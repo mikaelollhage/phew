@@ -6,31 +6,12 @@
 @inject IJSRuntime JSRuntime
 @inject ILogger<CalendarPage> Logger
 
-<PageTitle>Familjekalender — Vecka @currentWeek.IsoWeek — PHEW!</PageTitle>
+<PageTitle>Kalender — Vecka @currentWeek.IsoWeek — PHEW!</PageTitle>
 
-<div class="page-header weekly-menu-header calendar-page-header">
-    <div>
-        <div class="weekly-menu-title-row">
-            <h1 class="page-title">Familjekalender · Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</h1>
-        </div>
-        <p class="page-subtitle weekly-date-range">@currentWeek.FormatDateRangeSwedish()</p>
-    </div>
-
-    <div class="weekly-nav-controls calendar-nav-controls">
-        <div class="weekly-nav-primary-row">
-            <button type="button"
-                    class="btn-secondary-custom btn-md calendar-prev-week-btn"
-                    disabled="@isLoading"
-                    @onclick="LoadPreviousWeekAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ArrowLeft())" Color="Color.Neutral" /> Föregående vecka
-            </button>
-
-            <button type="button"
-                    class="btn-secondary-custom btn-md calendar-next-week-btn"
-                    disabled="@isLoading"
-                    @onclick="LoadNextWeekAsync">
-                Nästa vecka <FluentIcon Value="@(new Icons.Regular.Size20.ArrowRight())" Color="Color.Neutral" />
-            </button>
+<div class="calendar-page">
+    <header class="calendar-page-header">
+        <div class="calendar-header-top">
+            <h1 class="page-title calendar-page-title">Kalender</h1>
 
             <button type="button"
                     class="btn-primary-custom btn-md calendar-new-event-btn"
@@ -40,57 +21,82 @@
             </button>
         </div>
 
+        <nav class="calendar-week-nav" aria-label="Veckonavigering">
+            <button type="button"
+                    class="calendar-week-nav-btn calendar-prev-week-btn"
+                    disabled="@isLoading"
+                    aria-label="Föregående vecka"
+                    title="Föregående vecka"
+                    @onclick="LoadPreviousWeekAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+
+            <div class="calendar-week-summary">
+                <span class="calendar-week-label">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
+                <span class="calendar-week-range">@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
+            </div>
+
+            <button type="button"
+                    class="calendar-week-nav-btn calendar-next-week-btn"
+                    disabled="@isLoading"
+                    aria-label="Nästa vecka"
+                    title="Nästa vecka"
+                    @onclick="LoadNextWeekAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+        </nav>
+
         @if (currentWeek.WeekStartDate != CalendarWeek.FromDate(localToday).WeekStartDate)
         {
-            <div class="weekly-nav-today-row">
+            <div class="calendar-week-today-row">
                 <button type="button"
-                        class="btn-secondary-custom btn-md calendar-today-week-btn"
+                        class="calendar-today-week-btn"
                         disabled="@isLoading"
                         @onclick="LoadCurrentWeekAsync">
                     Denna vecka
                 </button>
             </div>
         }
-    </div>
+    </header>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    @if (isLoading)
+    {
+        <div class="calendar-loading-state">
+            <FluentProgressRing />
+        </div>
+    }
+    else
+    {
+        <CalendarMemberFilterBar Members="availableFamilyMembers"
+                                 State="filterState"
+                                 FilteredCount="filteredOccurrencesCount"
+                                 TotalCount="allWeekOccurrences.Count"
+                                 OnSelectAll="HandleSelectAllAsync"
+                                 OnReset="HandleResetFilterAsync"
+                                 OnToggleMember="HandleToggleMemberAsync"
+                                 OnToggleShared="HandleToggleSharedAsync" />
+
+        <div class="calendar-days-list">
+            @foreach (var date in currentWeek.GetDates())
+            {
+                var dayOccurrences = occurrencesByDate.TryGetValue(date, out var list) ? list : (IReadOnlyList<CalendarOccurrenceDto>)[];
+
+                <CalendarDayCard @key="@date.ToString("yyyy-MM-dd")"
+                                 Date="date"
+                                 IsToday="@(date == localToday)"
+                                 Occurrences="dayOccurrences"
+                                 EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
+                                 ExpandedOccurrenceKeys="expandedOccurrenceKeys"
+                                 OnToggleEventExpanded="ToggleEventExpanded"
+                                 OnAddEvent="OpenNewEventForDate"
+                                 OnEditEvent="HandleEditEventRequestedAsync"
+                                 OnDeleteEvent="HandleDeleteEventRequested" />
+            }
+        </div>
+    }
 </div>
-
-<ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
-
-@if (isLoading)
-{
-    <div style="display: flex; justify-content: center; padding: 60px;">
-        <FluentProgressRing />
-    </div>
-}
-else
-{
-    <CalendarMemberFilterBar Members="availableFamilyMembers"
-                             State="filterState"
-                             FilteredCount="filteredOccurrencesCount"
-                             TotalCount="allWeekOccurrences.Count"
-                             OnSelectAll="HandleSelectAllAsync"
-                             OnReset="HandleResetFilterAsync"
-                             OnToggleMember="HandleToggleMemberAsync"
-                             OnToggleShared="HandleToggleSharedAsync" />
-
-    <div class="weekly-days-list calendar-days-list">
-        @foreach (var date in currentWeek.GetDates())
-        {
-            var dayOccurrences = occurrencesByDate.TryGetValue(date, out var list) ? list : (IReadOnlyList<CalendarOccurrenceDto>)[];
-
-            <CalendarDayCard @key="@date.ToString("yyyy-MM-dd")"
-                             Date="date"
-                             IsToday="@(date == localToday)"
-                             Occurrences="dayOccurrences"
-                             EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
-                             ExpandedOccurrenceKeys="expandedOccurrenceKeys"
-                             OnToggleEventExpanded="ToggleEventExpanded"
-                             OnAddEvent="OpenNewEventForDate"
-                             OnEditEvent="HandleEditEventRequestedAsync"
-                             OnDeleteEvent="HandleDeleteEventRequested" />
-        }
-    </div>
-}
 
 <CalendarEventFormModal IsVisible="showEventFormModal"
                         InitialDate="formInitialDate"
@@ -313,17 +319,17 @@ else
     private string GetDayEmptyMessage(DateOnly date, int filteredDayCount)
     {
         if (filteredDayCount > 0)
-            return "Inga händelser planerade.";
+            return "Inga aktiviteter";
 
         var activeIds = GetActiveMemberIds();
         if (filterState.IsDefaultState(activeIds))
-            return "Inga händelser planerade.";
+            return "Inga aktiviteter";
 
         var hadEventsOnDay = unfilteredCountByDate.TryGetValue(date, out var count) && count > 0;
         if (hadEventsOnDay || (filterState.SelectedMemberIds.Count == 0 && !filterState.ShowShared))
             return "Inga aktiviteter för valda filter";
 
-        return "Inga händelser planerade.";
+        return "Inga aktiviteter";
     }
 
     private Task HandleSelectAllAsync() => HandleResetFilterAsync();

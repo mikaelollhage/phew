@@ -30,6 +30,34 @@ public static class CalendarDisplayHelper
     public static string GetOccurrenceKey(CalendarOccurrenceDto occurrence) =>
         $"{occurrence.CalendarEventId}:{occurrence.OriginalDate:yyyy-MM-dd}";
 
+    public static string FormatDayHeadingSentenceCase(DateOnly date)
+    {
+        var dayName = CalendarWeek.GetSwedishDayName(date);
+        var monthName = date.ToString("MMMM", SwedishCulture).ToLower(SwedishCulture);
+        return $"{dayName} {date.Day} {monthName}";
+    }
+
+    public static string FormatCompactDateRangeSwedish(CalendarWeek week)
+    {
+        var start = week.WeekStartDate;
+        var end = week.WeekEndDate;
+
+        var startMonth = start.ToString("MMMM", SwedishCulture).ToLower(SwedishCulture);
+        var endMonth = end.ToString("MMMM", SwedishCulture).ToLower(SwedishCulture);
+
+        if (start.Year != end.Year)
+        {
+            return $"{start.Day} {startMonth} {start.Year} – {end.Day} {endMonth} {end.Year}";
+        }
+
+        if (start.Month != end.Month)
+        {
+            return $"{start.Day} {startMonth} – {end.Day} {endMonth}";
+        }
+
+        return $"{start.Day}–{end.Day} {endMonth}";
+    }
+
     public static string FormatTimeRange(bool isAllDay, TimeOnly? startTime, TimeOnly? endTime)
     {
         if (isAllDay)

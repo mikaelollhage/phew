@@ -20,8 +20,12 @@ This document defines the design direction for PHEW!. It complements `ARCHITECTU
 - **Simple:** Make common actions obvious and information easy to scan.
 - **Consistent:** Reuse established visual and interaction patterns across pages.
 - **Human:** Preserve warmth, approachable language and the family-oriented identity.
-- **Mobile First:** Prioritize everyday use on a phone without neglecting tablet and desktop layouts.
-- **Functional minimalism:** Simplify presentation, never remove useful functionality merely for aesthetic reasons.
+- **Minimalism must not compromise information hierarchy:** Removing unnecessary visual elements must never remove meaningful visual boundaries.
+- **Related information should form recognizable visual groups:** Users should immediately see which items belong together, even when rows are expanded.
+- **Subtle surfaces and separators are appropriate when they improve comprehension:** Gentle surface tinting and restrained accents can clarify grouping without returning to heavy nested cards.
+- **Spacing should communicate relationships between elements:** Use tighter spacing within a group and noticeably larger spacing between separate groups.
+- **Compactness must not compromise accessibility:** Reduce unnecessary vertical whitespace while preserving comfortable touch targets (`>= 44 × 44 px` on mobile) and text contrast.
+- **Validate designs using realistic content density:** Test layouts with dense, overlapping, multi-participant, and expanded items — not only sparse demonstration data.
 
 ## 3. Brand and color
 
@@ -101,11 +105,22 @@ Minor bug fixes and narrowly scoped accessibility or consistency corrections do 
 
 ## 8. Approved design decisions
 
-### Calendar — CAL-3
+### Calendar — CAL-3, CAL-UX-1 and CAL-UX-1.1 (Hybrid)
 
-The owner has approved a compact, minimalist family member filter with multi-selection, an All/reset action and independent visibility of shared events. Events without assigned participants are treated as shared. Matching uses effective occurrence participants, including recurrence exceptions. Filter preferences are browser-local, with all members and shared events visible by default.
+The owner has approved a compact, minimalist family member filter (`CAL-3`) with multi-selection, an All/reset action and independent visibility of shared events. Events without assigned participants are treated as shared. Matching uses effective occurrence participants, including recurrence exceptions. Filter preferences are browser-local, with all members and shared events visible by default.
 
-This approval covers the filter concept, not a complete redesign of the calendar. The proposed CAL-UX-1 visual refresh remains a separate design exercise.
+Building on `CAL-3`, `CAL-3.1` and `CAL-UX-1`, physical Android review showed that a completely flat calendar layout made it too hard to associate events with their corresponding days. The owner therefore approved the **Hybrid** calendar pattern (`CAL-UX-1.1`, prototype v0.2), implemented in `CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs` and `app.css`.
+
+The following evolving design patterns were established by `CAL-UX-1` and `CAL-UX-1.1` (intended as reusable references rather than rigid universal requirements for every future page):
+
+- **Page heading and primary action:** Concise sentence-case page title (`"Kalender"`) paired alongside the primary action (`"+ Ny händelse"`) in a compact, naturally wrapping header row.
+- **Compact period navigation:** Three-part navigation with compact `44 × 44 px` icon buttons on the left/right and centered period title (`Vecka 48, 2026`) plus secondary date interval (`23–29 november`), with a discreet `"Denna vecka"` return control when viewing another week.
+- **Lightweight filter sections:** Integrate filters directly on the page background without a surrounding card, separated by subtle horizontal dividers and spacing, with restrained green selection styling, discreet reset control and conditional match count.
+- **Flat grouped lists & hybrid grouping:** Use lightweight tinted full-width section headings (sentence-case `Torsdag 26 november`, discreet `"Idag"` indicator, compact right-aligned `+` icon button) and subtly tinted list rows with a narrow muted green left accent strip (`3 px`), keeping spacing between groups larger than spacing between items within a group and keeping empty sections compact.
+- **Expandable information rows:** Three-region rows (left tabular time column, center title and secondary metadata, right chevron) where the entire summary row is an accessible button (`aria-expanded`) and expanded details share the same coherent event unit via a subtle top separator rather than a second disconnected card.
+- **Secondary metadata:** Present participant summaries (`Saga`, `3 deltagare`, `Gemensam`) and Fluent UI recurrence/reminder icons as calm secondary metadata instead of prominent colored pills or emoji.
+- **Empty section and empty detail states:** Concise, calm secondary text distinguishing genuinely empty sections (`"Inga aktiviteter"`) from filtered-out sections (`"Inga aktiviteter för valda filter"`), and `"Ingen övrig information."` when expanded details have no extra metadata.
+- **Restrained semantic color usage:** Reserve green primarily for primary actions, selected filters, today indication and focus states, keeping Light and Dark themes equally balanced.
 
 ### Connection and recovery status — PWA-UX-1
 
@@ -132,7 +147,7 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 - [ ] Favorites
 - [ ] Weekly menu
 - [ ] Shopping list
-- [ ] Calendar (full visual refresh; CAL-3 filter concept already approved)
+- [x] Calendar (full visual refresh; CAL-3 filter concept and CAL-UX-1 minimalist redesign approved and implemented; physical-device verification pending)
 - [ ] To-do lists
 - [ ] Notifications
 - [ ] Settings
@@ -163,3 +178,5 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 
 - **2026-11-29 — 0.1:** Established the initial minimalist design direction, brand references, accessibility goals, Prototype First workflow, approved CAL-3 concept and proposed page-by-page design inventory.
 - **2026-11-29:** Documented the approved `PWA-UX-1` Connection and recovery status pattern, implementation and verification status.
+- **2026-11-29:** Documented the approved `CAL-UX-1` Minimalist Calendar redesign and its evolving reusable patterns.
+- **2026-11-29:** Documented `CAL-UX-1.1` Hybrid calendar visual grouping refinement and updated design principles (hierarchy, visual grouping, spacing, realistic density validation).

@@ -65,6 +65,14 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Åtgärder:** `CalendarMemberFilter` klassificerar endast tillfällen utan både `ParticipantMemberIds` och `FamilyMembers` som gemensamma händelser. `CalendarEventFormModal` och `CalendarService` bevarar okopplade legacy-deltagare med tydlig upplysning och explicit `"rensa"`-val i stället för tyst bortfall, och rensar `FamilyMembersCsv` när relationella deltagare sparas eller uttryckligen rensas. `CalendarDayCard` visar `"Ingen övrig information."` i sekundär stil när expanderade detaljer saknar plats, anteckningar och flerdags-/flerdeltagarinnehåll.
 -   **Verifiering:** `5` nya riktade regressionstester i `CalendarMemberFilterTests`, `CalendarServiceTests` och `CalendarPageAndHomeTests`; full Release-testsvit `1 055` godkända tester (`0` misslyckade, `0` hoppade, `0` byggvarningar).
 
+### ARCH-1A --- Arkitekturdokumentation (kärna & granskning)
+
+-   [ ] Planerad före `TODO-1C`: uppdatera `ARCHITECTURE.md` så att den återspeglar aktuell kodbas efter `PHEW-RENAME-2` och senaste funktionella faser.
+
+### ARCH-1B --- Arkitekturdokumentation (UI, kalender & PWA)
+
+-   [ ] Planerad före `TODO-1C`: dokumentera uppdaterade UI-komponenter, kalenderflöden och PWA-mönster i `ARCHITECTURE.md`.
+
 ### TODO-1C --- Jarvis REST
 
 -   [ ] Planera REST-integration för att-göra-listor med Jarvis.
@@ -82,10 +90,10 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 ### PWA-UX-1 --- Minimalistiskt återanslutnings-UI
 
--   [x] Implementerad och verifierad lokalt enligt ägarens godkända *Prototype First*-design (`MainLayout.razor`, `app.css`, `reconnect-handler.js`, `ReconnectBannerAndSafetyTests.cs`, `reconnect-handler.test.js`, `DESIGN.md`).
+-   [x] Implementerad, verifierad lokalt och **godkänd av ägaren** efter manuell verifiering av att återanslutningen fungerade korrekt (`MainLayout.razor`, `app.css`, `reconnect-handler.js`, `ReconnectBannerAndSafetyTests.cs`, `reconnect-handler.test.js`, `DESIGN.md`).
 -   **Presentation & placering:** Kompakt neutral statusyta (`--rb-bg-card`) utan tunga skuggor i `.app-top-chrome` direkt under `.app-mobile-header` på mobil/surfplatta och högst upp i `.app-main` bredvid `.app-sidebar` på desktop; tar noll utrymme som ansluten och bevarar PHEW!-headern synlig men låst vid frånkoppling.
 -   **Tillstånd & tillgänglighet:** Tunn 2 px statuslinje, diskret laddningsindikator/Fluent-ikon (`CloudOff`, `Warning`), svensk primär- och valfri sekundärtext för `Återansluter…`, `Ingen nätverksanslutning`, `Återställer sessionen…`, `Kunde inte återansluta` samt blockerad automatisk omladdning (inklusive tydlig varning vid osparade ändringar). Bevarar `400 ms` fördröjning, all återhämtnings- och säkerhetslogik från `PWA-RECONNECT-1`, `role="status"`/`aria-live="polite"` utan upprepade skärmläsarutrop, `>= 44 × 44 px` tryckyta på mobil och `prefers-reduced-motion`.
--   **Verifiering:** Release-bygge (`0` varningar), `1 055` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge över `28` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System). Visuell slutgranskning och fysisk Android/iOS PWA-verifiering återstår för ägaren.
+-   **Verifiering:** Release-bygge (`0` varningar), `1 055` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), simulerad webbläsarverifiering i headless Edge över `28` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) samt ägarens manuella verifiering. Separat iOS-verifiering återstår/ej bekräftad.
 
 ### Minimalist UI Refresh (appövergripande)
 
@@ -93,7 +101,17 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 ### CAL-UX-1 --- Minimalistisk omdesign av kalendern
 
--   [ ] Planerad omdesign av kalendern enligt *Prototype First* (`DESIGN.md`): interaktiv klickbar prototyp och godkännande av ägaren före produktionsimplementation.
+-   [x] **Implementerad och verifierad lokalt** enligt ägarens godkända interaktiva minimalistiska kalenderprototyp v0.1 (*Prototype First*, `DESIGN.md`; `CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `app.css`, `CalendarPageAndHomeTests.cs`).
+-   **Presentation & struktur:** Kompakt sidhuvud (`"Kalender"` + primärknappen `"+ Ny händelse"`), kompakt tredelad veckonavigering (`Vecka 48, 2026` / `23–29 november` med `44 × 44 px` ikonknappar och diskret `"Denna vecka"`), kortlös `CAL-3`-filtersektion med subtil avdelare, platta dagsektioner med rubriker i normal skrivstil (`Torsdag 26 november`), diskret `"Idag"`-markering, kompakt `+`-knapp till höger samt lätta expanderbara händelserader med tabelljusterad tid, naturlig radbrytning, sekundär deltagar-/ikonpresentation (Fluent UI-ikoner i stället för emoji) och neutral detaljyta (`"Ingen övrig information."`).
+-   **Bevarad funktionalitet & avgränsning:** All befintlig kalender-, återkommande-, deltagar-, legacy- och filterlogik är oförändrad; startsidans kalendersammanfattning och befintliga modaler/bekräftelsedialoger är oförändrade. Inga avvikelser från den godkända prototypen.
+-   **Verifiering:** Release-bygge (`0` varningar), `1 056` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge över `21` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) utan horisontell overflow och med `>= 44 × 44 px` tryckytor på mobil/surfplatta.
+-   **Ägarens fysiska Android-granskning:** Granskad på fysisk Android-enhet i både ljust och mörkt tema. Ägaren uppskattade den minimalistiska riktningen men påpekade att den helt platta layouten gjorde det onödigt svårt att visuellt koppla händelser till rätt dag, vilket ledde till förfiningen `CAL-UX-1.1`.
+
+### CAL-UX-1.1 --- Visuell gruppering i kalendern (Hybrid)
+
+-   [x] **Implementerad och verifierad lokalt** enligt ägarens godkända Hybrid-prototyp v0.2 (*Prototype First*, `DESIGN.md`; `app.css`, `DESIGN.md`, `BACKLOG.md`).
+-   **Visuell gruppering & avstånd:** Fullbredds tonade dagrubriker med diskret rundning (`8 px`) och kompakt höjd, lätt tonade händelserader med `3 px` dämpad grön vänsterrand, sammanhållen expanderad detaljyta inom samma händelseenhet samt tydligare avstånd mellan dagar (`14 px`) än mellan händelser (`5 px`) och kompaktare tomma dagsektioner.
+-   **Verifiering:** Release-bygge (`0` varningar), `1 056` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge med realistisk händelsetäthet över `21` vyport-/temakombinationer (`320–430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) utan horisontell overflow och med `>= 44 × 44 px` tryckytor på mobil/surfplatta. Återstår: ägarens slutliga visuella godkännande på fysisk enhet.
 
 ### UX-ING-1 --- Ingrediensradens markering
 
@@ -158,9 +176,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter PWA-UX-1):** `1 055` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter CAL-UX-1.1):** `1 056` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1` och `PWA-UX-1` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge, `CAL-3.1` samt `PWA-UX-1` på fysisk Android/iOS PWA) samt produktionsdeploy återstår efter ägarens godkännande.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1` och `CAL-UX-1.1` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning av ägaren (bl.a. `CAL-UX-1.1` på fysisk enhet, full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`, `CAL-3.1` samt fysisk Android/iOS PWA-verifiering) och produktionsdeploy återstår.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -170,6 +188,8 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `CAL-UX-1.1` implementerad och verifierad (`app.css`, `DESIGN.md`, `BACKLOG.md`) efter ägarens fysiska Android-granskning av `CAL-UX-1` och godkännande av Hybrid-prototyp v0.2; `ARCH-1A` och `ARCH-1B` dokumenterade före `TODO-1C`. Verifierad med Release-bygge (`0` varningar), `1 056` .NET-tester, `10` JS-tester och `21` simulerade headless Edge-kontroller med realistisk händelsetäthet; ägarens slutliga visuella godkännande återstår.
+-   2026-11-29: `CAL-UX-1` implementerad och verifierad (`CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `app.css`, `CalendarPageAndHomeTests.cs`, `DESIGN.md`); `PWA-UX-1` markerad som godkänd av ägaren. Verifierad med Release-bygge (`0` varningar), `1 056` .NET-tester, `10` JS-tester samt `21` simulerade headless Edge-kontroller över vyportar och teman; ägarens visuella granskning och fysisk enhetsverifiering återstår.
 -   2026-11-29: `PWA-UX-1` implementerad och verifierad (`MainLayout.razor`, `app.css`, `reconnect-handler.js`, `ReconnectBannerAndSafetyTests.cs`, `reconnect-handler.test.js`, `DESIGN.md`); `CAL-3.1` uppdaterad med ägarens bekräftelse att Balett-deltagarfelet löstes genom redigering av det enskilda tillfället. Verifierad med Release-bygge (`0` varningar), `1 055` .NET-tester, `10` JS-tester och `28` simulerade headless Edge-kontroller över vyportar och teman; fysisk PWA-verifiering återstår.
 -   2026-11-29: `CAL-3.1` utredd och implementerad (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`, `ARCHITECTURE.md` samt `5` nya regressionstester; full Release-svit `1 055` godkända tester, `0` byggvarningar). `CAL-UX-1` och appövergripande Minimalist UI Refresh (`DESIGN.md`) tillagda som planerade.
 -   2026-11-29: `FAM-1C` stängd (relationella deltagare verifierade, godkänd semantik för gemensamma händelser dokumenterad, föråldrad text/kommentar åtgärdad i `SettingsPage.razor` och `FamilyMemberService.cs`) och `CAL-3` implementerad (`CalendarMemberFilter.cs`, `CalendarMemberFilterBar.razor`, `CalendarPage.razor`, `CalendarDayCard.razor`, `cooking-helper.js`, `app.css`, `ARCHITECTURE.md` samt `12` nya enhets-/bUnit-tester; full Release-svit `1 050` godkända tester). Interaktiv webbläsarverifiering över vyportar och teman återstår för manuell kontroll.
