@@ -3366,14 +3366,18 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-bottom: 16px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--rb-border-subtle);
+}
+
+.home-quick-nav-section + .home-dashboard {
+  margin-top: -6px;
 }
 
 .home-quick-nav-header {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .home-quick-nav-info-btn {
@@ -3384,7 +3388,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   height: 44px;
   min-width: 44px;
   min-height: 44px;
-  margin: -10px 0 -10px -4px;
+  margin: -10px 0;
   padding: 0;
   background: transparent;
   border: none;
@@ -3395,7 +3399,9 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.home-quick-nav-info-btn:hover {
+.home-quick-nav-info-btn:hover,
+.home-quick-nav-info-btn:active,
+.home-quick-nav-info-btn[aria-expanded="true"] {
   color: var(--rb-accent);
   background-color: var(--home-nav-icon-bg);
 }
@@ -3410,6 +3416,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  margin-top: 8px;
   padding: 12px 14px;
   background-color: var(--home-surface-bg);
   border: 1px solid var(--rb-border-subtle);
@@ -3661,19 +3668,30 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   gap: 6px;
 }
 
+.home-empty-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
 .home-empty-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   color: var(--rb-accent);
-  margin-bottom: 2px;
 }
 
 .home-empty-title {
   font-size: 17px;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--rb-text-primary);
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .home-empty-desc {
