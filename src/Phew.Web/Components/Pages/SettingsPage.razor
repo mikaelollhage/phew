@@ -532,7 +532,7 @@
         if (memberToDelete == null)
             return string.Empty;
 
-        return $"Vill du ta bort '{memberToDelete.Name}' permanent? Medlemmen tas bort för gott, och framtida kopplingar till kalenderhändelser samt individuella receptbetyg kommer också att tas bort när dessa funktioner finns. Själva kalenderhändelserna och recepten finns kvar. Detta kan inte ångras utan att återställa en säkerhetskopia.";
+        return $"Vill du ta bort '{memberToDelete.Name}' permanent? Medlemmen tas bort för gott, och eventuella kopplingar till kalenderhändelser samt individuella receptbetyg tas också bort. Själva kalenderhändelserna och recepten finns kvar. Detta kan inte ångras utan att återställa en säkerhetskopia.";
     }
 
     private async Task ConfirmDeleteAsync()

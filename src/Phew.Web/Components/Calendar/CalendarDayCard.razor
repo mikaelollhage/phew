@@ -21,7 +21,7 @@
     @if (OrderedOccurrences.Count == 0)
     {
         <div class="calendar-day-empty">
-            <span class="calendar-day-empty-text">Inga händelser planerade.</span>
+            <span class="calendar-day-empty-text">@EmptyMessage</span>
         </div>
     }
     else
@@ -173,6 +173,7 @@
     [Parameter, EditorRequired] public DateOnly Date { get; set; }
     [Parameter] public bool IsToday { get; set; }
     [Parameter] public IReadOnlyList<CalendarOccurrenceDto> Occurrences { get; set; } = [];
+    [Parameter] public string EmptyMessage { get; set; } = "Inga händelser planerade.";
     [Parameter] public IReadOnlySet<string>? ExpandedOccurrenceKeys { get; set; }
     [Parameter] public EventCallback<string> OnToggleEventExpanded { get; set; }
     [Parameter] public EventCallback<DateOnly> OnAddEvent { get; set; }

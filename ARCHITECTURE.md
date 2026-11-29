@@ -578,6 +578,12 @@ För att ge en native-liknande mobilupplevelse utan bakgrundspolling eller onöd
 - **Utgången eller avvisad krets (`rejected`):** När servern startats om eller kretsen löpt ut kontrolleras klientsidans säkerhetsspärr och omladdningsbudget (max 2 automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Om allt är säkert laddas nuvarande URL (inklusive rutt och query-parametrar) om automatiskt (`"Återställer sessionen…"`).
 - **Skydd av osparade ändringar och aktiva lägen:** Automatisk omladdning blockeras helt på klientsidan (även med död krets) om `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]` (pågående sparning/import), `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller en öppen modal (`[role="dialog"][aria-modal="true"]`) finns i DOM:en. I dessa fall behålls manuell `"Ladda om sidan"`-knapp.
 
+### Medlemsfilter i kalendern (`CAL-3`)
+
+- **Filtreringsstrategi:** `CalendarPage.razor` håller veckans redan expanderade `CalendarOccurrenceDto`-samling i minnet och filtrerar lokalt via `CalendarMemberFilter.FilterOccurrences` utan att skicka nya databasfrågor vid filterklick. Startsidans kalendersammanfattning (`HomeCalendarSummarySection.razor`) filtreras inte.
+- **Effektiv deltagarmatchning:** Filtreringen utvärderar varje expanderat tillfälles effektiva `ParticipantMemberIds` (beräknade av `CalendarRecurrenceExpander`, inklusive återkommande serier, överstyrda undantag och undantag med explicit tom deltagarlista). Tillfällen utan tilldelade deltagare (`ParticipantMemberIds` tom) behandlas som gemensamma familjehändelser utan något `IsShared`-fält i databasen. Flera valda medlemmar använder ELLER-matchning och varje tillfälle visas högst en gång.
+- **Webbläsarlokal preferenslagring:** Filtervalet sparas enhetslokalt i `localStorage['phew.calendar.memberFilter']` via `window.phew.getCalendarMemberFilter` / `setCalendarMemberFilter` i `cooking-helper.js` (ingen serverlagring). JSON-nyttolasten lagrar `mode` (`"all"` eller `"custom"`), stabila familjemedlems-ID:n (`selectedMemberIds`) och `showShared`. I `all`-läge inkluderas nyligen registrerade familjemedlemmar automatiskt; i `custom`-läge bevaras explicita val vid namnändring medan borttagna medlemmar rensas bort. Saknad, ogiltig eller otillgänglig `localStorage` faller tillbaka till standardläget utan att skriva vid initiering.
+
 ### Färgpalett
 ```css
 :root {

@@ -64,6 +64,15 @@
 }
 else
 {
+    <CalendarMemberFilterBar Members="availableFamilyMembers"
+                             State="filterState"
+                             FilteredCount="filteredOccurrencesCount"
+                             TotalCount="allWeekOccurrences.Count"
+                             OnSelectAll="HandleSelectAllAsync"
+                             OnReset="HandleResetFilterAsync"
+                             OnToggleMember="HandleToggleMemberAsync"
+                             OnToggleShared="HandleToggleSharedAsync" />
+
     <div class="weekly-days-list calendar-days-list">
         @foreach (var date in currentWeek.GetDates())
         {
@@ -73,6 +82,7 @@ else
                              Date="date"
                              IsToday="@(date == localToday)"
                              Occurrences="dayOccurrences"
+                             EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
                              ExpandedOccurrenceKeys="expandedOccurrenceKeys"
                              OnToggleEventExpanded="ToggleEventExpanded"
                              OnAddEvent="OpenNewEventForDate"
@@ -117,7 +127,11 @@ else
     private bool _isDisposed;
     private CancellationTokenSource? _midnightWatcherCts;
 
+    private IReadOnlyList<CalendarOccurrenceDto> allWeekOccurrences = [];
+    private Dictionary<DateOnly, int> unfilteredCountByDate = new();
     private Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> occurrencesByDate = new();
+    private int filteredOccurrencesCount;
+    private CalendarMemberFilterState filterState = new();
     private List<FamilyMember> availableFamilyMembers = [];
     private readonly FeedbackState feedback = new();
 
@@ -169,6 +183,28 @@ else
     {
         if (firstRender)
         {
+            var needsStateHasChanged = false;
+
+            try
+            {
+                var storedFilterJson = await JSRuntime.InvokeAsync<string?>("phew.getCalendarMemberFilter");
+                if (!string.IsNullOrWhiteSpace(storedFilterJson))
+                {
+                    var activeIds = GetActiveMemberIds();
+                    var parsed = CalendarMemberFilter.ParsePreference(storedFilterJson, activeIds);
+                    if (!Equals(parsed, filterState))
+                    {
+                        filterState = parsed;
+                        ApplyFilter();
+                        needsStateHasChanged = true;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Ignore when prerendering, disconnected, or running in bUnit
+            }
+
             try
             {
                 var clientDateStr = await JSRuntime.InvokeAsync<string?>("phew.getClientLocalDate");
@@ -188,13 +224,18 @@ else
                             await LoadWeekAsync(currentWeek.WeekStartDate);
                         }
 
-                        StateHasChanged();
+                        needsStateHasChanged = true;
                     }
                 }
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
             {
                 // Ignore when prerendering, disconnected, or running in bUnit
+            }
+
+            if (needsStateHasChanged && !_isDisposed)
+            {
+                StateHasChanged();
             }
         }
     }
@@ -221,9 +262,10 @@ else
             var occurrences = await CalendarService.GetWeekOccurrencesAsync(currentWeek.WeekStartDate);
             var members = await FamilyMemberService.GetAllAsync(includeInactive: false);
 
-            occurrencesByDate = occurrences
+            allWeekOccurrences = occurrences;
+            unfilteredCountByDate = occurrences
                 .GroupBy(o => o.Date)
-                .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarOccurrenceDto>)g.ToList());
+                .ToDictionary(g => g.Key, g => g.Count());
 
             _loadedWeekStartDate = currentWeek.WeekStartDate;
             var validKeys = occurrences
@@ -232,6 +274,8 @@ else
             expandedOccurrenceKeys.IntersectWith(validKeys);
 
             availableFamilyMembers = members;
+            filterState = CalendarMemberFilter.Reconcile(filterState, GetActiveMemberIds());
+            ApplyFilter();
 
             _lastLoadedVersion = Math.Max(versionBeforeLoad, CalendarService.Notifier.Version);
         }
@@ -249,6 +293,77 @@ else
     private Task LoadPreviousWeekAsync() => LoadWeekAsync(currentWeek.PreviousWeek().WeekStartDate);
     private Task LoadNextWeekAsync() => LoadWeekAsync(currentWeek.NextWeek().WeekStartDate);
     private Task LoadCurrentWeekAsync() => LoadWeekAsync(localToday);
+
+    private List<int> GetActiveMemberIds() =>
+        availableFamilyMembers.Select(m => m.Id).ToList();
+
+    private void ApplyFilter()
+    {
+        var filtered = CalendarMemberFilter.FilterOccurrences(
+            allWeekOccurrences,
+            filterState,
+            GetActiveMemberIds());
+
+        filteredOccurrencesCount = filtered.Count;
+        occurrencesByDate = filtered
+            .GroupBy(o => o.Date)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<CalendarOccurrenceDto>)g.ToList());
+    }
+
+    private string GetDayEmptyMessage(DateOnly date, int filteredDayCount)
+    {
+        if (filteredDayCount > 0)
+            return "Inga händelser planerade.";
+
+        var activeIds = GetActiveMemberIds();
+        if (filterState.IsDefaultState(activeIds))
+            return "Inga händelser planerade.";
+
+        var hadEventsOnDay = unfilteredCountByDate.TryGetValue(date, out var count) && count > 0;
+        if (hadEventsOnDay || (filterState.SelectedMemberIds.Count == 0 && !filterState.ShowShared))
+            return "Inga aktiviteter för valda filter";
+
+        return "Inga händelser planerade.";
+    }
+
+    private Task HandleSelectAllAsync() => HandleResetFilterAsync();
+
+    private async Task HandleResetFilterAsync()
+    {
+        var activeIds = GetActiveMemberIds();
+        filterState = CalendarMemberFilterState.CreateDefault(activeIds);
+        ApplyFilter();
+        await PersistFilterPreferenceAsync(activeIds);
+    }
+
+    private async Task HandleToggleMemberAsync(int memberId)
+    {
+        var activeIds = GetActiveMemberIds();
+        filterState = CalendarMemberFilter.ToggleMember(filterState, memberId, activeIds);
+        ApplyFilter();
+        await PersistFilterPreferenceAsync(activeIds);
+    }
+
+    private async Task HandleToggleSharedAsync(bool showShared)
+    {
+        var activeIds = GetActiveMemberIds();
+        filterState = CalendarMemberFilter.SetShowShared(filterState, showShared, activeIds);
+        ApplyFilter();
+        await PersistFilterPreferenceAsync(activeIds);
+    }
+
+    private async Task PersistFilterPreferenceAsync(IReadOnlyCollection<int> activeIds)
+    {
+        try
+        {
+            var json = CalendarMemberFilter.SerializePreference(filterState, activeIds);
+            await JSRuntime.InvokeAsync<bool>("phew.setCalendarMemberFilter", json);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Ignore when prerendering, disconnected, or running in bUnit
+        }
+    }
 
     private void OpenNewEventForDefaultDate()
     {

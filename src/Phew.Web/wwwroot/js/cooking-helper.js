@@ -1797,6 +1797,35 @@ window.phew = {
                 });
             }
         }
+    },
+
+    _calendarFilterStorageKey: 'phew.calendar.memberFilter',
+
+    getCalendarMemberFilter: function () {
+        try {
+            if (window.localStorage) {
+                return window.localStorage.getItem(this._calendarFilterStorageKey);
+            }
+        } catch (err) {
+            console.debug('Kunde inte läsa kalenderfilter från localStorage:', err);
+        }
+        return null;
+    },
+
+    setCalendarMemberFilter: function (serializedState) {
+        try {
+            if (window.localStorage) {
+                if (serializedState === null || serializedState === undefined) {
+                    window.localStorage.removeItem(this._calendarFilterStorageKey);
+                } else {
+                    window.localStorage.setItem(this._calendarFilterStorageKey, String(serializedState));
+                }
+                return true;
+            }
+        } catch (err) {
+            console.debug('Kunde inte spara kalenderfilter i localStorage:', err);
+        }
+        return false;
     }
 };
 

@@ -293,9 +293,8 @@ public class FamilyMemberService
 
     /// <summary>
     /// Permanently deletes a family member (active or inactive).
-    /// Future FAM-1C (explicit calendar member associations) and RATE-1B (individual recipe ratings)
-    /// must remove those explicit associations and ratings inside this transaction without deleting
-    /// calendar events or recipes.
+    /// Removes explicit calendar participant associations (FAM-1C) and individual recipe ratings
+    /// (RATE-1B) inside this transaction without deleting calendar events or recipes.
     /// </summary>
     public async Task<FamilyMember> DeleteAsync(int id, CancellationToken cancellationToken = default)
     {

@@ -42,18 +42,21 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 ### SHOP-IMPORT-4 --- Familjens standardinställning
 
--   [ ] Spara familjens standardval för import med/utan mängder.
+-   [x] Spara familjens standardval för import med/utan mängder (bekräftad som slutförd och godkänd av ägaren).
 -   Behåll möjlighet till tillfälliga val och individuella radöverstyrningar. Mängdfritt är nuvarande standard.
 
 ### FAM-1C --- Kalenderdeltagare
 
--   [ ] Utred kvarvarande behov kring familjemedlemmar och kalenderdeltagare.
--   Omfattningen är ännu inte fastställd. Återinför inte inaktiva familjemedlemmar.
+-   [x] Utredning avslutad och uppgiften stängd: relationella kalenderdeltagare (`CalendarEventParticipant`, `CalendarEventExceptionParticipant`) var redan implementerade och återanvänds utan inaktiva familjemedlemmar eller nya databasmigreringar.
+-   **Godkänd semantik för gemensamma händelser:** Händelser med en eller flera tilldelade deltagare tillhör dessa deltagare; händelser utan tilldelade deltagare (`ParticipantMemberIds` tom) räknas som gemensamma familjehändelser utan något separat `IsShared`-databasfält.
+-   Uppdaterade föråldrade texter och kommentarer om framtida kalenderkopplingar i `SettingsPage.razor` och `FamilyMemberService.cs`.
 
 ### CAL-3 --- Medlemsfilter i kalendern
 
--   [ ] Planera filter för kalenderhändelser per familjemedlem.
--   Besluta hur gemensamma händelser, händelser utan deltagare och återkommande undantag ska visas.
+-   [x] Implementerat och verifierat i kod och automatiserade tester (`CalendarMemberFilter.cs`, `CalendarMemberFilterBar.razor`, `CalendarPage.razor`, `CalendarDayCard.razor`, `cooking-helper.js`, `app.css`); interaktiv webbläsarverifiering över vyportar och teman återstår då `chrome_devtools` saknades i sessionen.
+-   **Godkända semantikregler:** Lokal filtrering på redan expanderade `CalendarOccurrenceDto.ParticipantMemberIds` (inklusive återkommande serier, flyttade/ändrade undantag och undantag med explicit tom deltagarlista). Flera valda medlemmar använder ELLER-logik utan dubbletter; gemensamma händelser visas som standard och kan växlas oberoende via `"Visa gemensamma händelser"`. Startsidans kalendersammanfattning påverkas inte.
+-   **Filter-UI & tillgänglighet:** Kompakt neutral filtersektion ovanför dagskorten (`"Visa aktiviteter för"`, `"Alla"`, medlemschips som radbryts naturligt, `"Visa gemensamma händelser"`, diskret träffräknare vid aktivt filter och `"Återställ"`). Dagskort behålls synliga med `"Inga aktiviteter för valda filter"` när filtrering döljer dagens händelser.
+-   **Webbläsarlokal lagring:** Sparas enhetslokalt i `localStorage['phew.calendar.memberFilter']` med stabila familjemedlems-ID:n, läge (`all`/`custom`) och `showShared` (ingen serverlagring). Nya medlemmar inkluderas automatiskt i `Alla`-läge, namnändringar bevarar urval, borttagna medlemmar rensas, och saknad/ogiltig lagring faller tillbaka till standardläge utan skrivning vid initiering.
 
 ### TODO-1C --- Jarvis REST
 
@@ -101,6 +104,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [ ] Att-göra: emoji-knappar (samordnas med TODO-UX-1).
 -   [ ] Att-göra: ARIA och tabbhantering (samordnas med TODO-UX-1).
 -   [ ] Receptdetalj: hero och storlek på raderingsknapp.
+-   [ ] Receptdetalj: beskrivningstexten över den mörka hero-bilden har dålig kontrast och är svårläst i ljust tema.
 -   [ ] Receptimport/redigering: responsiva åtgärdsknappar.
 -   [ ] Portionsval: layout vid valideringsfel.
 -   [ ] För små tryckytor.
@@ -124,6 +128,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] FAM-1B / FAM-1B.1 --- Familjeinställningar.
 -   [x] RATE-1B / RATE-1C / RATE-1C.1 --- Receptbetyg inklusive Bayesiansk dämpning.
 -   [x] SHOP-IMPORT-3 --- Befintlig vara i inköpslistan (reducerad omfattning): selektiv statusvisning i `ShoppingImportPreviewRow.razor` (`ExistingOverlapSummary`, `ShortStatus`) med bibehållen backendlogik och tillåten upprepad receptimport.
+-   [x] SHOP-IMPORT-4 --- Familjens standardinställning: bekräftad som slutförd och godkänd av ägaren.
 -   [x] SHOP-IMPORT-3.1 --- Naturlig mängdformatering vid överlappning (`Finns redan: 4 l · Efter tillägg: 4,1 l`): `ShoppingListAggregator.FormatTotalForDisplay` föredrar den befintliga inköpslistradens enhet när omvandlingen är exakt inom två decimaler och använder svensk decimalformatering utan att ändra underliggande aggregeringsregler.
 -   [x] SHOP-IMPORT-1 / SHOP-IMPORT-2 --- Mängdfri import som standard, globalt val och radöverstyrningar, svensk A--Ö-sortering, konservativ gruppering och gemensamma hjälpfunktioner för recept/veckomenyer.
 -   [x] SHOP-IMPORT-2.1 --- Ikonbaserade mängdval, varning endast vid faktiska enhetskonflikter, mindre visuellt brus.
@@ -131,9 +136,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter BRAND-1.1):** `1 020` godkända tester (`0` misslyckade, `0` hoppade), `0` byggvarningar i Release-konfiguration och godkänd deploy dry-run (`deploy.ps1 -DryRun -SkipTests`).
+**Nuvarande verifieringsbaslinje (efter CAL-3 och FAM-1C):** `1 050` godkända tester (`0` misslyckade, `0` hoppade), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1` och `PWA-ICON` är slutförd i kod och tester, men visuell granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12 och responsivitet vid 320–430 px då webbläsarverktyg saknades i sessionen) samt produktionsdeploy återstår efter ägarens godkännande.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON` och `CAL-3` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12 samt `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge då `chrome_devtools`-verktyg saknades i sessionen) samt produktionsdeploy återstår efter ägarens godkännande.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -143,6 +148,8 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `FAM-1C` stängd (relationella deltagare verifierade, godkänd semantik för gemensamma händelser dokumenterad, föråldrad text/kommentar åtgärdad i `SettingsPage.razor` och `FamilyMemberService.cs`) och `CAL-3` implementerad (`CalendarMemberFilter.cs`, `CalendarMemberFilterBar.razor`, `CalendarPage.razor`, `CalendarDayCard.razor`, `cooking-helper.js`, `app.css`, `ARCHITECTURE.md` samt `12` nya enhets-/bUnit-tester; full Release-svit `1 050` godkända tester). Interaktiv webbläsarverifiering över vyportar och teman återstår för manuell kontroll.
+-   2026-11-29: Backlogguppdatering: `SHOP-IMPORT-4` markerad som slutförd och godkänd av ägaren; kontrastproblem för receptbeskrivning över mörk hero-bild i ljust tema tillagt under `UX-1B`.
 -   2026-11-29: `PWA-RECONNECT-1` implementerad (`reconnect-handler.js`, `MainLayout.razor`, `App.razor`, `app.css` och klientsidesmarkörer för osparade ändringar/matlagningsläge) samt dokumenterad i `ARCHITECTURE.md` och `BACKLOG.md` (inklusive arbetsprincipen *Prototype First*). Verifierad med JS-enhetstester, bUnit, simulerad headless Edge-verifiering och full Release-testsvit; fysisk Android/iOS PWA-verifiering återstår för ägaren.
 -   2026-11-25: `SHOP-IMPORT-3.1` implementerad (`ShoppingListAggregator.FormatTotalForDisplay` och `ShoppingListService.TrySimulateMergedTotal` visar överlappningssummor i befintlig enhet när de kan representeras exakt inom två decimaler med svensk decimalformatering, t.ex. `4,1 l` i stället för `41 dl`).
 -   2026-11-25: `SHOP-IMPORT-3` slutförd med reducerad omfattning (selektiv statusvisning för befintliga varor och veckomenystatus i `ShoppingImportPreviewRow.razor`, temastöd/radbrytning i `app.css` samt bUnit-tester; befintlig backendlogik bevarad och dokumenterad, upprepad receptimport tillåten utan bidragsspårning).
