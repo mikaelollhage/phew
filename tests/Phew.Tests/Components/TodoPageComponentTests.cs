@@ -529,7 +529,11 @@ public class TodoPageComponentTests : TestContext
         cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".modal-dialog-custom").TextContent.Should().Contain("Kassera osparade ändringar?");
+            var dialogText = cut.Find(".modal-dialog-custom").TextContent;
+            dialogText.Should().Contain("Byta lista utan att spara?");
+            dialogText.Should().Contain("Dina osparade ändringar försvinner om du byter lista.");
+            cut.Find(".modal-dialog-custom .btn-secondary-custom").TextContent.Trim().Should().Be("Fortsätt redigera");
+            cut.Find(".modal-dialog-custom .btn-danger-custom").TextContent.Trim().Should().Be("Byt utan att spara");
             cut.Find(".todo-inline-edit-title").GetAttribute("value").Should().Be("Ändrad men ej sparad");
         });
 
@@ -927,5 +931,267 @@ public class TodoPageComponentTests : TestContext
         await otherSession.RestoreListAsync(listA.Id);
 
         cut.WaitForAssertion(() => cut.FindAll(".rb-feedback-action-btn").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task SelectedListPersistence_ShouldRestoreValidActiveId_HandleInvalidArchivedOrMalformed_AndPreserveAcrossReorderingAndArchivedBrowsing()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var archived = await _service.CreateListAsync("Arkiv");
+        await _service.ArchiveListAsync(archived.Id);
+
+        // 1. Valid stored ID restores Lista B without overwriting with fallback first
+        JSInterop.Setup<string?>("phew.getTodoSelectedListId").SetResult(listB.Id.ToString());
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B"));
+        JSInterop.Invocations["phew.setTodoSelectedListId"]
+            .Select(i => Convert.ToInt32(i.Arguments[0]))
+            .Should().NotContain(listA.Id);
+
+        // 2. Reordering and external notification preserve Lista B
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.MoveListAsync(listB.Id, -1);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B");
+            cut.FindAll(".todo-list-tabs .todo-list-pill-name").First().TextContent.Should().Be("Lista B");
+        });
+
+        // 3. Browsing an archived list does NOT overwrite active preference in localStorage
+        var setCallsBeforeArchived = JSInterop.Invocations["phew.setTodoSelectedListId"].Count;
+        cut.Find("#todo-toggle-archived-btn").Click();
+        cut.Find(".todo-archived-drawer .todo-list-pill.is-archived").Click();
+        cut.WaitForAssertion(() => cut.Find(".todo-archived-banner").Should().NotBeNull());
+        JSInterop.Invocations["phew.setTodoSelectedListId"].Count.Should().Be(setCallsBeforeArchived);
+
+        // 4. Archived, deleted, or malformed stored IDs fall back to first active list
+        foreach (var badValue in new string?[] { archived.Id.ToString(), "999999", "not-a-number", "-5", null })
+        {
+            using var ctx = new TestContext();
+            ctx.Services.AddFluentUIComponents();
+            ctx.Services.AddSingleton(_notifier);
+            ctx.Services.AddSingleton(_service);
+            ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+            ctx.JSInterop.Setup<string?>("phew.getTodoSelectedListId").SetResult(badValue);
+
+            var cutFallback = ctx.RenderComponent<TodoPage>();
+            cutFallback.WaitForAssertion(() => cutFallback.Find(".todo-active-list-title").TextContent.Should().Be("Lista B"));
+        }
+    }
+
+    [Fact]
+    public async Task SelectedListPersistence_ShouldNotOverrideUserSelectionDuringAsyncInit_AndShouldReconcileOnRestoreGeneration()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+
+        var getHandler = JSInterop.Setup<string?>("phew.getTodoSelectedListId");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista A"));
+
+        // User explicitly selects Lista B before localStorage read completes
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B"));
+
+        // Obsolete stored ID (Lista A) resolves later -> must NOT override Lista B
+        getHandler.SetResult(listA.Id.ToString());
+        await Task.Yield();
+        cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B");
+
+        // Backup restoration increments RestoreGeneration -> reconciles safely to first active list
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.TodoLists.RemoveRange(db.TodoLists);
+            await db.SaveChangesAsync();
+            db.TodoLists.Add(new Phew.Core.Models.TodoList { Name = "Återställd", SortOrder = 1 });
+            await db.SaveChangesAsync();
+        }
+        _notifier.NotifyRestored();
+
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Återställd"));
+    }
+
+    [Fact]
+    public async Task PwaReloadSafety_ShouldReflectCleanDraftHiddenDraftFailedSaveAndPendingState()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var taskA = await _service.AddItemAsync(listA.Id, "Uppgift A");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista A"));
+
+        // Clean page -> data-phew-unsaved is null, data-phew-pending is null, data-phew-dirty-on-input="todo"
+        var container = () => cut.Find(".todo-page-container");
+        container().GetAttribute("data-phew-dirty-on-input").Should().Be("todo");
+        container().GetAttribute("data-phew-unsaved").Should().BeNull();
+        container().GetAttribute("data-phew-pending").Should().BeNull();
+        JSInterop.Invocations["phew.clearReconnectDirty"].Should().NotBeEmpty();
+
+        // Visible quick-add draft sets data-phew-unsaved="true"
+        cut.Find("#todo-quick-add-input").Input("Utkast A");
+        cut.WaitForAssertion(() => container().GetAttribute("data-phew-unsaved").Should().Be("true"));
+
+        // Switch to Lista B -> hidden draft on Lista A STILL sets data-phew-unsaved="true"
+        cut.Find($"[data-todo-list-id='{listB.Id}'] .todo-list-pill-select").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista B");
+            container().GetAttribute("data-phew-unsaved").Should().Be("true");
+        });
+
+        // Submit a new item on Lista B -> hidden draft on Lista A remains and keeps data-phew-unsaved="true"
+        cut.Find("#todo-quick-add-input").Input("Uppgift B");
+        cut.Find(".todo-quick-add-form").Submit();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-task-title").Select(e => e.TextContent).Should().Contain("Uppgift B");
+            container().GetAttribute("data-phew-unsaved").Should().Be("true");
+        });
+
+        // Switch back to Lista A and submit Utkast A -> clears data-phew-unsaved
+        cut.Find($"[data-todo-list-id='{listA.Id}'] .todo-list-pill-select").Click();
+        cut.Find(".todo-quick-add-form").Submit();
+        cut.WaitForAssertion(() => container().GetAttribute("data-phew-unsaved").Should().BeNull());
+
+        // Failed create list (duplicate name) preserves draft and data-phew-unsaved="true"
+        cut.Find("#todo-new-list-toggle-btn").Click();
+        cut.Find("#todo-new-list-input").Input("Lista B");
+        cut.Find(".todo-create-list-form").Submit();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".rb-feedback").Should().NotBeNull();
+            cut.Find("#todo-new-list-input").GetAttribute("value").Should().Be("Lista B");
+            container().GetAttribute("data-phew-unsaved").Should().Be("true");
+        });
+        cut.Find("#todo-new-list-toggle-btn").Click();
+        cut.WaitForAssertion(() => container().GetAttribute("data-phew-unsaved").Should().BeNull());
+
+        // Unchanged task edit does NOT set data-phew-unsaved, modified task edit DOES
+        cut.Find($"[data-todo-item-id='{taskA.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        container().GetAttribute("data-phew-unsaved").Should().BeNull();
+        cut.Find(".todo-inline-edit-title").Input("Ändrad titel");
+        cut.WaitForAssertion(() => container().GetAttribute("data-phew-unsaved").Should().Be("true"));
+
+        // Save clears data-phew-unsaved
+        cut.Find(".todo-edit-save-btn").Click();
+        cut.WaitForAssertion(() => container().GetAttribute("data-phew-unsaved").Should().BeNull());
+    }
+
+    [Fact]
+    public async Task ForegroundResume_ShouldSkipUnchangedVersion_ReconcileChangedAndRestore_DeduplicateConcurrent_AndPreserveDrafts()
+    {
+        var list = await _service.CreateListAsync("Lista A");
+        await _service.AddItemAsync(list.Id, "Initial");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-task-title").TextContent.Should().Be("Initial"));
+
+        // Draft in quick-add
+        cut.Find("#todo-quick-add-input").Input("Mitt utkast");
+
+        // 1. Unchanged version -> no unnecessary reload
+        await cut.InvokeAsync(() => cut.Instance.OnClientResumedAsync());
+        cut.FindAll(".todo-task-title").Select(e => e.TextContent).Should().Equal("Initial");
+        cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Mitt utkast");
+
+        // 2. Changed version in DB (without firing OnChanged on this component) -> resume reconciles and preserves draft
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.TodoItems.Add(new Phew.Core.Models.TodoItem { TodoListId = list.Id, Title = "Ny från bakgrund", SortOrder = 2 });
+            await db.SaveChangesAsync();
+        }
+        _notifier.NotifyChanged(); // bumps version; if missed while suspended, resume catches it
+
+        // Invoke two concurrent OnClientResumedAsync calls -> deduplicated and reconciles cleanly
+        await cut.InvokeAsync(async () =>
+        {
+            var t1 = cut.Instance.OnClientResumedAsync();
+            var t2 = cut.Instance.OnClientResumedAsync();
+            await Task.WhenAll(t1, t2);
+        });
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".todo-task-title").Select(e => e.TextContent).Should().Equal("Initial", "Ny från bakgrund");
+            cut.Find("#todo-quick-add-input").GetAttribute("value").Should().Be("Mitt utkast");
+        });
+
+        // 3. Disposed component unregisters JS listeners and ignores resume
+        await cut.Instance.DisposeAsync();
+        JSInterop.Invocations["phew.unregisterTodoSyncListeners"].Should().NotBeEmpty();
+        JSInterop.Invocations["phew.unregisterRowMenuHost"].Should().NotBeEmpty();
+        await cut.InvokeAsync(() => cut.Instance.OnClientResumedAsync());
+    }
+
+    [Fact]
+    public async Task InteractionAndAccessibility_ShouldHandleEmptyStateFocusNotesCollapseEscapeAndMenuFocusRestore()
+    {
+        var list = await _service.CreateListAsync("Lista A");
+        var task = await _service.AddItemAsync(list.Id, "Uppgift 1", "Ursprunglig anteckning");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find(".todo-active-list-title").TextContent.Should().Be("Lista A"));
+
+        // Initial load must NOT request input focus (avoids opening mobile keyboard)
+        JSInterop.Invocations["phew.focusElement"].Should().BeEmpty();
+
+        // List selector uses accurate group + aria-pressed semantics
+        cut.Find(".todo-list-tabs").GetAttribute("role").Should().Be("group");
+        cut.Find(".todo-list-pill-select").GetAttribute("aria-pressed").Should().Be("true");
+
+        // Opening new-list form requests focus on #todo-new-list-input
+        cut.Find("#todo-new-list-toggle-btn").Click();
+        JSInterop.Invocations["phew.focusElement"].Last().Arguments[0].Should().Be("todo-new-list-input");
+        cut.Find("#todo-new-list-toggle-btn").GetAttribute("aria-expanded").Should().Be("true");
+        cut.Find("#todo-new-list-toggle-btn").Click();
+
+        // List menu Escape via CloseRowMenuAsync restores focus to list menu trigger
+        cut.Find($"#todo-list-menu-btn-{list.Id}").Click();
+        await cut.InvokeAsync(() => cut.Instance.CloseRowMenuAsync());
+        cut.FindAll(".ingredient-row-menu-popover").Should().BeEmpty();
+        JSInterop.Invocations["phew.focusElement"].Last().Arguments[0].Should().Be($"todo-list-menu-btn-{list.Id}");
+
+        // Rename list: focus input, Escape with unsaved changes prompts confirmation and preserves draft on cancel
+        cut.Find($"#todo-list-menu-btn-{list.Id}").Click();
+        cut.Find(".todo-list-rename-btn").Click();
+        JSInterop.Invocations["phew.focusElement"].Last().Arguments[0].Should().Be("todo-rename-list-input");
+        cut.Find("#todo-rename-list-input").Input("Ändrat namn");
+        cut.Find(".todo-rename-list-form").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => cut.Find(".modal-dialog-custom").TextContent.Should().Contain("Avbryta utan att spara?"));
+        cut.Find(".modal-dialog-custom .btn-secondary-custom").Click();
+        cut.Find("#todo-rename-list-input").GetAttribute("value").Should().Be("Ändrat namn");
+        cut.Find(".todo-rename-list-form .btn-secondary-custom").Click();
+
+        // Task edit: focus title, collapse/reopen notes preserves draft, Escape with unsaved draft prompts
+        cut.Find($"#todo-task-menu-btn-{task.Id}").Click();
+        cut.Find(".todo-edit-task-btn").Click();
+        JSInterop.Invocations["phew.focusElement"].Last().Arguments[0].Should().Be("todo-edit-task-title-input");
+        cut.Find("#todo-edit-task-notes-input").Input("Uppdaterad anteckning");
+        cut.Find(".todo-edit-notes-collapse").GetAttribute("aria-expanded").Should().Be("true");
+        cut.Find(".todo-edit-notes-collapse").Click(); // Collapse
+        cut.FindAll("#todo-edit-task-notes-input").Should().BeEmpty();
+        cut.Find(".todo-edit-notes-toggle").GetAttribute("aria-expanded").Should().Be("false");
+        cut.Find(".todo-edit-notes-toggle").Click(); // Reopen
+        JSInterop.Invocations["phew.focusElement"].Last().Arguments[0].Should().Be("todo-edit-task-notes-input");
+        cut.Find("#todo-edit-task-notes-input").GetAttribute("value").Should().Be("Uppdaterad anteckning");
+        cut.Find(".todo-inline-edit-form").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => cut.Find(".modal-dialog-custom").TextContent.Should().Contain("Avbryta utan att spara?"));
+        cut.Find(".modal-dialog-custom .btn-danger-custom").Click();
+        cut.FindAll(".todo-inline-edit-form").Should().BeEmpty();
+
+        // Archive list -> empty state hides redundant "Visa arkiverade" when open, hides "+ Ny lista" when form open
+        cut.Find($"#todo-list-menu-btn-{list.Id}").Click();
+        cut.Find(".todo-list-archive-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("#todo-toggle-archived-btn").GetAttribute("aria-expanded").Should().Be("false"));
+        cut.Find(".todo-empty-actions").TextContent.Should().Contain("Visa arkiverade (1)");
+        cut.Find("#todo-toggle-archived-btn").Click();
+        cut.Find("#todo-toggle-archived-btn").GetAttribute("aria-expanded").Should().Be("true");
+        cut.Find(".todo-empty-actions").TextContent.Should().NotContain("Visa arkiverade");
+        cut.Find("#todo-new-list-toggle-btn").Click();
+        cut.FindAll(".todo-empty-actions").Should().BeEmpty();
     }
 }

@@ -68,6 +68,12 @@ Prefer consistent, reusable patterns built on the existing Microsoft Fluent UI B
 - **Filters:** Make active selections obvious; prefer immediate feedback where appropriate.
 - **Forms and dialogs:** Clear labels, validation, predictable focus and explicit confirmation for destructive actions (such as deleting a list or bulk-clearing completed tasks). For single-item task or shopping-list deletion, a floating feedback toast with a single-use `"Ångra"` action provides low-friction recovery; transient per-list quick-add drafts remain isolated to their list in memory while switching lists prompts before discarding meaningful unsaved inline edits.
 - **Data preservation & non-destructive conflict resolution:** Backups must preserve existing user data. New validation rules must never silently make previously valid user data unrecoverable. Legacy naming conflicts remain accessible for non-destructive manual resolution — including renaming archived lists without restoring them — while tasks inside archived lists remain immutable.
+- **Local preferences, draft safety, intentional focus and calm wording (`TODO-1B.2C`):**
+  - Remember browser-local preferences (such as the last selected active To-Do list) without introducing shared server state.
+  - Protect meaningful unsaved drafts (including hidden per-list drafts and in-browser input) from unexpected automatic reloads without persisting drafts across sessions.
+  - Move focus only in response to intentional user actions (opening inline forms, expanding notes, or restoring focus to menu triggers on `Escape`), never on initial load or external background updates.
+  - Avoid redundant controls when a section or creation form is already open.
+  - Use natural Swedish wording that describes the actual consequence of an action (for example `"Byta lista utan att spara?"` / `"Byt utan att spara"`).
 - **Empty and loading states:** Concise, helpful and visually calm. Distinguish genuinely empty content from filtered results.
 - **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption.
 - **Touch gestures:** Gestures should enhance existing navigation, never replace accessible visible controls or interfere with normal scrolling.
@@ -225,3 +231,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29 (`HOME-UX-2.1`):** Documented the four Home v0.5 visual polish refinements (`Food` fork-and-knife icon for `Veckomeny`, `8 px` info button-to-panel separation, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner vertical spacing).
 - **2026-11-29 (`TODO-1B.2B`):** Documented the owner-approved destructive-action and draft interaction principles for To-Do lists (single-task deletion with floating `"Ångra"`, explicit confirmation for `"Rensa klara"` and list deletion, and per-list in-memory quick-add draft isolation).
 - **2026-11-29 (`TODO-1B.2B.2`):** Documented the backup data-preservation principle, non-destructive resolution of legacy naming conflicts, and archived task immutability with permitted list-name maintenance.
+- **2026-11-29 (`TODO-1B.2C`):** Documented browser-local preference persistence without shared state, reload protection for meaningful drafts, intentional-only focus movement, avoidance of redundant controls, and natural consequence-oriented Swedish dialog wording.

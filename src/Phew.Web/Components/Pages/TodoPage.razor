@@ -1,6 +1,8 @@
 @page "/att-gora"
-@implements IDisposable
+@using System.Globalization
+@implements IAsyncDisposable
 @inject TodoService TodoService
+@inject IJSRuntime JSRuntime
 @inject ILogger<TodoPage> Logger
 
 <PageTitle>Att göra — PHEW!</PageTitle>
@@ -11,7 +13,10 @@
     var selectedList = GetSelectedList(activeLists, archivedLists);
 }
 
-<div class="todo-page-container">
+<div class="todo-page-container"
+     data-phew-unsaved="@(HasAnyUnsavedState() ? "true" : null)"
+     data-phew-dirty-on-input="todo"
+     data-phew-pending="@(isBusy ? "true" : null)">
     <div class="page-header todo-page-header">
         <div>
             <h1 class="page-title">✅ Att göra</h1>
@@ -22,6 +27,7 @@
             <button type="button"
                     id="todo-new-list-toggle-btn"
                     class="btn-primary-custom"
+                    aria-expanded="@(showCreateListForm ? "true" : "false")"
                     @onclick="ToggleCreateListForm">
                 @(showCreateListForm ? "Avbryt" : "+ Ny lista")
             </button>
@@ -31,6 +37,7 @@
                 <button type="button"
                         id="todo-toggle-archived-btn"
                         class="btn-secondary-custom @(showArchivedSection ? "is-active" : "")"
+                        aria-expanded="@(showArchivedSection ? "true" : "false")"
                         @onclick="ToggleArchivedSection">
                     📦 Arkiverade (@archivedLists.Count)
                 </button>
@@ -81,6 +88,7 @@
                     <button type="button"
                             @key="archived.Id"
                             class="todo-list-pill is-archived @(isCurrent ? "is-selected" : "")"
+                            aria-pressed="@(isCurrent ? "true" : "false")"
                             @onclick="@(() => SelectList(archived.Id))">
                         <span class="todo-list-pill-name">@archived.Name</span>
                         <span class="todo-list-pill-progress">@doneCount/@totalCount</span>
@@ -99,7 +107,7 @@
 
     @if (activeLists.Count > 0)
     {
-        <div class="todo-list-tabs" role="tablist" aria-label="Aktiva att göra-listor">
+        <div class="todo-list-tabs" role="group" aria-label="Aktiva att göra-listor">
             @for (var listIdx = 0; listIdx < activeLists.Count; listIdx++)
             {
                 var list = activeLists[listIdx];
@@ -116,8 +124,7 @@
                      data-todo-list-id="@list.Id">
                     <div class="todo-list-pill-top">
                         <button type="button"
-                                role="tab"
-                                aria-selected="@(isSelected ? "true" : "false")"
+                                aria-pressed="@(isSelected ? "true" : "false")"
                                 class="todo-list-pill-select"
                                 @onclick="@(() => SelectList(list.Id))">
                             <span class="todo-list-pill-name">@list.Name</span>
@@ -127,6 +134,7 @@
                         <div class="ingredient-row-menu-anchor todo-list-menu-anchor @(isMenuOpen ? "is-open" : "")"
                              @onkeydown="@(e => HandleListMenuKeyDown(e, list.Id))">
                             <button type="button"
+                                    id="@GetListMenuButtonId(list.Id)"
                                     class="btn-secondary-custom ingredient-row-menu-btn todo-list-menu-btn @(isMenuOpen ? "is-active" : "")"
                                     title="Åtgärder för lista"
                                     aria-label="@($"Åtgärder för {list.Name}")"
@@ -224,14 +232,23 @@
             <div class="todo-empty-icon" aria-hidden="true">📦</div>
             <h2>Alla listor är arkiverade</h2>
             <p>Skapa en ny lista eller öppna en arkiverad lista ovan för att återställa den.</p>
-            <div class="todo-empty-actions">
-                <button type="button" class="btn-primary-custom" @onclick="ToggleCreateListForm">
-                    + Ny lista
-                </button>
-                <button type="button" class="btn-secondary-custom" @onclick="@(() => showArchivedSection = true)">
-                    Visa arkiverade (@archivedLists.Count)
-                </button>
-            </div>
+            @if (!showCreateListForm || !showArchivedSection)
+            {
+                <div class="todo-empty-actions">
+                    @if (!showCreateListForm)
+                    {
+                        <button type="button" class="btn-primary-custom" @onclick="ToggleCreateListForm">
+                            + Ny lista
+                        </button>
+                    }
+                    @if (!showArchivedSection && archivedLists.Count > 0)
+                    {
+                        <button type="button" class="btn-secondary-custom" @onclick="@(() => showArchivedSection = true)">
+                            Visa arkiverade (@archivedLists.Count)
+                        </button>
+                    }
+                </div>
+            }
         </div>
     }
     else
@@ -284,7 +301,9 @@
                 <div class="todo-list-title-block">
                     @if (isRenamingList && renamingListId == selectedList.Id)
                     {
-                        <form class="todo-rename-list-form" @onsubmit="@(() => SaveListRenameAsync(selectedList.Id))">
+                        <form class="todo-rename-list-form"
+                              @onsubmit="@(() => SaveListRenameAsync(selectedList.Id))"
+                              @onkeydown="HandleRenameListKeyDown">
                             <input id="todo-rename-list-input"
                                    type="text"
                                    class="form-input-custom"
@@ -421,15 +440,31 @@
                OnCancel="@(() => clearCompletedPending = null)" />
 
 <ConfirmDialog IsVisible="pendingDiscardListSwitchId.HasValue"
-               Title="Kassera osparade ändringar?"
-               Message="Du har osparade ändringar. Vill du kassera dem och byta lista?"
-               ConfirmText="Kassera ändringar"
+               Title="Byta lista utan att spara?"
+               Message="Dina osparade ändringar försvinner om du byter lista."
+               ConfirmText="Byt utan att spara"
                CancelText="Fortsätt redigera"
                Variant="ConfirmDialogVariant.Danger"
                OnConfirm="ConfirmDiscardAndSwitchList"
                OnCancel="@(() => pendingDiscardListSwitchId = null)" />
 
+<ConfirmDialog IsVisible="pendingDiscardEditAction != PendingDiscardEditAction.None"
+               Title="Avbryta utan att spara?"
+               Message="Dina osparade ändringar försvinner om du avbryter."
+               ConfirmText="Avbryt utan att spara"
+               CancelText="Fortsätt redigera"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDiscardEditAction"
+               OnCancel="@(() => pendingDiscardEditAction = PendingDiscardEditAction.None)" />
+
 @code {
+    private enum PendingDiscardEditAction
+    {
+        None,
+        CancelListRename,
+        CancelTaskEdit
+    }
+
     private sealed record PendingClearCompletedConfirmation(
         int ListId,
         IReadOnlyList<int> ConfirmedItemIds,
@@ -463,6 +498,7 @@
     private long? listPendingDeleteRestoreGeneration;
     private PendingClearCompletedConfirmation? clearCompletedPending;
     private int? pendingDiscardListSwitchId;
+    private PendingDiscardEditAction pendingDiscardEditAction;
 
     private DeletedTodoItemSnapshot? undoDeletedTaskSnapshot;
     private int? conflictingArchivedListId;
@@ -475,6 +511,13 @@
     private long _lastLoadedRestoreGeneration;
     private int _reloadSequence;
     private bool _isDisposed;
+    private DotNetObjectReference<TodoPage>? _dotNetRef;
+    private bool _hasInitializedSelectedListPersistence;
+    private int? _lastPersistedActiveListId;
+    private int _selectionMutationVersion;
+    private bool _isResumeReloadInFlight;
+    private string? _pendingFocusElementId;
+    private string? _pendingFocusFallbackElementId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -482,6 +525,102 @@
         TodoService.OnChanged += HandleTodoChanged;
         await ReloadAsync(isExternalNotification: false);
         isLoading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_isDisposed)
+        {
+            try
+            {
+                _dotNetRef = DotNetObjectReference.Create(this);
+                await JSRuntime.InvokeVoidAsync("phew.registerTodoSyncListeners", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phew.registerRowMenuHost", _dotNetRef);
+            }
+            catch
+            {
+                // Ignored in test host or when circuit disconnects before JS interop completes.
+            }
+        }
+
+        if (!_hasInitializedSelectedListPersistence && !isLoading && !_isDisposed)
+        {
+            _hasInitializedSelectedListPersistence = true;
+            var selectionVersionBeforeRead = _selectionMutationVersion;
+            try
+            {
+                var storedRaw = await JSRuntime.InvokeAsync<string?>("phew.getTodoSelectedListId");
+                if (!_isDisposed &&
+                    _selectionMutationVersion == selectionVersionBeforeRead &&
+                    int.TryParse(storedRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var storedId) &&
+                    storedId > 0)
+                {
+                    var validStored = allLists.FirstOrDefault(l => l.Id == storedId && !l.IsArchived);
+                    if (validStored != null)
+                    {
+                        _lastPersistedActiveListId = validStored.Id;
+                        if (selectedListId != validStored.Id)
+                        {
+                            selectedListId = validStored.Id;
+                            ReconcileState(isExternalNotification: false, restoreGenerationChanged: false);
+                            StateHasChanged();
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignored when localStorage or JS interop is unavailable.
+            }
+        }
+
+        if (_hasInitializedSelectedListPersistence && !isLoading && !_isDisposed)
+        {
+            var currentActive = selectedListId.HasValue
+                ? allLists.FirstOrDefault(l => l.Id == selectedListId.Value && !l.IsArchived)
+                : null;
+
+            if (currentActive != null && _lastPersistedActiveListId != currentActive.Id)
+            {
+                _lastPersistedActiveListId = currentActive.Id;
+                try
+                {
+                    await JSRuntime.InvokeVoidAsync("phew.setTodoSelectedListId", currentActive.Id);
+                }
+                catch
+                {
+                    // Ignored when localStorage or JS interop is unavailable.
+                }
+            }
+        }
+
+        if (!_isDisposed && !isLoading && !isBusy && !HasAnyUnsavedState())
+        {
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.clearReconnectDirty");
+            }
+            catch
+            {
+                // Ignored when circuit is disconnected or in test host.
+            }
+        }
+
+        if (!string.IsNullOrEmpty(_pendingFocusElementId) && !_isDisposed)
+        {
+            var focusTarget = _pendingFocusElementId;
+            var focusFallback = _pendingFocusFallbackElementId;
+            _pendingFocusElementId = null;
+            _pendingFocusFallbackElementId = null;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.focusElement", focusTarget, focusFallback);
+            }
+            catch
+            {
+                // Ignored when circuit is disconnected or in test host.
+            }
+        }
     }
 
     private RenderFragment RenderTaskRow(TodoItem item, int groupIndex, int groupCount, bool isReadOnly) => __builder =>
@@ -511,7 +650,8 @@
                 {
                     <div class="todo-inline-edit-form" @onkeydown="@(e => HandleEditKeyDown(e, item.Id))">
                         <div class="todo-inline-edit-primary">
-                            <input type="text"
+                            <input id="todo-edit-task-title-input"
+                                   type="text"
                                    class="form-input-custom todo-inline-edit-title"
                                    maxlength="@TodoItem.MaxTitleLength"
                                    aria-label="Uppgiftens titel"
@@ -533,21 +673,31 @@
                         </div>
                         @if (showEditItemNotes)
                         {
-                            <input type="text"
+                            <input id="todo-edit-task-notes-input"
+                                   type="text"
                                    class="form-input-custom todo-inline-edit-notes"
                                    maxlength="@TodoItem.MaxNotesLength"
                                    placeholder="Anteckning (valfri)"
                                    aria-label="Anteckning"
                                    @bind="editItemNotes"
                                    @bind:event="oninput" />
+                            <div class="todo-inline-edit-secondary">
+                                <button type="button"
+                                        class="todo-edit-notes-collapse"
+                                        aria-expanded="true"
+                                        @onclick="CollapseEditNotes">
+                                    Dölj anteckning
+                                </button>
+                            </div>
                         }
                         else
                         {
                             <div class="todo-inline-edit-secondary">
                                 <button type="button"
                                         class="todo-edit-notes-toggle"
+                                        aria-expanded="false"
                                         @onclick="ExpandEditNotes">
-                                    + Lägg till anteckning
+                                    @(string.IsNullOrWhiteSpace(editItemNotes) ? "+ Lägg till anteckning" : "+ Visa anteckning")
                                 </button>
                             </div>
                         }
@@ -568,6 +718,7 @@
                 <div class="ingredient-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
                      @onkeydown="@(e => HandleTaskMenuKeyDown(e, item.Id))">
                     <button type="button"
+                            id="@GetTaskMenuButtonId(item.Id)"
                             class="btn-secondary-custom ingredient-row-menu-btn todo-task-menu-btn @(isMenuOpen ? "is-active" : "")"
                             title="Åtgärder"
                             aria-label="@($"Åtgärder för {item.Title}")"
@@ -644,7 +795,6 @@
         var seq = ++_reloadSequence;
         var versionBefore = TodoService.CurrentVersion;
         var restoreGenBefore = TodoService.CurrentRestoreGeneration;
-        _lastLoadedVersion = Math.Max(_lastLoadedVersion, versionBefore);
         var loadedLists = await TodoService.GetAllListsAsync(includeArchived: true);
 
         if (_isDisposed || seq != _reloadSequence)
@@ -652,12 +802,11 @@
             return;
         }
 
-        var currentRestoreGen = Math.Max(restoreGenBefore, TodoService.CurrentRestoreGeneration);
-        var restoreGenerationChanged = currentRestoreGen != _lastLoadedRestoreGeneration;
+        var restoreGenerationChanged = restoreGenBefore != _lastLoadedRestoreGeneration;
 
         allLists = loadedLists;
-        _lastLoadedVersion = Math.Max(_lastLoadedVersion, TodoService.CurrentVersion);
-        _lastLoadedRestoreGeneration = currentRestoreGen;
+        _lastLoadedVersion = Math.Max(_lastLoadedVersion, versionBefore);
+        _lastLoadedRestoreGeneration = restoreGenBefore;
 
         ReconcileState(isExternalNotification, restoreGenerationChanged);
     }
@@ -666,6 +815,8 @@
     {
         if (restoreGenerationChanged)
         {
+            _selectionMutationVersion++;
+            _lastPersistedActiveListId = null;
             quickAddDraftsByListId.Clear();
             CancelRenameList();
             CancelEditTask();
@@ -675,6 +826,9 @@
             listPendingDeleteRestoreGeneration = null;
             clearCompletedPending = null;
             pendingDiscardListSwitchId = null;
+            pendingDiscardEditAction = PendingDiscardEditAction.None;
+            _pendingFocusElementId = null;
+            _pendingFocusFallbackElementId = null;
             ClearFeedbackAndActions();
         }
 
@@ -853,6 +1007,12 @@
             }
         }
 
+        if ((pendingDiscardEditAction == PendingDiscardEditAction.CancelListRename && !isRenamingList) ||
+            (pendingDiscardEditAction == PendingDiscardEditAction.CancelTaskEdit && !editingItemId.HasValue))
+        {
+            pendingDiscardEditAction = PendingDiscardEditAction.None;
+        }
+
         if (undoDeletedTaskSnapshot != null)
         {
             var undoTargetList = allLists.FirstOrDefault(l => l.Id == undoDeletedTaskSnapshot.TodoListId);
@@ -924,6 +1084,25 @@
         HasUnsavedTaskEditChanges() ||
         HasUnsavedCreateListChanges();
 
+    private bool HasAnyUnsavedState() =>
+        HasMeaningfulUnsavedFormChanges() ||
+        quickAddDraftsByListId.Values.Any(v => !string.IsNullOrWhiteSpace(v));
+
+    private static string GetListMenuButtonId(int listId) => $"todo-list-menu-btn-{listId}";
+
+    private static string GetTaskMenuButtonId(int itemId) => $"todo-task-menu-btn-{itemId}";
+
+    private string GetMenuCloseFocusFallbackId() =>
+        allLists.Any(l => !l.IsArchived && l.Id == selectedListId)
+            ? "todo-quick-add-input"
+            : "todo-new-list-toggle-btn";
+
+    private void RequestFocus(string elementId, string? fallbackElementId = null)
+    {
+        _pendingFocusElementId = elementId;
+        _pendingFocusFallbackElementId = fallbackElementId;
+    }
+
     private void SelectList(int listId)
     {
         if (selectedListId == listId)
@@ -958,6 +1137,7 @@
 
     private void ApplyListSelection(int listId)
     {
+        _selectionMutationVersion++;
         selectedListId = listId;
         CancelRenameList();
         CancelEditTask();
@@ -966,6 +1146,7 @@
         openTaskMenuId = null;
         openListMenuId = null;
         pendingDiscardListSwitchId = null;
+        pendingDiscardEditAction = PendingDiscardEditAction.None;
         ClearFeedbackAndActions();
         ReconcileState(isExternalNotification: false, restoreGenerationChanged: false);
     }
@@ -975,7 +1156,11 @@
         openTaskMenuId = null;
         openListMenuId = null;
         showCreateListForm = !showCreateListForm;
-        if (!showCreateListForm)
+        if (showCreateListForm)
+        {
+            RequestFocus("todo-new-list-input");
+        }
+        else
         {
             newListName = string.Empty;
             if (conflictingArchivedListId.HasValue)
@@ -1002,6 +1187,7 @@
         await RunActionAsync(async () =>
         {
             var created = await TodoService.CreateListAsync(submittedName);
+            _selectionMutationVersion++;
             newListName = string.Empty;
             showCreateListForm = false;
             CancelRenameList();
@@ -1013,6 +1199,7 @@
 
     private void StartRenameList(TodoList list)
     {
+        _selectionMutationVersion++;
         CancelEditTask();
         showCreateListForm = false;
         newListName = string.Empty;
@@ -1022,9 +1209,11 @@
         renameListDraft = list.Name;
         renameListOriginalName = list.Name;
         hasListRenameConflict = false;
+        pendingDiscardEditAction = PendingDiscardEditAction.None;
         openTaskMenuId = null;
         openListMenuId = null;
         ClearFeedbackAndActions();
+        RequestFocus("todo-rename-list-input");
     }
 
     private void CancelRenameList()
@@ -1034,9 +1223,30 @@
         renameListDraft = string.Empty;
         renameListOriginalName = string.Empty;
         hasListRenameConflict = false;
+        if (pendingDiscardEditAction == PendingDiscardEditAction.CancelListRename)
+        {
+            pendingDiscardEditAction = PendingDiscardEditAction.None;
+        }
         if (feedbackActionText == "Läs in senaste versionen" && !hasTaskEditConflict)
         {
             ClearFeedbackAndActions();
+        }
+    }
+
+    private void HandleRenameListKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape" || !isRenamingList)
+        {
+            return;
+        }
+
+        if (HasUnsavedListRenameChanges())
+        {
+            pendingDiscardEditAction = PendingDiscardEditAction.CancelListRename;
+        }
+        else
+        {
+            CancelRenameList();
         }
     }
 
@@ -1090,6 +1300,7 @@
 
             if (selectedListId == listId)
             {
+                _selectionMutationVersion++;
                 selectedListId = null;
             }
 
@@ -1110,6 +1321,7 @@
             var wasArchived = targetBefore?.IsArchived == true;
 
             await TodoService.RestoreListAsync(listId, expectedGeneration);
+            _selectionMutationVersion++;
             CancelRenameList();
             CancelEditTask();
             quickAddDraftsByListId.Remove(listId);
@@ -1212,6 +1424,7 @@
         if (e.Key == "Escape" && openListMenuId == listId)
         {
             openListMenuId = null;
+            RequestFocus(GetListMenuButtonId(listId), GetMenuCloseFocusFallbackId());
         }
     }
 
@@ -1227,11 +1440,42 @@
         openTaskMenuId = null;
     }
 
+    [JSInvokable]
+    public Task CloseRowMenuAsync()
+    {
+        if (_isDisposed || (!openListMenuId.HasValue && !openTaskMenuId.HasValue))
+        {
+            return Task.CompletedTask;
+        }
+
+        return InvokeAsync(() =>
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            if (openListMenuId.HasValue)
+            {
+                RequestFocus(GetListMenuButtonId(openListMenuId.Value), GetMenuCloseFocusFallbackId());
+                openListMenuId = null;
+            }
+            else if (openTaskMenuId.HasValue)
+            {
+                RequestFocus(GetTaskMenuButtonId(openTaskMenuId.Value), GetMenuCloseFocusFallbackId());
+                openTaskMenuId = null;
+            }
+
+            StateHasChanged();
+        });
+    }
+
     private void HandleTaskMenuKeyDown(KeyboardEventArgs e, int itemId)
     {
         if (e.Key == "Escape" && openTaskMenuId == itemId)
         {
             openTaskMenuId = null;
+            RequestFocus(GetTaskMenuButtonId(itemId), GetMenuCloseFocusFallbackId());
         }
     }
 
@@ -1261,12 +1505,20 @@
         editItemOriginalNotes = string.IsNullOrWhiteSpace(item.Notes) ? null : item.Notes.Trim();
         showEditItemNotes = !string.IsNullOrWhiteSpace(item.Notes);
         hasTaskEditConflict = false;
+        pendingDiscardEditAction = PendingDiscardEditAction.None;
         ClearFeedbackAndActions();
+        RequestFocus("todo-edit-task-title-input");
     }
 
     private void ExpandEditNotes()
     {
         showEditItemNotes = true;
+        RequestFocus("todo-edit-task-notes-input");
+    }
+
+    private void CollapseEditNotes()
+    {
+        showEditItemNotes = false;
     }
 
     private void CancelEditTask()
@@ -1279,6 +1531,10 @@
         editItemOriginalNotes = null;
         showEditItemNotes = false;
         hasTaskEditConflict = false;
+        if (pendingDiscardEditAction == PendingDiscardEditAction.CancelTaskEdit)
+        {
+            pendingDiscardEditAction = PendingDiscardEditAction.None;
+        }
         if (feedbackActionText == "Läs in senaste versionen" && !hasListRenameConflict)
         {
             ClearFeedbackAndActions();
@@ -1289,11 +1545,33 @@
     {
         if (e.Key == "Escape")
         {
-            CancelEditTask();
+            if (HasUnsavedTaskEditChanges())
+            {
+                pendingDiscardEditAction = PendingDiscardEditAction.CancelTaskEdit;
+            }
+            else
+            {
+                CancelEditTask();
+            }
         }
         else if (e.Key == "Enter")
         {
             await SaveTaskEditAsync(itemId);
+        }
+    }
+
+    private void ConfirmDiscardEditAction()
+    {
+        var action = pendingDiscardEditAction;
+        pendingDiscardEditAction = PendingDiscardEditAction.None;
+
+        if (action == PendingDiscardEditAction.CancelListRename)
+        {
+            CancelRenameList();
+        }
+        else if (action == PendingDiscardEditAction.CancelTaskEdit)
+        {
+            CancelEditTask();
         }
     }
 
@@ -1435,6 +1713,7 @@
             var archived = allLists.FirstOrDefault(l => l.Id == targetArchivedId && l.IsArchived);
             if (archived != null)
             {
+                _selectionMutationVersion++;
                 showArchivedSection = true;
                 showCreateListForm = false;
                 newListName = string.Empty;
@@ -1609,11 +1888,86 @@
         });
     }
 
-    public void Dispose()
+    [JSInvokable]
+    public async Task OnClientResumedAsync()
     {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (_isDisposed || _isResumeReloadInFlight)
+            {
+                return;
+            }
+
+            var currentVersion = TodoService.CurrentVersion;
+            var currentRestoreGeneration = TodoService.CurrentRestoreGeneration;
+            if (currentVersion <= _lastLoadedVersion &&
+                currentRestoreGeneration == _lastLoadedRestoreGeneration)
+            {
+                return;
+            }
+
+            _isResumeReloadInFlight = true;
+            try
+            {
+                await ReloadAsync(isExternalNotification: true);
+                StateHasChanged();
+            }
+            catch (Exception ex) when (!_isDisposed)
+            {
+                Logger.LogWarning(ex, "Kunde inte stämma av att göra-listan vid återkomst till förgrunden.");
+            }
+            finally
+            {
+                _isResumeReloadInFlight = false;
+            }
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
         _isDisposed = true;
         TodoService.OnChanged -= HandleTodoChanged;
         quickAddDraftsByListId.Clear();
         undoDeletedTaskSnapshot = null;
+
+        var dotNetRef = _dotNetRef;
+        _dotNetRef = null;
+
+        try
+        {
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.clearReconnectDirty");
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+
+            if (dotNetRef != null)
+            {
+                try
+                {
+                    await JSRuntime.InvokeVoidAsync("phew.unregisterTodoSyncListeners");
+                    await JSRuntime.InvokeVoidAsync("phew.unregisterRowMenuHost", dotNetRef);
+                }
+                catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            dotNetRef?.Dispose();
+        }
     }
 }

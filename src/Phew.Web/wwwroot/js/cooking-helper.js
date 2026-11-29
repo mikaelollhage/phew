@@ -92,15 +92,30 @@ window.phew = {
         return copied;
     },
 
-    focusElement: function (elementId) {
+    focusElement: function (elementId, fallbackElementId) {
         try {
-            const el = document.getElementById(elementId);
-            if (el) {
+            let el = elementId ? document.getElementById(elementId) : null;
+            if ((!el || el.disabled || typeof el.focus !== 'function') && fallbackElementId) {
+                el = document.getElementById(fallbackElementId);
+            }
+            if (el && !el.disabled && typeof el.focus === 'function') {
                 el.focus();
-                el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                if (typeof el.scrollIntoView === 'function') {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
             }
         } catch (err) {
             console.debug('focusElement misslyckades:', err);
+        }
+    },
+
+    clearReconnectDirty: function () {
+        try {
+            if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof Event === 'function') {
+                document.dispatchEvent(new Event('phew:clear-dirty'));
+            }
+        } catch (err) {
+            console.debug('clearReconnectDirty misslyckades:', err);
         }
     },
 
@@ -1800,6 +1815,98 @@ window.phew = {
     },
 
     _calendarFilterStorageKey: 'phew.calendar.memberFilter',
+    _todoSelectedListStorageKey: 'phew.todo.selectedListId',
+
+    getTodoSelectedListId: function () {
+        try {
+            if (window.localStorage) {
+                return window.localStorage.getItem(this._todoSelectedListStorageKey);
+            }
+        } catch (err) {
+            console.debug('Kunde inte läsa vald att göra-lista från localStorage:', err);
+        }
+        return null;
+    },
+
+    setTodoSelectedListId: function (listId) {
+        try {
+            if (window.localStorage) {
+                if (listId === null || listId === undefined) {
+                    window.localStorage.removeItem(this._todoSelectedListStorageKey);
+                } else {
+                    window.localStorage.setItem(this._todoSelectedListStorageKey, String(listId));
+                }
+                return true;
+            }
+        } catch (err) {
+            console.debug('Kunde inte spara vald att göra-lista i localStorage:', err);
+        }
+        return false;
+    },
+
+    registerTodoSyncListeners: function (dotNetRef) {
+        try {
+            this.unregisterTodoSyncListeners();
+            if (!dotNetRef) {
+                return;
+            }
+
+            const notifyIfActive = () => {
+                if (document.visibilityState === 'hidden') {
+                    return;
+                }
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                    return;
+                }
+                try {
+                    dotNetRef.invokeMethodAsync('OnClientResumedAsync');
+                } catch (e) {
+                    console.debug('Todo OnClientResumedAsync kunde inte anropas:', e);
+                }
+            };
+
+            const onReconnectStateChanged = (event) => {
+                if (event && event.detail && event.detail.state === 'hide') {
+                    notifyIfActive();
+                }
+            };
+
+            this._todoVisibilityHandler = notifyIfActive;
+            this._todoPageShowHandler = notifyIfActive;
+            this._todoOnlineHandler = notifyIfActive;
+            this._todoReconnectHandler = onReconnectStateChanged;
+
+            document.addEventListener('visibilitychange', this._todoVisibilityHandler);
+            window.addEventListener('pageshow', this._todoPageShowHandler);
+            window.addEventListener('online', this._todoOnlineHandler);
+            document.addEventListener('components-reconnect-state-changed', this._todoReconnectHandler);
+        } catch (err) {
+            console.debug('registerTodoSyncListeners misslyckades:', err);
+        }
+    },
+
+    unregisterTodoSyncListeners: function () {
+        try {
+            if (this._todoVisibilityHandler) {
+                document.removeEventListener('visibilitychange', this._todoVisibilityHandler);
+                this._todoVisibilityHandler = null;
+            }
+            if (this._todoPageShowHandler) {
+                window.removeEventListener('pageshow', this._todoPageShowHandler);
+                this._todoPageShowHandler = null;
+            }
+            if (this._todoOnlineHandler) {
+                window.removeEventListener('online', this._todoOnlineHandler);
+                this._todoOnlineHandler = null;
+            }
+            if (this._todoReconnectHandler) {
+                document.removeEventListener('components-reconnect-state-changed', this._todoReconnectHandler);
+                this._todoReconnectHandler = null;
+            }
+        } catch (err) {
+            console.debug('unregisterTodoSyncListeners misslyckades:', err);
+        }
+    },
 
     getCalendarMemberFilter: function () {
         try {

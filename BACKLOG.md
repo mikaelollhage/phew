@@ -82,12 +82,13 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 3.  `BUG-1` --- Midnattsomslag *(Medium; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens fysiska midnattsverifiering)*.
 4.  `HOME-NAV-1`, `HOME-UX-2` & `HOME-UX-2.1` --- Adaptiva snabbval och minimalistisk Startsida v0.5 *(prioriterad av ägaren före `TODO-1C`; implementerad, driftsatt och visuellt granskad med fysiska Android-skärmbilder; slutlig explicit ägarstängning ej registrerad ännu)*.
 5.  `TODO-1B.2A` --- Funktionell granskning av Att göra-listor & Jarvis-beredskap *(slutförd av Argon 2026-11-29; 19 fynd identifierade, utlåtande: `NOT READY — FUNCTIONAL REPAIRS REQUIRED`)*.
-6.  `TODO-1B.2B` --- Funktionell reparation av Att göra-listor *(implementerad lokalt, men ägarens fysiska Android-verifiering efter deploy underkände kontextmenyn för listor på mobil; se `TODO-1B.2B.1`)*.
+6.  `TODO-1B.2B` --- Funktionell reparation av Att göra-listor *(godkänd av ägaren, 8/8 praktiska kontroller; mobil kontextmeny hanterad i `TODO-1B.2B.1`)*.
 7.  `TODO-1B.2B.1` --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny *(implementerad, driftsatt och **fysiskt godkänd av ägaren på Android, 10/10 kontroller**)*.
-8.  `TODO-1B.2B.2` --- Dataintegritetshärdning efter fokuserad självgranskning av `TODO-1B.2B` *(implementerad och verifierad lokalt i kod och automatiserade tester; produktionsdeploy och ägarens fysiska verifiering av kvarvarande `TODO-1B.2B`/`TODO-1B.2B.2`-scenarier återstår)*.
-9.  `TODO-1B.2C` --- Interaktions- och livscykelreparation för Att göra-listor *(nästa planerade reparationssteg efter `TODO-1B.2B.2`, före `TODO-1C`)*.
-10. `TODO-1C` --- Jarvis REST-API *(fortsatt blockerad tills `TODO-1B.2B.2` och `TODO-1B.2C` är slutförda och verifierade)*.
-11. `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
+8.  `TODO-1B.2B.2` --- Dataintegritetshärdning efter fokuserad självgranskning av `TODO-1B.2B` *(godkänd av ägaren, 4/4 praktiska kontroller; total praktisk ägarverifiering för `TODO-1B.2B` + `.1` + `.2`: **22/22 godkända**)*.
+9.  `TODO-1B.2D` --- Oberoende Opus-mikrogranskning *(slutförd, källkodsbaserad granskning: PASS på återställningsgränser/köade mutationer samt Ångra-säkerhet, utlåtande: `READY FOR TODO-1B.2C`)*.
+10. `TODO-1B.2C` --- Interaktions- och livscykelreparation för Att göra-listor *(implementerad och verifierad lokalt i kod och automatiserade tester; ägarens fysiska/webbläsarverifiering återstår)*.
+11. `TODO-1C` --- Jarvis REST-API *(fortsatt blockerad tills `TODO-1B.2C` är ägarverifierad)*.
+12. `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
@@ -164,21 +165,29 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
     -   **D (`P2`, Invalidering av `"Ångra"` vid arkivering):** `TodoNotifier` spårar en begränsad per-lista arkiveringsepok (`MaxTrackedArchiveEpochs = 1024`) som stegas upp vid arkivering; `RestoreDeletedItemAsync` och `TodoPage.ReconcileState` avvisar snapshots som passerat en arkivering/återställning även om komponenten missat mellantillståndet, utan att påverka `"Ångra"` för andra listor.
     -   **E (`P1`, Backup-rundturkompatibilitet):** `ZipBackupService.RestoreFromArchiveAsync` bevarar aktiva och arkiverade legacy-dubbletter av listnamn med tillhörande uppgifter och ordning.
     -   **F (`P2`, Namnbyte på arkiverade listor):** `TodoService.RenameListAsync` tillåter namnbyte på arkiverade listor (med fortsatt unikhetskontroll och optimistisk samtidighetskontroll) och `TodoPage.razor` erbjuder `✏️ Byt namn` i arkivbannern utan att återställa listan eller öppna uppgifterna för redigering.
--   **Verifiering:** `1 126` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester och rent Release-bygge (`0` varningar). Live webbläsarverifiering av `TODO-1B.2B.2` kunde inte köras i denna session eftersom `chrome_devtools`-verktygen inte var tillgängliga; fysisk enhetsverifiering av `TODO-1B.2B` + `TODO-1B.2B.2` återstår för ägaren.
+-   **Verifiering:** `1 126` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester och rent Release-bygge (`0` varningar). **Ägarverifiering bekräftad:** `TODO-1B.2B` `8/8`, `TODO-1B.2B.1` `10/10` (fysisk Android), `TODO-1B.2B.2` `4/4` — totalt **`22/22` godkända praktiska ägarkontroller**.
+
+### TODO-1B.2D --- Oberoende Opus-mikrogranskning
+
+-   [x] **TODO-1B.2D --- Independent Opus Micro-Review: slutförd.** *(Fokuserad, enbart källkodsbaserad granskning; ingen fullständig revision eller ytterligare testexekvering.)*
+-   **Omfattning:** Återställningstransaktion och notisgränser, generationssäkerhet för köade mutationer samt engångsförbrukning av `"Ångra"` och invalidering vid arkiveringsepoken.
+-   **Resultat:** Återställning och köade mutationer: **PASS**; Ångra-säkerhet: **PASS**; Utlåtande: **`READY FOR TODO-1B.2C`**.
 
 ### TODO-1B.2C --- Interaktions- och livscykelreparation för Att göra-listor
 
--   [ ] Nästa planerade reparationsuppdrag efter `TODO-1B.2B.1`, före `TODO-1C` (`TODO-AUD-01` flyttades fram och åtgärdades i `TODO-1B.2B.1`):
-    -   `TODO-AUD-02` --- Webbläsarlokal persistens av senast valda aktiva lista (`localStorage['phew.todo.selectedListId']`) samordnad med `TodoPage`s tillståndsavstämning.
-    -   `TODO-AUD-05` --- `PWA-RECONNECT-1` dirty-state- och pending-markörer (`data-phew-unsaved`, `data-phew-pending`) på `/att-gora`, inklusive integration med per-lista-utkasten i minnet.
-    -   `TODO-AUD-06` --- Händelsestyrd förgrundsavstämning vid återkomst från viloläge/frånkoppling utan polling eller bakgrundstrafik.
-    -   `TODO-AUD-07` --- Redundanta/inaktiva knappar i tomtillståndet `"Alla listor är arkiverade"`.
-    -   `TODO-AUD-08` --- Automatisk fokushantering för inline-formulär (`+ Ny lista`, `Byt namn`, `Redigera`, `+ Lägg till anteckning`) samt `Escape`-avbryt vid namnbyte på lista.
-    -   `TODO-AUD-09` --- Kontextmenystängning via dokument-`Escape` (`phew.registerRowMenuHost`) och fokusåterställning till menyknappen (`⋯`).
+-   [x] Implementerad och verifierad lokalt i kod och automatiserade tester (`TodoPage.razor`, `cooking-helper.js`, `app.css`, `TodoPageComponentTests.cs`, `todo-lifecycle.test.js`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`); **ägarens fysiska/webbläsarverifiering återstår** (`TODO-AUD-01` flyttades fram och åtgärdades i `TODO-1B.2B.1`):
+    -   `TODO-AUD-02` --- Webbläsarlokal persistens av senast valda aktiva lista (`localStorage['phew.todo.selectedListId']`) initierad efter interaktiv rendering och listladdning med skydd mot överskrivning före läsning och asynkron kapplöpning, validering mot aktiva listor, bevarande vid arkivvisning/omordning/externa notiser samt avstämning vid backup-återställning.
+    -   `TODO-AUD-05` --- `PWA-RECONNECT-1` dirty-state- och pending-markörer (`data-phew-unsaved`, `data-phew-dirty-on-input="todo"`, `data-phew-pending`, `phew.clearReconnectDirty`) på `/att-gora`, inklusive skydd för dolda per-lista-utkast och klientsidesinmatning före servertillslag.
+    -   `TODO-AUD-06` --- Händelsestyrd förgrundsavstämning (`phew.registerTodoSyncListeners` på `visibilitychange`, `pageshow`, `online`, `components-reconnect-state-changed`) som endast laddar om vid ändrad `TodoService.CurrentVersion` eller `CurrentRestoreGeneration` med in-flight-spärr och full `IAsyncDisposable`-städning.
+    -   `TODO-AUD-07` --- Borttagna redundanta/inaktiva knappar i tomtillståndet `"Alla listor är arkiverade"` (`Visa arkiverade` när arkivet är öppet, `+ Ny lista` när formuläret är öppet).
+    -   `TODO-AUD-08` --- Avsiktlig fokushantering (`phew.focusElement`) för `+ Ny lista`, namnbyte (aktiv/arkiverad), uppgiftsredigering och expanderad anteckning, `Escape`-avbryt vid listnamnbyte, bekräftelse innan osparade ändringar kasseras vid `Escape`, samt hopfällning av anteckningar (`Dölj anteckning`) med bevarat utkast.
+    -   `TODO-AUD-09` & `TODO-AUD-17` --- Kontextmenystängning via dokument-`Escape` (`phew.registerRowMenuHost` + `CloseRowMenuAsync`) med fokusåterställning till menyknappen (`⋯`) och säker fallback, korrekt `aria-expanded` på arkiv-/formulär-/anteckningsknappar, enkel `role="group"` + `aria-pressed`-semantik för listväljare samt tydlig `:focus-visible`-markering.
+    -   **Ägargodkänd svensk dialogtext för listbyte:** `"Byta lista utan att spara?"` / `"Dina osparade ändringar försvinner om du byter lista."` (`"Fortsätt redigera"` / `"Byt utan att spara"`).
+-   **Verifiering:** `5` nya bUnit-tester (`22/22` i `TodoPageComponentTests`), `5` nya JS-tester (`todo-lifecycle.test.js`), full Release-testsvit `1 131` godkända .NET-tester (`0` misslyckade, `0` hoppade), `50` godkända JS-tester och rent Release-bygge (`0` varningar). Live webbläsarverifiering kunde inte köras i denna session eftersom webbläsarverktyg (`chrome_devtools`) inte var tillgängliga; ägarverifiering av `TODO-1B.2C` återstår.
 
 ### TODO-1C --- Jarvis REST-API
 
--   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis *(fortsatt blockerad tills `TODO-1B.2B.2` och `TODO-1B.2C` är slutförda och verifierade)*.
+-   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis *(fortsatt blockerad tills `TODO-1B.2C` är ägarverifierad)*.
 -   **Arkitektonisk inriktning och godkända beslut:** Återanvänd `TodoService` och `TodoNotifier` (ingen duplicerad affärslogik), använd dedikerade request/response-DTO:er (undvik EF-navigeringscykler), bevara befintlig realtidssynkronisering, kräv autentiserad åtkomst även på det lokala nätverket, tillåt initialt inte att Jarvis permanent raderar hela listor, och undvik som standard att lägga till en identisk redan öppen uppgift i samma lista (separat från API-idempotens).
 
 ### SHOP-IMPORT-5 --- Enhetlig receptimport
