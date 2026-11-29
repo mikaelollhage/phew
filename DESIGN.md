@@ -68,6 +68,7 @@ Prefer consistent, reusable patterns built on the existing Microsoft Fluent UI B
 - **Forms and dialogs:** Clear labels, validation, predictable focus and explicit confirmation for destructive actions.
 - **Empty and loading states:** Concise, helpful and visually calm. Distinguish genuinely empty content from filtered results.
 - **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption.
+- **Touch gestures:** Gestures should enhance existing navigation, never replace accessible visible controls or interfere with normal scrolling.
 
 These are guiding principles. Detailed component specifications will be added as patterns are approved.
 
@@ -180,3 +181,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29:** Documented the approved `PWA-UX-1` Connection and recovery status pattern, implementation and verification status.
 - **2026-11-29:** Documented the approved `CAL-UX-1` Minimalist Calendar redesign and its evolving reusable patterns.
 - **2026-11-29:** Documented `CAL-UX-1.1` Hybrid calendar visual grouping refinement and updated design principles (hierarchy, visual grouping, spacing, realistic density validation).
+- **2026-11-29:** Added the reusable touch gesture principle (`CAL-UX-1.2`): gestures enhance existing navigation without replacing accessible visible controls or interfering with normal scrolling.

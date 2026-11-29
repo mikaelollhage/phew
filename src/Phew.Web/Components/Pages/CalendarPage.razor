@@ -78,7 +78,7 @@
                                  OnToggleMember="HandleToggleMemberAsync"
                                  OnToggleShared="HandleToggleSharedAsync" />
 
-        <div class="calendar-days-list">
+        <div class="calendar-days-list" @ref="calendarDaysListRef">
             @foreach (var date in currentWeek.GetDates())
             {
                 var dayOccurrences = occurrencesByDate.TryGetValue(date, out var list) ? list : (IReadOnlyList<CalendarOccurrenceDto>)[];
@@ -155,6 +155,9 @@
     private CalendarOccurrenceDto? pendingOneTimeDeleteOccurrence;
     private readonly HashSet<string> expandedOccurrenceKeys = new(StringComparer.Ordinal);
     private DateOnly? _loadedWeekStartDate;
+    private ElementReference calendarDaysListRef;
+    private DotNetObjectReference<CalendarPage>? _swipeDotNetRef;
+    private string? _swipeHandleId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -244,6 +247,11 @@
                 StateHasChanged();
             }
         }
+
+        if (!_isDisposed && !isLoading)
+        {
+            await AttachSwipeGestureAsync();
+        }
     }
 
     private async Task LoadWeekAsync(DateOnly dateInWeek, bool preserveFeedback = false)
@@ -299,6 +307,52 @@
     private Task LoadPreviousWeekAsync() => LoadWeekAsync(currentWeek.PreviousWeek().WeekStartDate);
     private Task LoadNextWeekAsync() => LoadWeekAsync(currentWeek.NextWeek().WeekStartDate);
     private Task LoadCurrentWeekAsync() => LoadWeekAsync(localToday);
+
+    private async Task AttachSwipeGestureAsync()
+    {
+        if (_isDisposed || isLoading)
+            return;
+
+        try
+        {
+            _swipeDotNetRef ??= DotNetObjectReference.Create(this);
+            _swipeHandleId = await JSRuntime.InvokeAsync<string?>(
+                "phewSwipe.attach",
+                calendarDaysListRef,
+                _swipeDotNetRef,
+                null,
+                _swipeHandleId);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Ignore when prerendering, disconnected, or running in bUnit
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnSwipeWeekAsync(int direction)
+    {
+        if (_isDisposed || isLoading || showEventFormModal || showRecurringScopeDialog || showDeleteOneTimeConfirm)
+            return;
+
+        if (direction > 0)
+        {
+            await LoadNextWeekAsync();
+        }
+        else if (direction < 0)
+        {
+            await LoadPreviousWeekAsync();
+        }
+        else
+        {
+            return;
+        }
+
+        if (!_isDisposed)
+        {
+            StateHasChanged();
+        }
+    }
 
     private List<int> GetActiveMemberIds() =>
         availableFamilyMembers.Select(m => m.Id).ToList();
@@ -652,10 +706,10 @@
         });
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_isDisposed)
-            return ValueTask.CompletedTask;
+            return;
 
         _isDisposed = true;
         CalendarService.Notifier.OnChanged -= HandleCalendarChanged;
@@ -665,6 +719,21 @@
         _midnightWatcherCts?.Dispose();
         _midnightWatcherCts = null;
 
-        return ValueTask.CompletedTask;
+        if (!string.IsNullOrEmpty(_swipeHandleId))
+        {
+            var handleId = _swipeHandleId;
+            _swipeHandleId = null;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phewSwipe.detach", handleId);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Ignore when already disconnected or in bUnit
+            }
+        }
+
+        _swipeDotNetRef?.Dispose();
+        _swipeDotNetRef = null;
     }
 }

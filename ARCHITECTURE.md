@@ -805,3 +805,12 @@ graph TD
 | **Skärmen slocknar under matlagning** | Hög / Medel | Implementering av Screen Wake Lock API via Blazor JS Interop i matlagningsläget, så att surfplattan eller telefonen hålls vaken automatiskt. |
 | **Komplexa eller ostandardiserade mått** | Medel / Låg | Konservativ ingredienstolkning. Om mått eller enhet inte med säkerhet kan identifieras sparas hela texten som råsträng utan att hitta på felaktiga värden. |
 
+---
+
+## 12. Återanvändbar JS Interop för Pekgester (`swipe-gesture.js`)
+
+För horisontell svepnavigering i Blazor Interactive Server (`CAL-UX-1.2`) används en fristående, återanvändbar klientsidesmodul (`src/Phew.Web/wwwroot/js/swipe-gesture.js`, exponerad som `window.phewSwipe` och testbar i Node via `createSwipeController`):
+
+- **Klientsidesigenkänning utan SignalR-brus:** Passiva `touchstart`/`touchmove`/`touchend`/`touchcancel`-lyssnare körs helt i webbläsaren och skickar ett enda `DotNetObjectReference`-anrop (`OnSwipeWeekAsync`) först när ett giltigt horisontellt svep fullbordats.
+- **Gränser och skydd:** Respekterar kantmarginal (`24 px`) för OS-gester, exkluderar interaktiva knappar/formulärfält/öppna dialoger, blockerar köbildning vid frånkopplad SignalR-krets (`phew-circuit-disconnected` / `#components-reconnect-modal`), dämpar syntetiska `click`-händelser efter godkänt svep och förhindrar dubbla lyssnare via handtagsbaserad `attach`/`detach` i `DisposeAsync`.
+

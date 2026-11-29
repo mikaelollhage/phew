@@ -972,4 +972,102 @@ public class CalendarPageAndHomeTests : TestContext
             todaySection.QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("Gemensam");
         });
     }
+
+    [Fact]
+    public async Task CalendarPage_SwipeWeek_ShouldNavigateAcrossYearBoundariesAndPreserveFilters()
+    {
+        // Week 53 of 2026 starts 2026-12-28 (ends 2027-01-03)
+        var today = new DateOnly(2026, 12, 30);
+        using var bundle = SetupServices(today);
+
+        var erik = await bundle.FamilyMemberService.CreateAsync("Erik");
+        var saga = await bundle.FamilyMemberService.CreateAsync("Saga");
+
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Eriks nyårsafton",
+            StartDate = new DateOnly(2026, 12, 31),
+            IsAllDay = true,
+            ParticipantMemberIds = [erik.Id]
+        });
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Sagas januarimöte",
+            StartDate = new DateOnly(2027, 1, 5), // Week 1, 2027
+            IsAllDay = true,
+            ParticipantMemberIds = [saga.Id]
+        });
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Eriks januariträning",
+            StartDate = new DateOnly(2027, 1, 6), // Week 1, 2027
+            IsAllDay = true,
+            ParticipantMemberIds = [erik.Id]
+        });
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() => cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 53, 2026"));
+
+        // Deselect Saga so only Erik remains selected
+        cut.FindAll(".calendar-filter-chip").First(b => b.TextContent.Contains("Saga")).Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-filter-count").TextContent.Should().Contain("Visar 1 av 1");
+        });
+
+        // Swipe left (+1) -> Week 1, 2027, preserving Erik filter
+        await cut.InvokeAsync(() => cut.Instance.OnSwipeWeekAsync(1));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 1, 2027");
+            cut.Find(".calendar-filter-count").TextContent.Should().Contain("Visar 1 av 2");
+            var titles = cut.FindAll(".calendar-event-title").Select(e => e.TextContent.Trim()).ToList();
+            titles.Should().Contain("Eriks januariträning");
+            titles.Should().NotContain("Sagas januarimöte");
+        });
+
+        // Swipe right (-1) -> back to Week 53, 2026, still preserving Erik filter
+        await cut.InvokeAsync(() => cut.Instance.OnSwipeWeekAsync(-1));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 53, 2026");
+            cut.FindAll(".calendar-event-title").Select(e => e.TextContent.Trim()).Should().Contain("Eriks nyårsafton");
+        });
+    }
+
+    [Fact]
+    public async Task CalendarPage_SwipeWeek_WhenModalOpen_ShouldIgnoreNavigation()
+    {
+        var today = new DateOnly(2026, 11, 26); // Week 48
+        using var bundle = SetupServices(today);
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() => cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 48, 2026"));
+
+        // Open new event modal
+        cut.Find(".calendar-new-event-btn").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().HaveCount(1));
+
+        await cut.InvokeAsync(() => cut.Instance.OnSwipeWeekAsync(1));
+
+        cut.Find(".calendar-week-label").TextContent.Trim().Should().Be("Vecka 48, 2026");
+    }
+
+    [Fact]
+    public async Task CalendarPage_SwipeInterop_ShouldAttachAndDetachOnDispose()
+    {
+        var today = new DateOnly(2026, 11, 26);
+        using var bundle = SetupServices(today);
+        JSInterop.Setup<string?>("phewSwipe.attach", _ => true).SetResult("swipe-1");
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+        {
+            JSInterop.Invocations.Should().Contain(i => i.Identifier == "phewSwipe.attach");
+        });
+
+        await cut.Instance.DisposeAsync();
+
+        JSInterop.Invocations.Should().Contain(i => i.Identifier == "phewSwipe.detach");
+    }
 }
