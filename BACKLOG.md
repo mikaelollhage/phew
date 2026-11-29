@@ -203,6 +203,20 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 -   **Omladdningssäkerhet & begränsningar:** Omladdningsloop-spärr (`max 2` automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Automatisk omladdning blockeras helt på klientsidan vid `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]`, `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller öppen modal (`[role="dialog"][aria-modal="true"]`); dessa fall behåller manuell `"Ladda om sidan"`-knapp och påbörjade skrivningar spelas aldrig upp automatiskt.
 -   **Verifiering:** `10` JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), `3` bUnit-tester (`ReconnectBannerAndSafetyTests`), simulerad livscykelverifiering i headless Edge mot körande `Phew.Web` (inklusive `/recept?sort=name`-bevarande, osynlig kort störning `<400 ms`, låsning av frånkopplat UI och blockering vid osparad ändring) samt full Release-testsvit (`dotnet test Phew.sln -c Release`). Fysisk Android/iOS PWA-verifiering (bakgrundsväxling, serveromstart, nätverksbortfall) återstår för ägaren.
 
+### FIN-POC-1A & FIN-POC-1A.1 --- Tesseract OCR i Docker-avbilden (infrastrukturberedskap)
+
+-   [x] Infrastrukturförberedelse (`FIN-POC-1A`) och fjärrverifiering (`FIN-POC-1A.1`) slutförda och verifierade i disponibel Docker-miljö på Ubuntu-servern.
+-   **Ändring i `Dockerfile`:** Stage 2 (`mcr.microsoft.com/dotnet/aspnet:10.0`) installerar `tesseract-ocr`, `tesseract-ocr-swe` och `tesseract-ocr-eng` via `apt-get install -y --no-install-recommends` med rensad apt-cache (`rm -rf /var/lib/apt/lists/*`) före `USER app`. Ingen separat OCR-container, ingen HTTP-tjänst, ingen bakgrundsprocess, inga nya portar och inga ändringar i `docker-compose.yml`, `scripts/deploy.ps1`, databas eller applikationskod.
+-   **Verifiering (`FIN-POC-1A.1`):** Temporärt bygge (`phew:fin-poc-1a-verify`) utan att röra körande `phew`-container eller produktionsdata: `tesseract 5.3.4` (`leptonica-1.82.0`) körbar som icke-root `uid=1654(app)`, språkdata `eng`, `osd`, `swe` i `/usr/share/tesseract-ocr/5/tessdata/`, lyckad OCR (`-l swe+eng`) mot syntetiskt svenskt exempelkvitto (inkl. `å`/`ä`/`ö`), normal containerstart och godkänd `dotnet Phew.Web.dll --healthcheck`. Avbildningsstorlek: `374 MB` (`374 452 416` byte) mot tidigare `318 MB` (`318 046 953` byte), en ökning med `+56,4 MB`. Temporär container, avbildning och `/tmp`-filer bortstädade efter verifiering.
+
+### FIN-POC-1B --- Integrerad experimentell kvittoigenkänning (POC)
+
+-   [x] Implementerad lokalt och verifierad i automatiserade tester (`IReceiptOcrService`, `TesseractReceiptOcrService`, `ReceiptTextParser`, `TesseractProcessRunner`, `HemekonomiPoc.razor`); **permanent Hemekonomi-funktionalitet är fortfarande oimplementerad**, och **ägarens visuella/funktionella verifiering mot riktiga kvitton på fysisk enhet återstår**.
+-   **Rutt & synlighet:** Direkt rutt `/hemekonomi-poc` utan länk i `NavMenu` eller startsidans snabbval, tydligt märkt som `EXPERIMENTELL POC`. Ingen permanent databastabell, migrering, kvittolagring eller ändring av backupformat.
+-   **OCR & parsning:** Kör lokal `tesseract` (`-l swe+eng`) via `ProcessStartInfo.ArgumentList` med konfigurerbar PSM (`PSM 6`, `PSM 4`, `PSM 3`, `PSM 11`) och ImageSharp-förbehandling (`AutoOrient`, nedskalning till max `2400 px`, `Standard`/`HighContrast`/`Minimal`), temporära PNG-filer i systemets tempkatalog (utanför `/app/data`) med deterministisk borttagning i `finally`, `10 MB`-gräns, magic-bytes-/dimensions-/pixelkontroll, `20 s` timeout och `SemaphoreSlim` (`max 2` samtidiga körningar). Deterministisk C#-tolkning av butik, svenskt/ISO-datum, totalbelopp (åtskilt från moms/delsumma/växel/kortmetadata/antal varor) samt enkel minnesbaserad kategorimappning.
+-   **`FIN-POC-1C.1` (Parserhärdning efter verkliga City Gross-tester):** `ReceiptTextParser` filtrerar nu bort varuantal/enheter (`Totalt 27 varor`, `artiklar`, `st`, m.fl.), utesluter rabatt-/besparings-/pantrader (`Totalt rabatt`, `Du har sparat`, `Totalt pant`) samt kräver decimaltecken eller explicit valutaangivelse (`kr`, `SEK`, `:-`) för totalbelopp så att rena heltal aldrig väljs automatiskt som belopp.
+-   **Begränsningar:** Ingen AI/ML, ingen automatisk sparning, känslig för kraftigt skrynkliga/sneda kvitton där PSM/förbehandling kan behöva växlas manuellt i gränssnittet; renodlade OCR-fellästa ören (t.ex. `554.00` i stället för `554.14` vid `PSM 11 – Minimal`) är en uppströms OCR-begränsning som kräver manuell kontroll i de redigerbara fälten; rena heltal utan decimaler eller valutaangivelse väljs avsiktligt inte automatiskt; lokal `tesseract`-binär saknas i Windows-utvecklingsmiljön så riktig Tesseract-körning mot fysiska kvitton verifieras i Docker-avbilden på servern.
+
 ## Fas 2 --- Mindre UX-förbättringar och planerad UI-översyn
 
 ### PWA-UX-1 --- Minimalistiskt återanslutnings-UI
@@ -351,8 +365,76 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   Gränssnitt för inaktiva familjemedlemmar och permanent legacy-städning. Den aktuella posten hanterades i backupen.
 -   Direkt migrering eller namnbyte av gamla produktionsvolymen. Ny installation och ZIP-restore valdes istället.
 
+---
+
+## Framtida produktidéer (FUTURE IDEA / EXPLORATORY)
+
+> **Status:** `FUTURE IDEA / EXPLORATORY` — Utforskande produktidéer från idéspåning för långsiktig produktplanering. **Inga** av dessa punkter är godkända utvecklingsprojekt, har implementations-ID, deadlines eller förändrar nuvarande prioriteringar i backloggen.
+
+### 1. Hemekonomi (`FUTURE IDEA / EXPLORATORY`)
+
+-   Kvittoigenkänning med lokal Tesseract OCR.
+-   Manuell registrering av utgifter.
+-   Månatlig utgiftsöversikt.
+-   Kategoribaserad statistik.
+-   Historiska jämförelser.
+-   Möjlig uppföljning av återkommande utgifter.
+-   **Notering:** `FIN-POC-1B` är för närvarande implementerad som en experimentell sida för kvittoigenkänning (`/hemekonomi-poc`). Permanent Hemekonomi-funktionalitet är ännu inte implementerad.
+
+### 2. Hemunderhåll (`FUTURE IDEA / EXPLORATORY`)
+
+-   Återkommande hemunderhåll.
+-   Underhåll och service av vitvaror och utrustning.
+-   Filterbyten och periodiska kontroller.
+-   Underhållspåminnelser.
+-   Möjlig integration med befintlig Att göra-funktionalitet.
+
+### 3. Familjerutiner och hushållssysslor (`FUTURE IDEA / EXPLORATORY`)
+
+-   Städscheman.
+-   Återkommande hushållssysslor.
+-   Ansvarsfördelning mellan familjemedlemmar.
+-   Morgon- och kvällsrutiner.
+-   Delade packlistor.
+
+### 4. Heminventering (`FUTURE IDEA / EXPLORATORY`)
+
+-   Inventarium över hushållets vitvaror och utrustning.
+-   Inköpsdatum och garantiinformation.
+-   Modell- och serienummer.
+-   Bifogade kvitton och dokument.
+-   Möjlig integration med Hemekonomi.
+
+### 5. Familjens informationscentral (`FUTURE IDEA / EXPLORATORY`)
+
+-   Viktig kontaktinformation.
+-   Tjänsteleverantörer och hantverkare.
+-   Manualer och garantidokument.
+-   Praktisk hushållsinformation.
+-   Viktiga familjedokument.
+
+### 6. Skafferi och frys (`FUTURE IDEA / EXPLORATORY`)
+
+-   Inventarium för skafferi och frys.
+-   Spårning av bäst före-datum.
+-   Minskning av matsvinn.
+-   Integrationsmöjligheter med recept, veckomenyer och inköpslistor.
+
+### Tvärfunktionell produktvision (`FUTURE IDEA / EXPLORATORY`)
+
+Långsiktig princip: PHEW! ska knyta ihop information mellan befintliga moduler i stället för att skapa onödig fristående funktionalitet:
+
+-   Recept kan fylla inköpslistor.
+-   Veckomenyer kan ta hänsyn till familjekalenderns aktiviteter.
+-   Kvittodata kan stödja utgiftsuppföljning och heminventering.
+-   Hemunderhåll kan generera Att göra-uppgifter.
+-   Heminventering kan referera till inköpskvitton.
+
+---
+
 ## Ändringslogg
 
+-   2026-11-29: `FIN-POC-1A` / `FIN-POC-1A.1` (infrastrukturförberedelse och fjärrverifiering): `Dockerfile` uppdaterad i runtime-steget (`mcr.microsoft.com/dotnet/aspnet:10.0`) med `tesseract-ocr`, `tesseract-ocr-swe` och `tesseract-ocr-eng` (`--no-install-recommends`, rensad apt-cache, körbar för `USER app`, inga nya tjänster/portar och oförändrad `docker-compose.yml`/deploy). Verifierad i disponibel temporär Docker-miljö på Ubuntu-servern utan att påverka körande produktionscontainer: `tesseract 5.3.4`, språk `eng`/`osd`/`swe`, `uid=1654(app)`, lyckad svensk kvitto-OCR (`-l swe+eng`), godkänd `dotnet Phew.Web.dll --healthcheck` och avbildningsstorlek `374 MB` vs `318 MB` (`+56,4 MB`). Temporära artefakter bortstädade; ingen deploy eller kvittoigenkänning i applikationen.
 -   2026-11-29: `TODO-1B.2B.1` markerad som **fysiskt godkänd av ägaren på Android (10/10 kontroller)** och `TODO-1B.2B.2` implementerad samt verifierad lokalt efter fokuserad dataintegritetssjälvgranskning (`CalendarNotifier.cs`, `TodoNotifier.cs`, `ZipBackupService.cs`, `TodoService.cs`, `TodoPage.razor`, `ZipBackupServiceTests.cs`, `TodoServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): säker efter-commit-notifiering utan felaktig rollback (`A`), atomär `RestoreGeneration`-validering inuti `TodoService.WriteLock` (`B`), tjänstenivåns engångs-`"Ångra"` (`C`), begränsad per-lista arkiveringsepok som ogiltigförklarar `"Ångra"` över arkivering/återställning (`D`), backup-rundturkompatibilitet för legacy-dubbletter (`E`) samt namnbyte på arkiverade listor med fortsatt skrivskyddade uppgifter (`F`). Verifierad med `1 126` .NET-tester, `45` JS-tester och rent Release-bygge (`0` varningar); produktionsdeploy och fysisk enhetsverifiering återstår.
 
 -   2026-11-29: `TODO-1B.2A` (Argons funktionella granskning med 19 fynd och ägargodkända produktbeslut) registrerad och `TODO-1B.2B` implementerad samt verifierad lokalt (`TodoNotifier.cs`, `TodoService.cs`, `ZipBackupService.cs`, `TodoPage.razor`, `TodoServiceTests.cs`, `ZipBackupServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): enhetlig tillståndsavstämning (`TODO-AUD-03`), per-lista snabbinmatningsutkast i minnet (`TODO-AUD-04`), optimistiskt samtidighetsskydd mot tysta överskrivningar (`TODO-AUD-10`), skiftlägesokänslig listnamnsunikhet över aktiva och arkiverade listor med stöd för `ÅÄÖ` (`TODO-AUD-11`), engångs-`"Ångra"` vid uppgiftsradering och selektiv `ConfirmDialog` för `"Rensa klara"` (`TODO-AUD-12`), domänvalidering och `SortOrder`-normalisering vid ZIP-återställning (`TODO-AUD-13`) samt no-op-kortslutning och skrivlåskoordinering/generationsspårning vid backup-återställning (`TODO-AUD-14`). `TODO-1B.2C` tillagd för kvarvarande interaktions- och livscykelfynd (`TODO-AUD-01`, `02`, `05`–`09`) före `TODO-1C`. Verifierad med `1 117` .NET-tester, `45` JS-tester (`0` varningar) och tvåsessionsverifiering i headless Edge (Scenario A–F).

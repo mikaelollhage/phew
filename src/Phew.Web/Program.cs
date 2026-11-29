@@ -8,6 +8,7 @@ using Phew.Core.Services;
 using Phew.Infrastructure.Backup;
 using Phew.Infrastructure.Data;
 using Phew.Infrastructure.Importers;
+using Phew.Infrastructure.Ocr;
 using Phew.Infrastructure.Push;
 using Phew.Infrastructure.Services;
 using Phew.Infrastructure.Storage;
@@ -107,6 +108,10 @@ builder.Services.AddSingleton<JsonLdRecipeExtractor>();
 builder.Services.AddSingleton<HtmlFallbackExtractor>();
 builder.Services.AddSingleton<HtmlRecipeTextExtractor>();
 builder.Services.AddSingleton<RecipeTextParser>();
+builder.Services.AddSingleton<ReceiptTextParser>();
+builder.Services.AddSingleton<ReceiptOcrConfiguration>();
+builder.Services.AddSingleton<ITesseractProcessRunner, TesseractProcessRunner>();
+builder.Services.AddSingleton<IReceiptOcrService, TesseractReceiptOcrService>();
 builder.Services.AddHttpClient<IRecipeImporter, WebRecipeImporter>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);

@@ -22,6 +22,14 @@ RUN dotnet publish src/Phew.Web/Phew.Web.csproj -c Release -o /app/publish /p:Us
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
+# Install Tesseract OCR CLI with Swedish and English language packs (no background service)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        tesseract-ocr \
+        tesseract-ocr-swe \
+        tesseract-ocr-eng && \
+    rm -rf /var/lib/apt/lists/*
+
 # Create persistent data directories with non-root permissions
 RUN mkdir -p /app/data/images/recipes /app/data/keys && chown -R app:app /app/data
 
