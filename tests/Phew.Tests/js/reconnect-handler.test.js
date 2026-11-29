@@ -71,9 +71,15 @@ function createFakeDom(options = {}) {
     const attributes = {};
     const textNodes = {
         retrying: { textContent: 'Återansluter…' },
+        offline: { textContent: 'Ingen nätverksanslutning' },
         paused: { textContent: 'Återställer sessionen…' },
-        failed: { textContent: 'Kunde inte återansluta.' },
-        rejected: { textContent: 'Sessionen har upphört (servern kan ha startats om).' }
+        failed: { textContent: 'Kunde inte återansluta' },
+        rejected: { textContent: 'Sessionen har upphört. Ladda om sidan för att fortsätta.' }
+    };
+    const subtextNodes = {
+        offline: { textContent: 'Vi försöker igen när nätverket återkommer.', hidden: false },
+        failed: { textContent: 'Du kan försöka igen eller ladda om sidan.', hidden: false },
+        rejected: { textContent: '', hidden: true }
     };
     const retryBtn = {
         style: { display: '' },
@@ -91,6 +97,8 @@ function createFakeDom(options = {}) {
             if (sel === '[data-reconnect-action="retry"]') return retryBtn;
             const match = sel.match(/^\[data-reconnect-text="([^"]+)"\]$/);
             if (match) return textNodes[match[1]] || null;
+            const subMatch = sel.match(/^\[data-reconnect-subtext="([^"]+)"\]$/);
+            if (subMatch) return subtextNodes[subMatch[1]] || null;
             return null;
         }
     };
@@ -153,6 +161,7 @@ function createFakeDom(options = {}) {
         modal,
         attributes,
         textNodes,
+        subtextNodes,
         retryBtn,
         rootClasses,
         documentObj,
@@ -311,7 +320,9 @@ test('failed state uses bounded retries [0, 2000, 5000, 10000] then stops at man
     await timers.advanceBy(30000);
     assert.equal(reconnectCalls, 4);
     assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'failed');
-    assert.equal(dom.textNodes.failed.textContent, 'Kunde inte återansluta.');
+    assert.equal(dom.textNodes.failed.textContent, 'Kunde inte återansluta');
+    assert.equal(dom.subtextNodes.failed.textContent, 'Du kan försöka igen eller ladda om sidan.');
+    assert.equal(dom.retryBtn.style.display, '');
     controller.dispose();
 });
 
@@ -349,7 +360,7 @@ test('hidden document cancels pending retry timer and resumes on visibilitychang
     controller.dispose();
 });
 
-test('offline state shows Väntar på nätverksanslutning… and online triggers recovery', async () => {
+test('offline state shows Ingen nätverksanslutning and online triggers recovery', async () => {
     const timers = createFakeTimerHarness();
     const dom = createFakeDom({ onLine: false });
     let reconnectCalls = 0;
@@ -370,7 +381,9 @@ test('offline state shows Väntar på nätverksanslutning… and online triggers
     });
 
     fireState(controller, 'failed');
-    assert.equal(dom.textNodes.failed.textContent, 'Väntar på nätverksanslutning…');
+    assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'offline');
+    assert.equal(dom.textNodes.offline.textContent, 'Ingen nätverksanslutning');
+    assert.equal(dom.subtextNodes.offline.textContent, 'Vi försöker igen när nätverket återkommer.');
     assert.equal(controller.getSnapshot().hasRetryTimer, false);
 
     dom.navigatorObj.onLine = true;
@@ -467,17 +480,18 @@ test('rejected circuit reloads automatically when safe and enforces reload-loop 
     fireState(controller3, 'rejected');
     assert.equal(reloadCalls, 2, 'Reload loop guard stops 3rd reload');
     assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'rejected');
-    assert.equal(dom.textNodes.rejected.textContent, 'Kunde inte återansluta.');
+    assert.equal(dom.textNodes.rejected.textContent, 'Kunde inte återansluta');
+    assert.equal(dom.subtextNodes.rejected.textContent, 'Automatisk omladdning pausades. Du kan ladda om sidan manuellt.');
     controller3.dispose();
 });
 
 test('rejected circuit blocks auto-reload for unsaved changes, cooking mode, pending ops, and open dialogs', () => {
     const cases = [
-        { name: 'unsaved marker', selectors: [['[data-phew-unsaved="true"]', {}]] },
-        { name: 'pending marker', selectors: [['[data-phew-pending="true"]', {}]] },
-        { name: 'cooking mode active', selectors: [['[data-phew-cooking-active="true"]', {}]] },
-        { name: 'open modal dialog', dialogs: [{ id: 'calendar-modal' }] },
-        { name: 'new family member input', newMemberInput: { value: 'Kalle' } }
+        { name: 'unsaved marker', selectors: [['[data-phew-unsaved="true"]', {}]], expectedSubtext: 'Osparade ändringar kan gå förlorade vid omladdning.' },
+        { name: 'pending marker', selectors: [['[data-phew-pending="true"]', {}]], expectedSubtext: 'En pågående åtgärd hindrade automatisk omladdning.' },
+        { name: 'cooking mode active', selectors: [['[data-phew-cooking-active="true"]', {}]], expectedSubtext: 'Matlagningsläget var aktivt, så sidan laddades inte om automatiskt.' },
+        { name: 'open modal dialog', dialogs: [{ id: 'calendar-modal' }], expectedSubtext: 'En öppen dialog hindrade automatisk omladdning.' },
+        { name: 'new family member input', newMemberInput: { value: 'Kalle' }, expectedSubtext: 'Osparade ändringar kan gå förlorade vid omladdning.' }
     ];
 
     for (const c of cases) {
@@ -499,6 +513,9 @@ test('rejected circuit blocks auto-reload for unsaved changes, cooking mode, pen
         fireState(controller, 'rejected');
         assert.equal(reloadCalls, 0, `Auto-reload should be blocked for ${c.name}`);
         assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'rejected');
+        assert.equal(dom.textNodes.rejected.textContent, 'Sessionen har upphört. Ladda om sidan för att fortsätta.');
+        assert.equal(dom.subtextNodes.rejected.textContent, c.expectedSubtext);
+        assert.equal(dom.subtextNodes.rejected.hidden, false);
         controller.dispose();
     }
 });

@@ -60,7 +60,7 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 ### CAL-3.1 --- Deltagarvisning och tomma händelsedetaljer i kalendern
 
--   [x] Utredning och kodåtgärder implementerade lokalt (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`); fysisk Android PWA-/webbläsarverifiering samt eventuell manuell/kontrollerad datarättelse i produktion (utan att blint konvertera legacy-namn) återstår.
+-   [x] Utredning och kodåtgärder implementerade lokalt (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`); ägaren har bekräftat att Balett-deltagarfelet löstes genom att redigera det berörda enskilda tillfället. Fysisk Android PWA-/webbläsarverifiering återstår.
 -   **Utredningsresultat:** `CalendarDayCard` visar ensam deltagare i det kollapsade kortet men inte i expanderade detaljer när plats/anteckningar saknas. Dessutom saknade `AddCalendarEventParticipants` datamigrering från legacy `FamilyMembersCsv`/`OverrideFamilyMembersCsv`: äldre händelser utan rader i `CalendarEventParticipants` fick tom `ParticipantMemberIds`, vilket gjorde att `CalendarMemberFilter` felaktigt klassade dem som gemensamma händelser och att `CalendarEventFormModal` visade deltagare som ovalda (och vid redigering av enstaka tillfälle kunde spara `OverrideParticipants = true` med tom deltagarlista så namnet försvann helt; äldre undantag med `OverrideFamilyMembersCsv = ""` döljer också seriens deltagare). Produktionsdatabasen har inte inspekterats eller ändrats.
 -   **Åtgärder:** `CalendarMemberFilter` klassificerar endast tillfällen utan både `ParticipantMemberIds` och `FamilyMembers` som gemensamma händelser. `CalendarEventFormModal` och `CalendarService` bevarar okopplade legacy-deltagare med tydlig upplysning och explicit `"rensa"`-val i stället för tyst bortfall, och rensar `FamilyMembersCsv` när relationella deltagare sparas eller uttryckligen rensas. `CalendarDayCard` visar `"Ingen övrig information."` i sekundär stil när expanderade detaljer saknar plats, anteckningar och flerdags-/flerdeltagarinnehåll.
 -   **Verifiering:** `5` nya riktade regressionstester i `CalendarMemberFilterTests`, `CalendarServiceTests` och `CalendarPageAndHomeTests`; full Release-testsvit `1 055` godkända tester (`0` misslyckade, `0` hoppade, `0` byggvarningar).
@@ -79,6 +79,13 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Verifiering:** `10` JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), `3` bUnit-tester (`ReconnectBannerAndSafetyTests`), simulerad livscykelverifiering i headless Edge mot körande `Phew.Web` (inklusive `/recept?sort=name`-bevarande, osynlig kort störning `<400 ms`, låsning av frånkopplat UI och blockering vid osparad ändring) samt full Release-testsvit (`dotnet test Phew.sln -c Release`). Fysisk Android/iOS PWA-verifiering (bakgrundsväxling, serveromstart, nätverksbortfall) återstår för ägaren.
 
 ## Fas 2 --- Mindre UX-förbättringar och planerad UI-översyn
+
+### PWA-UX-1 --- Minimalistiskt återanslutnings-UI
+
+-   [x] Implementerad och verifierad lokalt enligt ägarens godkända *Prototype First*-design (`MainLayout.razor`, `app.css`, `reconnect-handler.js`, `ReconnectBannerAndSafetyTests.cs`, `reconnect-handler.test.js`, `DESIGN.md`).
+-   **Presentation & placering:** Kompakt neutral statusyta (`--rb-bg-card`) utan tunga skuggor i `.app-top-chrome` direkt under `.app-mobile-header` på mobil/surfplatta och högst upp i `.app-main` bredvid `.app-sidebar` på desktop; tar noll utrymme som ansluten och bevarar PHEW!-headern synlig men låst vid frånkoppling.
+-   **Tillstånd & tillgänglighet:** Tunn 2 px statuslinje, diskret laddningsindikator/Fluent-ikon (`CloudOff`, `Warning`), svensk primär- och valfri sekundärtext för `Återansluter…`, `Ingen nätverksanslutning`, `Återställer sessionen…`, `Kunde inte återansluta` samt blockerad automatisk omladdning (inklusive tydlig varning vid osparade ändringar). Bevarar `400 ms` fördröjning, all återhämtnings- och säkerhetslogik från `PWA-RECONNECT-1`, `role="status"`/`aria-live="polite"` utan upprepade skärmläsarutrop, `>= 44 × 44 px` tryckyta på mobil och `prefers-reduced-motion`.
+-   **Verifiering:** Release-bygge (`0` varningar), `1 055` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge över `28` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System). Visuell slutgranskning och fysisk Android/iOS PWA-verifiering återstår för ägaren.
 
 ### Minimalist UI Refresh (appövergripande)
 
@@ -151,9 +158,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter CAL-3.1):** `1 055` godkända tester (`0` misslyckade, `0` hoppade), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter PWA-UX-1):** `1 055` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3` och `CAL-3.1` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge samt `CAL-3.1` på fysisk Android PWA) samt produktionsdeploy återstår efter ägarens godkännande.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1` och `PWA-UX-1` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge, `CAL-3.1` samt `PWA-UX-1` på fysisk Android/iOS PWA) samt produktionsdeploy återstår efter ägarens godkännande.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -163,6 +170,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `PWA-UX-1` implementerad och verifierad (`MainLayout.razor`, `app.css`, `reconnect-handler.js`, `ReconnectBannerAndSafetyTests.cs`, `reconnect-handler.test.js`, `DESIGN.md`); `CAL-3.1` uppdaterad med ägarens bekräftelse att Balett-deltagarfelet löstes genom redigering av det enskilda tillfället. Verifierad med Release-bygge (`0` varningar), `1 055` .NET-tester, `10` JS-tester och `28` simulerade headless Edge-kontroller över vyportar och teman; fysisk PWA-verifiering återstår.
 -   2026-11-29: `CAL-3.1` utredd och implementerad (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`, `ARCHITECTURE.md` samt `5` nya regressionstester; full Release-svit `1 055` godkända tester, `0` byggvarningar). `CAL-UX-1` och appövergripande Minimalist UI Refresh (`DESIGN.md`) tillagda som planerade.
 -   2026-11-29: `FAM-1C` stängd (relationella deltagare verifierade, godkänd semantik för gemensamma händelser dokumenterad, föråldrad text/kommentar åtgärdad i `SettingsPage.razor` och `FamilyMemberService.cs`) och `CAL-3` implementerad (`CalendarMemberFilter.cs`, `CalendarMemberFilterBar.razor`, `CalendarPage.razor`, `CalendarDayCard.razor`, `cooking-helper.js`, `app.css`, `ARCHITECTURE.md` samt `12` nya enhets-/bUnit-tester; full Release-svit `1 050` godkända tester). Interaktiv webbläsarverifiering över vyportar och teman återstår för manuell kontroll.
 -   2026-11-29: Backlogguppdatering: `SHOP-IMPORT-4` markerad som slutförd och godkänd av ägaren; kontrastproblem för receptbeskrivning över mörk hero-bild i ljust tema tillagt under `UX-1B`.

@@ -37,6 +37,7 @@
         let inFlightRecovery = false;
         let dirtyByInput = false;
         let disposed = false;
+        let lastUiSignature = null;
 
         function getBlazor() {
             if (deps.blazorObj) {
@@ -230,26 +231,48 @@
             }
         }
 
-        function updateBannerUi(visible, uiState, messageOverride, showRetryButton) {
+        function updateBannerUi(visible, uiState, messageOverride, showRetryButton, subtextOverride) {
             const modal = getModal();
             if (!modal) {
                 return;
             }
 
+            const nextVisible = visible ? 'true' : 'false';
+            const nextState = uiState || 'connected';
+            const nextMessage = messageOverride || '';
+            const nextSubtext = subtextOverride === undefined ? undefined : (subtextOverride || '');
+            const nextRetryDisplay = showRetryButton === false ? 'none' : '';
+            const signature = nextVisible + '|' + nextState + '|' + nextMessage + '|' + String(nextSubtext) + '|' + nextRetryDisplay;
+
+            if (signature === lastUiSignature) {
+                return;
+            }
+            lastUiSignature = signature;
+
             modal.setAttribute('data-phew-reconnect-managed', 'true');
-            modal.setAttribute('data-phew-reconnect-visible', visible ? 'true' : 'false');
-            modal.setAttribute('data-phew-reconnect-ui-state', uiState || 'connected');
+            modal.setAttribute('data-phew-reconnect-visible', nextVisible);
+            modal.setAttribute('data-phew-reconnect-ui-state', nextState);
 
             if (typeof modal.querySelector === 'function') {
                 if (uiState && messageOverride) {
                     const textEl = modal.querySelector('[data-reconnect-text="' + uiState + '"]');
-                    if (textEl) {
+                    if (textEl && textEl.textContent !== messageOverride) {
                         textEl.textContent = messageOverride;
+                    }
+                }
+                if (uiState && subtextOverride !== undefined) {
+                    const subtextEl = modal.querySelector('[data-reconnect-subtext="' + uiState + '"]');
+                    if (subtextEl) {
+                        const textVal = subtextOverride || '';
+                        if (subtextEl.textContent !== textVal) {
+                            subtextEl.textContent = textVal;
+                        }
+                        subtextEl.hidden = textVal.length === 0;
                     }
                 }
                 const retryBtn = modal.querySelector('[data-reconnect-action="retry"]');
                 if (retryBtn) {
-                    retryBtn.style.display = showRetryButton === false ? 'none' : '';
+                    retryBtn.style.display = nextRetryDisplay;
                 }
             }
 
@@ -290,7 +313,7 @@
             }
 
             if (!isOnline()) {
-                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
                 return false;
             }
 
@@ -341,7 +364,7 @@
             }
 
             if (!isOnline()) {
-                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
                 return;
             }
 
@@ -350,7 +373,7 @@
             }
 
             if (retryIndex >= RETRY_DELAYS_MS.length) {
-                updateBannerUi(true, 'failed', 'Kunde inte återansluta.', true);
+                updateBannerUi(true, 'failed', 'Kunde inte återansluta', true, 'Du kan försöka igen eller ladda om sidan.');
                 return;
             }
 
@@ -384,15 +407,22 @@
 
             const safety = getReloadSafetyResult();
             if (!safety.safe) {
-                const blockedMsg = safety.reason === 'cooking'
-                    ? 'Sessionen har upphört. Ladda om sidan manuellt för att fortsätta matlagningen.'
-                    : 'Sessionen har upphört. Osparade ändringar hindrar automatisk omladdning.';
-                updateBannerUi(true, 'rejected', blockedMsg, false);
+                let blockedSubtext = '';
+                if (safety.reason === 'unsaved') {
+                    blockedSubtext = 'Osparade ändringar kan gå förlorade vid omladdning.';
+                } else if (safety.reason === 'cooking') {
+                    blockedSubtext = 'Matlagningsläget var aktivt, så sidan laddades inte om automatiskt.';
+                } else if (safety.reason === 'pending') {
+                    blockedSubtext = 'En pågående åtgärd hindrade automatisk omladdning.';
+                } else if (safety.reason === 'dialog') {
+                    blockedSubtext = 'En öppen dialog hindrade automatisk omladdning.';
+                }
+                updateBannerUi(true, 'rejected', 'Sessionen har upphört. Ladda om sidan för att fortsätta.', false, blockedSubtext);
                 return;
             }
 
             if (!canConsumeAutoReloadBudget()) {
-                updateBannerUi(true, 'rejected', 'Kunde inte återansluta.', false);
+                updateBannerUi(true, 'rejected', 'Kunde inte återansluta', false, 'Automatisk omladdning pausades. Du kan ladda om sidan manuellt.');
                 return;
             }
 
@@ -460,7 +490,7 @@
                     retryIndex = 0;
                     attemptRecovery('visibilitychange');
                 } else {
-                    updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                    updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
                 }
             }
         }
@@ -506,7 +536,7 @@
             clearRetryTimer();
             if (circuitState === 'failed' || circuitState === 'reconnecting') {
                 clearBannerGraceTimer();
-                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
             }
         }
 

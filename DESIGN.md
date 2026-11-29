@@ -107,6 +107,19 @@ The owner has approved a compact, minimalist family member filter with multi-sel
 
 This approval covers the filter concept, not a complete redesign of the calendar. The proposed CAL-UX-1 visual refresh remains a separate design exercise.
 
+### Connection and recovery status — PWA-UX-1
+
+The owner has approved a minimalist reconnection and recovery status pattern (`PWA-UX-1`) built on top of `PWA-RECONNECT-1`:
+
+- **Neutral status surfaces:** Use the existing neutral card surface (`--rb-bg-card`) with minimal border/spacing and no heavy drop shadows or large warning backgrounds.
+- **Restrained semantic colors:** Communicate state with a thin 2 px bottom accent line, a compact Fluent UI icon or discreet spinner, and clear Swedish status text — never color alone. Use green (`--rb-accent`) for active recovery (`Återansluter…`, `Återställer sessionen…`), neutral (`--rb-border`, `--rb-text-secondary`) for offline (`Ingen nätverksanslutning`), and muted amber (`--rb-accent-gold`) for failed recovery (`Kunde inte återansluta`) and blocked session expiration (`Sessionen har upphört. Ladda om sidan för att fortsätta.`).
+- **Header preservation:** Keep the PHEW! brand header and centered mobile branding visible at all times. Place the status surface in `.app-top-chrome` directly below `.app-mobile-header` on mobile/tablet and at the top of `.app-main` next to `.app-sidebar` on desktop. Reserve zero space when connected (`display: none`).
+- **Compact status messaging:** Pair concise primary status text with optional, visually subordinate secondary explanatory text (e.g., offline retry expectation, failure guidance, or specific reload-blocking reasons such as potential loss of unsaved changes).
+- **Progressive disclosure of manual recovery actions:** Show no manual buttons during automatic recovery (`retrying`, `paused`, `offline`). Reveal `"Försök igen"` and/or `"Ladda om sidan"` only when automatic recovery stops or is blocked (`failed`, `rejected`).
+- **Accessibility and responsive behavior:** Use `role="status"` and `aria-live="polite"` without redundant DOM text mutations during retry loops, maintain `>= 44 × 44 px` touch targets on mobile/coarse-pointer devices, support `prefers-reduced-motion`, preserve safe-area insets, wrap text and action buttons naturally from `320 px` up to desktop in Light, Dark and System modes, and keep manual recovery controls operable (`pointer-events: auto`, `opacity: 1`) while `.app-sidebar`, `.app-mobile-header`, `.app-top-banner` and `.app-content` are locked during disconnection.
+
+**Implementation & verification status:** Implemented in `MainLayout.razor`, `app.css` and `reconnect-handler.js`; verified with Release build (`0` warnings), `1 055` .NET tests, `10` JS unit tests and simulated headless Edge verification across `28` viewport/theme combinations (`320–430 px`, mobile landscape, tablet, desktop; Light, Dark and System). Physical-device PWA verification remains pending.
+
 ## 9. Design review roadmap
 
 The proposed Minimalist UI Refresh will review the following areas. This is a design inventory, not a committed implementation order or a replacement for `BACKLOG.md`.
@@ -149,3 +162,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 ## Changelog
 
 - **2026-11-29 — 0.1:** Established the initial minimalist design direction, brand references, accessibility goals, Prototype First workflow, approved CAL-3 concept and proposed page-by-page design inventory.
+- **2026-11-29:** Documented the approved `PWA-UX-1` Connection and recovery status pattern, implementation and verification status.

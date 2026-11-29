@@ -381,6 +381,12 @@ a:hover {
   min-width: 0;
 }
 
+.app-top-chrome {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+}
+
 /* Unified top banner (above the header with "Nytt recept") */
 .app-top-banner {
   padding: 12px 32px;
@@ -2724,9 +2730,6 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     padding-right: max(12px, env(safe-area-inset-right));
     background-color: var(--rb-bg-surface);
     border-bottom: 1px solid var(--rb-border);
-    position: sticky;
-    top: 0;
-    z-index: 900;
   }
 
   .mobile-nav-toggle-btn {
@@ -5339,19 +5342,15 @@ body.shopping-touch-reordering * {
   min-height: 38px;
 }
 
-/* Discreet Blazor Reconnect Banner */
+/* Minimalist Reconnection Status Surface (PWA-UX-1) */
 .rb-reconnect-modal {
   display: none;
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 2000;
-  background-color: #272017;
-  border-bottom: 2px solid var(--rb-accent-gold);
-  color: #fde68a;
-  padding: 10px 16px;
-  box-shadow: var(--rb-shadow);
+  background-color: var(--rb-bg-card);
+  color: var(--rb-text-primary);
+  border-bottom: 2px solid var(--rb-border);
+  padding: 8px 32px;
+  padding-left: max(32px, env(safe-area-inset-left));
+  padding-right: max(32px, env(safe-area-inset-right));
 }
 
 .rb-reconnect-modal[data-phew-reconnect-visible="true"],
@@ -5363,14 +5362,99 @@ body.shopping-touch-reordering * {
   display: block;
 }
 
+.rb-reconnect-modal[data-phew-reconnect-ui-state="retrying"],
+.rb-reconnect-modal[data-phew-reconnect-ui-state="paused"],
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-show,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-retrying,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-paused {
+  border-bottom-color: var(--rb-accent);
+}
+
+.rb-reconnect-modal[data-phew-reconnect-ui-state="offline"] {
+  border-bottom-color: var(--rb-border);
+}
+
+.rb-reconnect-modal[data-phew-reconnect-ui-state="failed"],
+.rb-reconnect-modal[data-phew-reconnect-ui-state="rejected"],
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-failed,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-rejected {
+  border-bottom-color: var(--rb-accent-gold);
+}
+
 .rb-reconnect-msg {
   display: none;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 8px 14px;
   flex-wrap: wrap;
-  font-size: 14px;
+}
+
+.rb-reconnect-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.rb-reconnect-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--rb-accent);
+}
+
+.rb-reconnect-icon-muted {
+  color: var(--rb-text-secondary);
+}
+
+.rb-reconnect-icon-warning {
+  color: var(--rb-accent-gold);
+}
+
+.rb-reconnect-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--rb-border);
+  border-top-color: var(--rb-accent);
+  animation: rbReconnectSpin 0.85s linear infinite;
+}
+
+@keyframes rbReconnectSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rb-reconnect-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rb-reconnect-text {
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.3;
+  color: var(--rb-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rb-reconnect-subtext {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--rb-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.rb-reconnect-subtext[hidden] {
+  display: none;
 }
 
 .rb-reconnect-actions {
@@ -5383,6 +5467,10 @@ body.shopping-touch-reordering * {
 .rb-reconnect-modal[data-phew-reconnect-ui-state="retrying"] .rb-reconnect-retrying,
 .rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-show .rb-reconnect-retrying,
 .rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-retrying .rb-reconnect-retrying {
+  display: flex;
+}
+
+.rb-reconnect-modal[data-phew-reconnect-ui-state="offline"] .rb-reconnect-offline {
   display: flex;
 }
 
@@ -5401,7 +5489,10 @@ body.shopping-touch-reordering * {
   display: flex;
 }
 
-html.phew-circuit-disconnected .app-container {
+html.phew-circuit-disconnected .app-sidebar,
+html.phew-circuit-disconnected .app-mobile-header,
+html.phew-circuit-disconnected .app-top-banner,
+html.phew-circuit-disconnected .app-content {
   pointer-events: none;
   user-select: none;
   opacity: 0.78;
@@ -5409,9 +5500,47 @@ html.phew-circuit-disconnected .app-container {
 }
 
 .rb-reconnect-btn {
-  padding: 4px 12px;
-  font-size: 13px;
-  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  min-height: 36px;
+  border-radius: var(--rb-radius-sm);
+}
+
+.rb-reconnect-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.rb-reconnect-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1023.98px), (pointer: coarse) {
+  .rb-reconnect-modal {
+    padding: 8px 16px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+
+  .rb-reconnect-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-reconnect-spinner {
+    animation: none;
+    border-color: var(--rb-accent);
+  }
+
+  html.phew-circuit-disconnected .app-sidebar,
+  html.phew-circuit-disconnected .app-mobile-header,
+  html.phew-circuit-disconnected .app-top-banner,
+  html.phew-circuit-disconnected .app-content {
+    transition: none;
+  }
 }
 
 @media (max-width: 640px) {
@@ -9034,11 +9163,6 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 [data-theme="light"] .app-top-banner-success .app-top-banner-desc,
 [data-theme="light"] .app-top-banner-success .app-top-banner-close {
   color: #174638;
-}
-
-[data-theme="light"] .rb-reconnect-modal {
-  background-color: #fef3c7;
-  color: #78350f;
 }
 
 [data-theme="light"] .calendar-push-status-badge.is-active {

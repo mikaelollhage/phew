@@ -64,20 +64,28 @@ public class ReconnectBannerAndSafetyTests : TestContext
     }
 
     [Fact]
-    public void MainLayout_ShouldRenderAccessibleReconnectBannerWithSwedishMessagesAndManualActions()
+    public void MainLayout_ShouldRenderAccessibleReconnectStatusSurfaceBelowMobileHeader()
     {
         var (dbFactory, _) = SetupTestContext();
         using var _ = dbFactory;
 
         var cut = RenderComponent<MainLayout>();
 
-        var modal = cut.Find("#components-reconnect-modal");
-        modal.GetAttribute("role").Should().Be("status");
+        var topChrome = cut.Find(".app-main > .app-top-chrome");
+        var header = topChrome.QuerySelector("header.app-mobile-header");
+        var modal = topChrome.QuerySelector("#components-reconnect-modal");
+        header.Should().NotBeNull();
+        modal.Should().NotBeNull();
+        modal!.GetAttribute("role").Should().Be("status");
         modal.GetAttribute("aria-live").Should().Be("polite");
+        modal.GetAttribute("data-phew-reconnect-visible").Should().BeNull();
 
         modal.QuerySelector("[data-reconnect-text='retrying']")!.TextContent.Should().Be("Återansluter…");
+        modal.QuerySelector("[data-reconnect-text='offline']")!.TextContent.Should().Be("Ingen nätverksanslutning");
+        modal.QuerySelector("[data-reconnect-subtext='offline']")!.TextContent.Should().Be("Vi försöker igen när nätverket återkommer.");
         modal.QuerySelector("[data-reconnect-text='paused']")!.TextContent.Should().Be("Återställer sessionen…");
-        modal.QuerySelector("[data-reconnect-text='failed']")!.TextContent.Should().Be("Kunde inte återansluta.");
+        modal.QuerySelector("[data-reconnect-text='failed']")!.TextContent.Should().Be("Kunde inte återansluta");
+        modal.QuerySelector("[data-reconnect-subtext='failed']")!.TextContent.Should().Be("Du kan försöka igen eller ladda om sidan.");
         modal.QuerySelector("[data-reconnect-text='rejected']")!.TextContent.Should().Contain("Sessionen har upphört");
 
         modal.QuerySelector("[data-reconnect-action='retry']")!.TextContent.Should().Be("Försök igen");

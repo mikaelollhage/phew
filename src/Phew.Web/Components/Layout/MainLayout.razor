@@ -33,26 +33,91 @@
     </aside>
 
     <div class="app-main" inert="@(isMobileNavMode && isDrawerOpen)">
-        <header class="app-mobile-header">
-            <button type="button"
-                    id="mobile-nav-toggle-btn"
-                    class="mobile-nav-toggle-btn"
-                    aria-label="Öppna meny"
-                    aria-expanded="@isDrawerOpen.ToString().ToLowerInvariant()"
-                    aria-controls="app-navigation-drawer"
-                    @onclick="OpenDrawerAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size24.Navigation())" Color="Color.Custom" CustomColor="currentColor" />
-            </button>
-            <a href="" class="mobile-header-brand-link" aria-label="PHEW! – Family life, sorted.">
-                <div class="brand-compact" aria-hidden="true">
-                    <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
-                    <div class="brand-text">
-                        <div class="brand-title">PHEW<span>!</span></div>
-                        <div class="brand-subtitle">Family life, sorted.</div>
+        <div class="app-top-chrome">
+            <header class="app-mobile-header">
+                <button type="button"
+                        id="mobile-nav-toggle-btn"
+                        class="mobile-nav-toggle-btn"
+                        aria-label="Öppna meny"
+                        aria-expanded="@isDrawerOpen.ToString().ToLowerInvariant()"
+                        aria-controls="app-navigation-drawer"
+                        @onclick="OpenDrawerAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size24.Navigation())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+                <a href="" class="mobile-header-brand-link" aria-label="PHEW! – Family life, sorted.">
+                    <div class="brand-compact" aria-hidden="true">
+                        <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                        <div class="brand-text">
+                            <div class="brand-title">PHEW<span>!</span></div>
+                            <div class="brand-subtitle">Family life, sorted.</div>
+                        </div>
+                    </div>
+                </a>
+            </header>
+
+            <div id="components-reconnect-modal" class="rb-reconnect-modal" role="status" aria-live="polite" data-nosnippet>
+                <div class="rb-reconnect-msg rb-reconnect-retrying">
+                    <div class="rb-reconnect-status">
+                        <span class="rb-reconnect-icon" aria-hidden="true">
+                            <span class="rb-reconnect-spinner"></span>
+                        </span>
+                        <div class="rb-reconnect-copy">
+                            <span class="rb-reconnect-text" data-reconnect-text="retrying">Återansluter…</span>
+                        </div>
                     </div>
                 </div>
-            </a>
-        </header>
+                <div class="rb-reconnect-msg rb-reconnect-offline">
+                    <div class="rb-reconnect-status">
+                        <span class="rb-reconnect-icon rb-reconnect-icon-muted" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.CloudOff())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <div class="rb-reconnect-copy">
+                            <span class="rb-reconnect-text" data-reconnect-text="offline">Ingen nätverksanslutning</span>
+                            <span class="rb-reconnect-subtext" data-reconnect-subtext="offline">Vi försöker igen när nätverket återkommer.</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="rb-reconnect-msg rb-reconnect-paused">
+                    <div class="rb-reconnect-status">
+                        <span class="rb-reconnect-icon" aria-hidden="true">
+                            <span class="rb-reconnect-spinner"></span>
+                        </span>
+                        <div class="rb-reconnect-copy">
+                            <span class="rb-reconnect-text" data-reconnect-text="paused">Återställer sessionen…</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="rb-reconnect-msg rb-reconnect-failed">
+                    <div class="rb-reconnect-status">
+                        <span class="rb-reconnect-icon rb-reconnect-icon-warning" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <div class="rb-reconnect-copy">
+                            <span class="rb-reconnect-text" data-reconnect-text="failed">Kunde inte återansluta</span>
+                            <span class="rb-reconnect-subtext" data-reconnect-subtext="failed">Du kan försöka igen eller ladda om sidan.</span>
+                        </div>
+                    </div>
+                    <div class="rb-reconnect-actions">
+                        <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="retry">Försök igen</button>
+                        <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
+                    </div>
+                </div>
+                <div class="rb-reconnect-msg rb-reconnect-rejected">
+                    <div class="rb-reconnect-status">
+                        <span class="rb-reconnect-icon rb-reconnect-icon-warning" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <div class="rb-reconnect-copy">
+                            <span class="rb-reconnect-text" data-reconnect-text="rejected">Sessionen har upphört. Ladda om sidan för att fortsätta.</span>
+                            <span class="rb-reconnect-subtext" data-reconnect-subtext="rejected" hidden></span>
+                        </div>
+                    </div>
+                    <div class="rb-reconnect-actions">
+                        <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         @if (NotificationService.HasNotification)
         {
@@ -76,28 +141,6 @@
         <main class="app-content">
             @Body
         </main>
-    </div>
-</div>
-
-<div id="components-reconnect-modal" class="rb-reconnect-modal" role="status" aria-live="polite" data-nosnippet>
-    <div class="rb-reconnect-msg rb-reconnect-retrying">
-        <span class="rb-reconnect-text" data-reconnect-text="retrying">Återansluter…</span>
-    </div>
-    <div class="rb-reconnect-msg rb-reconnect-paused">
-        <span class="rb-reconnect-text" data-reconnect-text="paused">Återställer sessionen…</span>
-    </div>
-    <div class="rb-reconnect-msg rb-reconnect-failed">
-        <span class="rb-reconnect-text" data-reconnect-text="failed">Kunde inte återansluta.</span>
-        <div class="rb-reconnect-actions">
-            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="retry">Försök igen</button>
-            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
-        </div>
-    </div>
-    <div class="rb-reconnect-msg rb-reconnect-rejected">
-        <span class="rb-reconnect-text" data-reconnect-text="rejected">Sessionen har upphört (servern kan ha startats om).</span>
-        <div class="rb-reconnect-actions">
-            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
-        </div>
     </div>
 </div>
 
