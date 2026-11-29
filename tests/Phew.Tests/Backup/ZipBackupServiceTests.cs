@@ -1053,7 +1053,6 @@ public class ZipBackupServiceTests : IDisposable
     [Theory]
     [InlineData("empty_list_name")]
     [InlineData("oversized_list_name")]
-    [InlineData("duplicate_list_name")]
     [InlineData("empty_task_title")]
     [InlineData("oversized_task_title")]
     [InlineData("oversized_task_notes")]
@@ -1077,12 +1076,6 @@ public class ZipBackupServiceTests : IDisposable
         {
             "empty_list_name" => """[{ "name": "   ", "sortOrder": 1, "isArchived": false, "items": [] }]""",
             "oversized_list_name" => $$"""[{ "name": "{{oversizedListName}}", "sortOrder": 1, "isArchived": false, "items": [] }]""",
-            "duplicate_list_name" => """
-                [
-                  { "name": "Återvinning", "sortOrder": 1, "isArchived": false, "items": [] },
-                  { "name": "  återvinning ", "sortOrder": 0, "isArchived": true, "items": [] }
-                ]
-                """,
             "empty_task_title" => """
                 [
                   {
@@ -1233,6 +1226,142 @@ public class ZipBackupServiceTests : IDisposable
             ("Första", 1),
             ("Andra", 2),
             ("Sista", 3));
+    }
+
+    [Fact]
+    public async Task ExportAndRestore_WithLegacyDuplicateListNames_ShouldPreserveAllListsTasksStatusAndOrdering()
+    {
+        var now = new DateTimeOffset(2026, 11, 20, 10, 0, 0, TimeSpan.Zero);
+        await using (var db = _sourceDbFactory.CreateDbContext())
+        {
+            var l1 = new TodoList
+            {
+                Name = "Helgfix",
+                SortOrder = 1,
+                IsArchived = false,
+                CreatedAt = now,
+                UpdatedAt = now,
+                Items = [new TodoItem { Title = "Uppgift A1", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+            };
+            var l2 = new TodoList
+            {
+                Name = "helgfix",
+                SortOrder = 2,
+                IsArchived = false,
+                CreatedAt = now.AddMinutes(1),
+                UpdatedAt = now.AddMinutes(1),
+                Items = [new TodoItem { Title = "Uppgift A2", SortOrder = 1, IsCompleted = true, CompletedAt = now, CreatedAt = now, UpdatedAt = now }]
+            };
+            var l3 = new TodoList
+            {
+                Name = "Återvinning",
+                SortOrder = 3,
+                IsArchived = false,
+                CreatedAt = now.AddMinutes(2),
+                UpdatedAt = now.AddMinutes(2),
+                Items = [new TodoItem { Title = "Glas", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+            };
+            var l4 = new TodoList
+            {
+                Name = "återvinning",
+                SortOrder = 0,
+                IsArchived = true,
+                ArchivedAt = now.AddMinutes(3),
+                CreatedAt = now.AddMinutes(2),
+                UpdatedAt = now.AddMinutes(3),
+                Items = [new TodoItem { Title = "Papp", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+            };
+            var l5 = new TodoList
+            {
+                Name = "Arkiv",
+                SortOrder = 0,
+                IsArchived = true,
+                ArchivedAt = now.AddMinutes(4),
+                CreatedAt = now.AddMinutes(3),
+                UpdatedAt = now.AddMinutes(4),
+                Items = [new TodoItem { Title = "Arkiv 1", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+            };
+            var l6 = new TodoList
+            {
+                Name = "arkiv",
+                SortOrder = 0,
+                IsArchived = true,
+                ArchivedAt = now.AddMinutes(5),
+                CreatedAt = now.AddMinutes(4),
+                UpdatedAt = now.AddMinutes(5),
+                Items = [new TodoItem { Title = "Arkiv 2", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+            };
+            db.TodoLists.AddRange(l1, l2, l3, l4, l5, l6);
+            await db.SaveChangesAsync();
+        }
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var targetTodoNotifier = new TodoNotifier();
+        var restorer = CreateBackupService(_targetDbFactory, "target", todoNotifier: targetTodoNotifier);
+        await using var ms = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeTrue();
+        result.RestoredTodoLists.Should().Be(6);
+        result.RestoredTodoItems.Should().Be(6);
+
+        var targetTodoService = new TodoService(_targetDbFactory, targetTodoNotifier);
+        var restored = await targetTodoService.GetAllListsAsync(includeArchived: true);
+        restored.Should().HaveCount(6);
+        restored.Where(l => !l.IsArchived).Select(l => (l.Name, l.SortOrder, l.Items.Single().Title)).Should().Equal(
+            ("Helgfix", 1, "Uppgift A1"),
+            ("helgfix", 2, "Uppgift A2"),
+            ("Återvinning", 3, "Glas"));
+        restored.Where(l => l.IsArchived).Select(l => (l.Name, l.SortOrder, l.Items.Single().Title)).Should().BeEquivalentTo(new[]
+        {
+            ("återvinning", 0, "Papp"),
+            ("Arkiv", 0, "Arkiv 1"),
+            ("arkiv", 0, "Arkiv 2")
+        });
+    }
+
+    [Fact]
+    public async Task RestoreFromArchiveAsync_WhenCalendarAndTodoSubscribersThrowPostCommit_ShouldKeepCommittedDataIncrementGenerationAndNotifyHealthySubscribers()
+    {
+        var sourceTodoService = new TodoService(_sourceDbFactory, new TodoNotifier());
+        var srcList = await sourceTodoService.CreateListAsync("Återställd lista");
+        await sourceTodoService.AddItemAsync(srcList.Id, "Återställd uppgift");
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var targetTodoNotifier = new TodoNotifier();
+        var targetCalendarNotifier = new CalendarNotifier();
+        var targetTodoService = new TodoService(_targetDbFactory, targetTodoNotifier);
+        await targetTodoService.CreateListAsync("Före återställning");
+
+        var healthyCalendarNotified = false;
+        var healthyTodoNotified = false;
+        targetCalendarNotifier.OnChanged += _ => throw new InvalidOperationException("Simulated calendar subscriber failure");
+        targetCalendarNotifier.OnChanged += _ => healthyCalendarNotified = true;
+        targetTodoNotifier.OnChanged += _ => throw new InvalidOperationException("Simulated todo subscriber failure");
+        targetTodoNotifier.OnChanged += _ => healthyTodoNotified = true;
+
+        var restoreGenBefore = targetTodoNotifier.RestoreGeneration;
+        var restorer = CreateBackupService(
+            _targetDbFactory,
+            "target",
+            calendarNotifier: targetCalendarNotifier,
+            todoNotifier: targetTodoNotifier);
+
+        await using var ms = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeTrue();
+        targetTodoNotifier.RestoreGeneration.Should().Be(restoreGenBefore + 1);
+        healthyCalendarNotified.Should().BeTrue();
+        healthyTodoNotified.Should().BeTrue();
+
+        var lists = await targetTodoService.GetAllListsAsync();
+        lists.Should().ContainSingle(l => l.Name == "Återställd lista");
+        lists[0].Items.Should().ContainSingle(i => i.Title == "Återställd uppgift");
     }
 
     public void Dispose()

@@ -256,6 +256,13 @@
                     </div>
                     <div class="todo-archived-banner-actions">
                         <button type="button"
+                                id="todo-rename-archived-list-btn"
+                                class="btn-secondary-custom"
+                                disabled="@(isBusy || (isRenamingList && renamingListId == selectedList.Id))"
+                                @onclick="@(() => StartRenameList(selectedList))">
+                            ✏️ Byt namn
+                        </button>
+                        <button type="button"
                                 id="todo-restore-list-btn"
                                 class="btn-primary-custom"
                                 disabled="@isBusy"
@@ -275,7 +282,7 @@
 
             <div class="todo-list-toolbar">
                 <div class="todo-list-title-block">
-                    @if (isRenamingList && renamingListId == selectedList.Id && !selectedList.IsArchived)
+                    @if (isRenamingList && renamingListId == selectedList.Id)
                     {
                         <form class="todo-rename-list-form" @onsubmit="@(() => SaveListRenameAsync(selectedList.Id))">
                             <input id="todo-rename-list-input"
@@ -712,7 +719,7 @@
                     externalWarning = "Listan som du höll på att byta namn på togs bort på en annan enhet.";
                 }
             }
-            else if (renameTarget.IsArchived)
+            else if (renameTarget.IsArchived && !showArchivedSection)
             {
                 var hadUnsavedRename = HasUnsavedListRenameChanges();
                 CancelRenameList();
@@ -848,7 +855,11 @@
 
         if (undoDeletedTaskSnapshot != null)
         {
-            if (undoDeletedTaskSnapshot.RestoreGeneration != _lastLoadedRestoreGeneration)
+            var undoTargetList = allLists.FirstOrDefault(l => l.Id == undoDeletedTaskSnapshot.TodoListId);
+            if (undoDeletedTaskSnapshot.RestoreGeneration != _lastLoadedRestoreGeneration ||
+                undoDeletedTaskSnapshot.ListArchiveEpoch != TodoService.GetListArchiveEpoch(undoDeletedTaskSnapshot.TodoListId) ||
+                undoTargetList == null ||
+                undoTargetList.IsArchived)
             {
                 ClearUndoSnapshot();
             }
@@ -1033,12 +1044,13 @@
     {
         var submittedName = renameListDraft;
         var expectedOriginal = renameListOriginalName;
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         if (string.IsNullOrWhiteSpace(submittedName))
             return;
 
         await RunActionAsync(async () =>
         {
-            await TodoService.RenameListAsync(listId, submittedName, expectedOriginal);
+            await TodoService.RenameListAsync(listId, submittedName, expectedOriginal, expectedGeneration);
             CancelRenameList();
             await ReloadAsync();
         }, attemptedListName: submittedName, isListRenameAttempt: true);
@@ -1046,16 +1058,18 @@
 
     private async Task MoveListAsync(int listId, int direction)
     {
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         // Keep openListMenuId intact so the floating menu stays open and follows the list tab.
         await RunActionAsync(async () =>
         {
-            await TodoService.MoveListAsync(listId, direction);
+            await TodoService.MoveListAsync(listId, direction, expectedGeneration);
             await ReloadAsync();
         });
     }
 
     private async Task ArchiveListAsync(int listId)
     {
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         openListMenuId = null;
         openTaskMenuId = null;
         await RunActionAsync(async () =>
@@ -1063,7 +1077,7 @@
             var targetBefore = allLists.FirstOrDefault(l => l.Id == listId);
             var wasAlreadyArchived = targetBefore?.IsArchived == true;
 
-            await TodoService.ArchiveListAsync(listId);
+            await TodoService.ArchiveListAsync(listId, expectedGeneration);
             quickAddDraftsByListId.Remove(listId);
             if (renamingListId == listId)
             {
@@ -1089,12 +1103,13 @@
 
     private async Task RestoreListAsync(int listId)
     {
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         await RunActionAsync(async () =>
         {
             var targetBefore = allLists.FirstOrDefault(l => l.Id == listId);
             var wasArchived = targetBefore?.IsArchived == true;
 
-            await TodoService.RestoreListAsync(listId);
+            await TodoService.RestoreListAsync(listId, expectedGeneration);
             CancelRenameList();
             CancelEditTask();
             quickAddDraftsByListId.Remove(listId);
@@ -1135,7 +1150,7 @@
         {
             var targetId = target.Id;
             var targetName = target.Name;
-            var deleted = await TodoService.DeleteListAsync(targetId);
+            var deleted = await TodoService.DeleteListAsync(targetId, capturedGeneration);
             quickAddDraftsByListId.Remove(targetId);
             if (renamingListId == targetId)
             {
@@ -1160,9 +1175,10 @@
             return;
 
         var targetListId = listId;
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         await RunActionAsync(async () =>
         {
-            await TodoService.AddItemAsync(targetListId, submittedText);
+            await TodoService.AddItemAsync(targetListId, submittedText, notes: null, expectedGeneration);
             if (quickAddDraftsByListId.TryGetValue(targetListId, out var currentDraft) &&
                 string.Equals(currentDraft, submittedText, StringComparison.Ordinal))
             {
@@ -1176,10 +1192,11 @@
     {
         var targetItemId = item.Id;
         var desiredCompleted = !item.IsCompleted;
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         openTaskMenuId = null;
         await RunActionAsync(async () =>
         {
-            await TodoService.SetItemCompletedAsync(targetItemId, desiredCompleted);
+            await TodoService.SetItemCompletedAsync(targetItemId, desiredCompleted, expectedGeneration);
             await ReloadAsync();
         });
     }
@@ -1220,10 +1237,11 @@
 
     private async Task MoveTaskAsync(int itemId, int direction)
     {
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         // Keep openTaskMenuId intact so the floating menu stays open and follows the task.
         await RunActionAsync(async () =>
         {
-            await TodoService.MoveItemAsync(itemId, direction);
+            await TodoService.MoveItemAsync(itemId, direction, expectedGeneration);
             await ReloadAsync();
         });
     }
@@ -1285,6 +1303,7 @@
         var submittedNotes = editItemNotes;
         var expectedTitle = editItemOriginalTitle;
         var expectedNotes = editItemOriginalNotes;
+        var expectedGeneration = _lastLoadedRestoreGeneration;
 
         if (string.IsNullOrWhiteSpace(submittedTitle))
             return;
@@ -1296,7 +1315,8 @@
                 submittedTitle,
                 submittedNotes,
                 expectedTitle,
-                expectedNotes);
+                expectedNotes,
+                expectedGeneration);
             CancelEditTask();
             await ReloadAsync();
         }, isTaskEditAttempt: true);
@@ -1314,9 +1334,10 @@
             CancelEditTask();
         }
 
+        var expectedGeneration = _lastLoadedRestoreGeneration;
         await RunActionAsync(async () =>
         {
-            var snapshot = await TodoService.DeleteItemWithSnapshotAsync(itemId);
+            var snapshot = await TodoService.DeleteItemWithSnapshotAsync(itemId, expectedGeneration);
             await ReloadAsync();
             if (snapshot != null)
             {
@@ -1345,7 +1366,7 @@
             await ReloadAsync();
             if (restored == null)
             {
-                ShowWarningFeedback("Uppgiften kunde inte återställas eftersom listan har tagits bort eller ersatts.");
+                ShowWarningFeedback("Uppgiften kunde inte återställas eftersom listan har tagits bort, arkiverats eller ersatts.");
             }
         });
     }
@@ -1389,7 +1410,7 @@
 
         await RunActionAsync(async () =>
         {
-            var clearedCount = await TodoService.ClearCompletedItemsAsync(pending.ListId, pending.ConfirmedItemIds);
+            var clearedCount = await TodoService.ClearCompletedItemsAsync(pending.ListId, pending.ConfirmedItemIds, pending.RestoreGeneration);
             await ReloadAsync();
             if (clearedCount > 0)
             {
@@ -1453,7 +1474,7 @@
         if (hasListRenameConflict && isRenamingList && renamingListId.HasValue)
         {
             var latestList = allLists.FirstOrDefault(l => l.Id == renamingListId.Value);
-            if (latestList is { IsArchived: false })
+            if (latestList != null)
             {
                 renameListDraft = latestList.Name;
                 renameListOriginalName = latestList.Name;

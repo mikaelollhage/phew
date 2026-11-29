@@ -545,6 +545,8 @@ public class ZipBackupService : IBackupService
             {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var committed = false;
+            BackupRestoreResult? restoreResult = null;
 
             try
             {
@@ -1016,19 +1018,8 @@ public class ZipBackupService : IBackupService
                 var restoredTodoItemsCount = 0;
                 if (todoListsToRestore.Count > 0)
                 {
-                    var seenTodoListNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    if (!replaceExisting)
-                    {
-                        var existingTodoNames = await db.TodoLists
-                            .AsNoTracking()
-                            .Select(l => l.Name)
-                            .ToListAsync(cancellationToken);
-                        foreach (var existingName in existingTodoNames)
-                        {
-                            seenTodoListNames.Add(existingName.Trim());
-                        }
-                    }
-
+                    // Preserve legacy duplicate list names during backup restoration so previously valid
+                    // user data remains recoverable while still rejecting blank or oversized fields.
                     var restoredTodoListPairs = new List<(TodoList List, int RawSortOrder, int OriginalIndex)>(todoListsToRestore.Count);
 
                     for (var listIdx = 0; listIdx < todoListsToRestore.Count; listIdx++)
@@ -1044,12 +1035,6 @@ public class ZipBackupService : IBackupService
                         {
                             throw new InvalidOperationException(
                                 $"Ogiltig att göra-lista i säkerhetskopian: listnamnet \"{trimmedListName}\" överskrider {TodoList.MaxNameLength} tecken.");
-                        }
-
-                        if (!seenTodoListNames.Add(trimmedListName))
-                        {
-                            throw new InvalidOperationException(
-                                $"Ogiltig säkerhetskopia: duplicerat namn på att göra-lista \"{trimmedListName}\".");
                         }
 
                         var rawItems = listDto.Items ?? [];
@@ -1185,14 +1170,8 @@ public class ZipBackupService : IBackupService
                 BeforeCommitTestHook?.Invoke();
 
                 await transaction.CommitAsync(cancellationToken);
-                _shoppingListNotifier?.ClearDeletedItems();
-                _shoppingListNotifier?.NotifyOrderingChanged();
-                _calendarNotifier?.NotifyChanged();
-                _todoNotifier?.NotifyRestored();
-                _familyMemberNotifier?.NotifyChanged();
-                _recipeRatingNotifier?.NotifyChanged();
-
-                return new BackupRestoreResult
+                committed = true;
+                restoreResult = new BackupRestoreResult
                 {
                     Success = true,
                     RestoredCategories = payload.Categories.Count,
@@ -1205,7 +1184,7 @@ public class ZipBackupService : IBackupService
                     RestoredFamilyMembers = restoredFamilyMembersCount
                 };
             }
-            catch (Exception innerEx)
+            catch (Exception innerEx) when (!committed)
             {
                 _logger.LogError(innerEx, "Fel under återställning av säkerhetskopia; rullar tillbaka databas och bildfiler.");
 
@@ -1230,6 +1209,14 @@ public class ZipBackupService : IBackupService
 
                 return Fail($"Återställningen avbröts och rullades tillbaka: {innerEx.Message}");
             }
+
+            // Publish notifications only after CommitAsync succeeds and while TodoService.WriteLock
+            // is still held so RestoreGeneration increments before queued To-Do mutations can proceed.
+            // Isolate each notifier and subscriber failure so a throwing subscriber never rolls back
+            // or masks a committed restore.
+            PublishPostRestoreNotifications();
+
+            return restoreResult!;
             }
             finally
             {
@@ -1245,6 +1232,34 @@ public class ZipBackupService : IBackupService
             TryDeleteDirectory(stagingRoot);
             TryDeleteDirectory(shadowImagesDir);
         }
+    }
+
+    private void PublishPostRestoreNotifications()
+    {
+        void NotifySafe(string domain, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Notifieringsfel efter genomförd backup-återställning ({Domain}).", domain);
+            }
+        }
+
+        // Increment To-Do RestoreGeneration first while WriteLock is still held.
+        NotifySafe("Todo", () => _todoNotifier?.NotifyRestored(
+            ex => _logger.LogWarning(ex, "Prenumerantfel vid TodoNotifier.NotifyRestored efter backup-återställning.")));
+        NotifySafe("ShoppingList", () =>
+        {
+            _shoppingListNotifier?.ClearDeletedItems();
+            _shoppingListNotifier?.NotifyOrderingChanged();
+        });
+        NotifySafe("Calendar", () => _calendarNotifier?.NotifyChanged(
+            ex => _logger.LogWarning(ex, "Prenumerantfel vid CalendarNotifier.NotifyChanged efter backup-återställning.")));
+        NotifySafe("FamilyMember", () => _familyMemberNotifier?.NotifyChanged());
+        NotifySafe("RecipeRating", () => _recipeRatingNotifier?.NotifyChanged());
     }
 
     private static bool IsAllowedImageExtension(string ext) =>

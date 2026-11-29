@@ -83,10 +83,11 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 4.  `HOME-NAV-1`, `HOME-UX-2` & `HOME-UX-2.1` --- Adaptiva snabbval och minimalistisk Startsida v0.5 *(prioriterad av ägaren före `TODO-1C`; implementerad, driftsatt och visuellt granskad med fysiska Android-skärmbilder; slutlig explicit ägarstängning ej registrerad ännu)*.
 5.  `TODO-1B.2A` --- Funktionell granskning av Att göra-listor & Jarvis-beredskap *(slutförd av Argon 2026-11-29; 19 fynd identifierade, utlåtande: `NOT READY — FUNCTIONAL REPAIRS REQUIRED`)*.
 6.  `TODO-1B.2B` --- Funktionell reparation av Att göra-listor *(implementerad lokalt, men ägarens fysiska Android-verifiering efter deploy underkände kontextmenyn för listor på mobil; se `TODO-1B.2B.1`)*.
-7.  `TODO-1B.2B.1` --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny *(implementerad och verifierad lokalt med faktisk CDP-touch-inmatning, hit-testing och 12-vyports-/temamatris; inväntar produktionsdeploy och ägarens fysiska Android-omtest)*.
-8.  `TODO-1B.2C` --- Interaktions- och livscykelreparation för Att göra-listor *(nästa planerade reparationssteg efter `TODO-1B.2B.1`, före `TODO-1C`)*.
-9.  `TODO-1C` --- Jarvis REST-API *(fortsatt blockerad tills `TODO-1B.2B.1` och `TODO-1B.2C` är slutförda och verifierade)*.
-10. `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
+7.  `TODO-1B.2B.1` --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny *(implementerad, driftsatt och **fysiskt godkänd av ägaren på Android, 10/10 kontroller**)*.
+8.  `TODO-1B.2B.2` --- Dataintegritetshärdning efter fokuserad självgranskning av `TODO-1B.2B` *(implementerad och verifierad lokalt i kod och automatiserade tester; produktionsdeploy och ägarens fysiska verifiering av kvarvarande `TODO-1B.2B`/`TODO-1B.2B.2`-scenarier återstår)*.
+9.  `TODO-1B.2C` --- Interaktions- och livscykelreparation för Att göra-listor *(nästa planerade reparationssteg efter `TODO-1B.2B.2`, före `TODO-1C`)*.
+10. `TODO-1C` --- Jarvis REST-API *(fortsatt blockerad tills `TODO-1B.2B.2` och `TODO-1B.2C` är slutförda och verifierade)*.
+11. `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
@@ -133,7 +134,7 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 
 ### TODO-1B.2B.1 --- Fysisk mobilverifieringsavvikelse & reparation av listornas kontextmeny
 
--   [x] Utredning och reparation slutförd lokalt (`app.css`, `TodoPageComponentTests.cs`, `BACKLOG.md`); `TODO-AUD-01` flyttades fram från `TODO-1B.2C` till denna blockerande reparation. Inväntar produktionsdeploy och ägarens fysiska Android-omtest.
+-   [x] Utredning, reparation och **fysisk Android-verifiering slutförd och godkänd av ägaren (10/10 kontroller)** (`app.css`, `TodoPageComponentTests.cs`, `BACKLOG.md`); `TODO-AUD-01` flyttades fram från `TODO-1B.2C` till denna blockerande reparation.
 -   **Ägarens fysiska Android-observationer efter deploy av `TODO-1B.2B`:**
     -   Listradering och omordning via kontextmenyn (`⋯`) fungerade på desktop men **fungerade inte alls på mobil** (även i inkognitoläge).
     -   Första listans kontextmeny visades som en smal meny längst ned till vänster på skärmen (`~133 px` bred vid `left: 0`), medan övriga listor visade en bred bottenmeny med `16 px` horisontella marginaler.
@@ -146,7 +147,24 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 -   **Verifiering:**
     -   Reproducerat och verifierat med 7 listor över 4 rader i headless Edge med mobil touch-emulering, `document.elementFromPoint()` / `elementsFromPoint()` och faktiska CDP-touchhändelser (`Input.dispatchTouchEvent` `touchStart`/`touchEnd`) för samtliga menyåtgärder (`Flytta vänster`, `Flytta höger`, `Byt namn`, `Arkivera lista`, `Ta bort lista` inklusive avbryt, bekräfta på ovald/vald/sista lista, sidomladdning och realtidssynk till andra sessionen).
     -   Full vyports- och temamatris (`320×568`, `360×740`, `390×844`, `430×932`, `768×1024`, `1280×800` i både ljust och mörkt tema) verifierad med både touch- och musinmatning.
-    -   Nytt regressionstest i `TodoPageComponentTests`; full Release-testsvit `1 118` godkända .NET-tester (`0` misslyckade, `0` hoppade, `0` byggvarningar) och `45` godkända JS-tester. Fysisk Android-omtest av ägaren återstår.
+    -   Nytt regressionstest i `TodoPageComponentTests`; full Release-testsvit `1 118` godkända .NET-tester (`0` misslyckade, `0` hoppade, `0` byggvarningar) och `45` godkända JS-tester. Ägaren har därefter bekräftat samtliga `10/10` kontroller på fysisk Android-enhet.
+
+### TODO-1B.2B.2 --- Dataintegritetshärdning efter fokuserad självgranskning
+
+-   [x] Fokuserad skrivskyddad självgranskning av `TODO-1B.2B` slutförd med `6` identifierade fynd (`2 P1`, `4 P2`) och reparationer A–F implementerade lokalt (`CalendarNotifier.cs`, `TodoNotifier.cs`, `ZipBackupService.cs`, `TodoService.cs`, `TodoPage.razor`, `ZipBackupServiceTests.cs`, `TodoServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`). Produktionsdeploy och ägarens fysiska enhetsverifiering av `TODO-1B.2B`/`TODO-1B.2B.2` återstår.
+-   **Ägargodkänd backup- och namnkonfliktpolicy (Alternativ B):**
+    -   Backup-återställning bevarar befintliga legacy-dubbletter av listnamn (med fortsatt avvisning av tomma namn/titlar och överskridna maxlängder).
+    -   Normal skapande- och namnbyteslogik fortsätter blockera nya namnkonflikter; befintliga dubbletter förblir åtkomliga och manuellt reparerbara utan automatisk radering, sammanslagning eller omdöpning.
+    -   Arkiverade listor får byta namn utan att återställas, medan uppgifter inuti arkiverade listor förblir skrivskyddade.
+    -   Framtida Jarvis namnbaserad målning (`TODO-1C`) ska avvisa tvetydiga träffar i stället för att godtyckligt välja en lista.
+-   **Implementerade reparationer (A–F):**
+    -   **A (`P1`, Notifieringssäkerhet efter commit):** `ZipBackupService.RestoreFromArchiveAsync` spårar `committed` och publicerar domännotiser efter `CommitAsync` medan `TodoService.WriteLock` fortfarande hålls. `TodoNotifier` och `CalendarNotifier` isolerar prenumerantundantag per hanterare så att en kastande prenumerant aldrig rullar tillbaka en genomförd commit, blockerar `RestoreGeneration`-inkrement eller hindrar friska prenumeranter.
+    -   **B (`P2`, Atomär `RestoreGeneration`-validering):** Samtliga ID-baserade mutationer i `TodoService` stöder `expectedRestoreGeneration` som verifieras inuti `TodoService.WriteLock` före databasskrivning, och `TodoPage.razor` skickar `_lastLoadedRestoreGeneration` vid varje åtgärd.
+    -   **C (`P2`, Engångs-`"Ångra"` på tjänstenivå):** `DeletedTodoItemSnapshot` bär lokal engångsstatus som markeras förbrukad inuti `WriteLock` först efter lyckad `SaveChangesAsync`, vilket förhindrar sekventiella och samtidiga dubbletter samtidigt som återförsök efter tillfälliga fel bevaras.
+    -   **D (`P2`, Invalidering av `"Ångra"` vid arkivering):** `TodoNotifier` spårar en begränsad per-lista arkiveringsepok (`MaxTrackedArchiveEpochs = 1024`) som stegas upp vid arkivering; `RestoreDeletedItemAsync` och `TodoPage.ReconcileState` avvisar snapshots som passerat en arkivering/återställning även om komponenten missat mellantillståndet, utan att påverka `"Ångra"` för andra listor.
+    -   **E (`P1`, Backup-rundturkompatibilitet):** `ZipBackupService.RestoreFromArchiveAsync` bevarar aktiva och arkiverade legacy-dubbletter av listnamn med tillhörande uppgifter och ordning.
+    -   **F (`P2`, Namnbyte på arkiverade listor):** `TodoService.RenameListAsync` tillåter namnbyte på arkiverade listor (med fortsatt unikhetskontroll och optimistisk samtidighetskontroll) och `TodoPage.razor` erbjuder `✏️ Byt namn` i arkivbannern utan att återställa listan eller öppna uppgifterna för redigering.
+-   **Verifiering:** `1 125` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester och rent Release-bygge (`0` varningar). Live webbläsarverifiering av `TODO-1B.2B.2` kunde inte köras i denna session eftersom `chrome_devtools`-verktygen inte var tillgängliga; fysisk enhetsverifiering av `TODO-1B.2B` + `TODO-1B.2B.2` återstår för ägaren.
 
 ### TODO-1B.2C --- Interaktions- och livscykelreparation för Att göra-listor
 
@@ -160,7 +178,7 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 
 ### TODO-1C --- Jarvis REST-API
 
--   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis *(fortsatt blockerad tills `TODO-1B.2B.1` och `TODO-1B.2C` är slutförda och verifierade)*.
+-   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis *(fortsatt blockerad tills `TODO-1B.2B.2` och `TODO-1B.2C` är slutförda och verifierade)*.
 -   **Arkitektonisk inriktning och godkända beslut:** Återanvänd `TodoService` och `TodoNotifier` (ingen duplicerad affärslogik), använd dedikerade request/response-DTO:er (undvik EF-navigeringscykler), bevara befintlig realtidssynkronisering, kräv autentiserad åtkomst även på det lokala nätverket, tillåt initialt inte att Jarvis permanent raderar hela listor, och undvik som standard att lägga till en identisk redan öppen uppgift i samma lista (separat från API-idempotens).
 
 ### SHOP-IMPORT-5 --- Enhetlig receptimport
@@ -314,7 +332,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter TODO-1B.2B):** `1 117` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester (`18` quick-nav, `7` local-date, `10` gest, `10` återanslutning), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter TODO-1B.2B.2):** `1 125` godkända .NET-tester (`0` misslyckade, `0` hoppade), `45` godkända JS-tester (`18` quick-nav, `7` local-date, `10` gest, `10` återanslutning), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
 **Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2`, `BUG-1`, `HOME-NAV-1`/`HOME-UX-2`/`HOME-UX-2.1` (driftsatt och visuellt granskad med fysiska Android-skärmbilder; slutlig explicit ägarstängning ej registrerad) samt `TODO-1B.2B` är slutförd i kod och automatiserade tester (`BUG-2` driftsatt och verifierad av ägaren), men fysisk verifiering av `BUG-1` över midnatt/viloläge samt produktionsdeploy och fysisk enhetsverifiering av `TODO-1B.2B` återstår.
 
@@ -325,6 +343,8 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   Direkt migrering eller namnbyte av gamla produktionsvolymen. Ny installation och ZIP-restore valdes istället.
 
 ## Ändringslogg
+
+-   2026-11-29: `TODO-1B.2B.1` markerad som **fysiskt godkänd av ägaren på Android (10/10 kontroller)** och `TODO-1B.2B.2` implementerad samt verifierad lokalt efter fokuserad dataintegritetssjälvgranskning (`CalendarNotifier.cs`, `TodoNotifier.cs`, `ZipBackupService.cs`, `TodoService.cs`, `TodoPage.razor`, `ZipBackupServiceTests.cs`, `TodoServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): säker efter-commit-notifiering utan felaktig rollback (`A`), atomär `RestoreGeneration`-validering inuti `TodoService.WriteLock` (`B`), tjänstenivåns engångs-`"Ångra"` (`C`), begränsad per-lista arkiveringsepok som ogiltigförklarar `"Ångra"` över arkivering/återställning (`D`), backup-rundturkompatibilitet för legacy-dubbletter (`E`) samt namnbyte på arkiverade listor med fortsatt skrivskyddade uppgifter (`F`). Verifierad med `1 125` .NET-tester, `45` JS-tester och rent Release-bygge (`0` varningar); produktionsdeploy och fysisk enhetsverifiering återstår.
 
 -   2026-11-29: `TODO-1B.2A` (Argons funktionella granskning med 19 fynd och ägargodkända produktbeslut) registrerad och `TODO-1B.2B` implementerad samt verifierad lokalt (`TodoNotifier.cs`, `TodoService.cs`, `ZipBackupService.cs`, `TodoPage.razor`, `TodoServiceTests.cs`, `ZipBackupServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): enhetlig tillståndsavstämning (`TODO-AUD-03`), per-lista snabbinmatningsutkast i minnet (`TODO-AUD-04`), optimistiskt samtidighetsskydd mot tysta överskrivningar (`TODO-AUD-10`), skiftlägesokänslig listnamnsunikhet över aktiva och arkiverade listor med stöd för `ÅÄÖ` (`TODO-AUD-11`), engångs-`"Ångra"` vid uppgiftsradering och selektiv `ConfirmDialog` för `"Rensa klara"` (`TODO-AUD-12`), domänvalidering och `SortOrder`-normalisering vid ZIP-återställning (`TODO-AUD-13`) samt no-op-kortslutning och skrivlåskoordinering/generationsspårning vid backup-återställning (`TODO-AUD-14`). `TODO-1B.2C` tillagd för kvarvarande interaktions- och livscykelfynd (`TODO-AUD-01`, `02`, `05`–`09`) före `TODO-1C`. Verifierad med `1 117` .NET-tester, `45` JS-tester (`0` varningar) och tvåsessionsverifiering i headless Edge (Scenario A–F).
 

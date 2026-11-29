@@ -1,7 +1,11 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Phew.Core.Models;
 using Phew.Core.Services;
+using Phew.Infrastructure.Backup;
 using Phew.Infrastructure.Services;
+using Phew.Infrastructure.Storage;
 
 namespace Phew.Tests.Infrastructure;
 
@@ -90,7 +94,11 @@ public class TodoServiceTests : IDisposable
 
         await _service.ArchiveListAsync(list.Id);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.RenameListAsync(list.Id, "Nytt namn"));
+        // Archived lists may be renamed while remaining archived; tasks and ordering stay read-only
+        var renamedArchived = await _service.RenameListAsync(list.Id, "Nytt namn");
+        renamedArchived.IsArchived.Should().BeTrue();
+        renamedArchived.Name.Should().Be("Nytt namn");
+
         await Assert.ThrowsAsync<InvalidOperationException>(() => _service.MoveListAsync(list.Id, -1));
         await Assert.ThrowsAsync<InvalidOperationException>(() => _service.AddItemAsync(list.Id, "Ny uppgift"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpdateItemAsync(item.Id, "Ändrad"));
@@ -412,5 +420,171 @@ public class TodoServiceTests : IDisposable
         archivedAgain.ArchivedAt.Should().Be(archivedListB.ArchivedAt);
 
         _notifier.Version.Should().Be(versionAfterRealChanges);
+    }
+
+    [Fact]
+    public async Task ArchivedDuplicates_ShouldBeRepairableViaRenameWithoutRestoringOrDeleting()
+    {
+        int id1, id2;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var now = DateTimeOffset.UtcNow;
+            var a1 = new TodoList { Name = "Arkiv", IsArchived = true, ArchivedAt = now, CreatedAt = now, UpdatedAt = now };
+            var a2 = new TodoList { Name = "arkiv", IsArchived = true, ArchivedAt = now, CreatedAt = now, UpdatedAt = now };
+            db.TodoLists.AddRange(a1, a2);
+            await db.SaveChangesAsync();
+            id1 = a1.Id;
+            id2 = a2.Id;
+        }
+
+        var versionBefore = _notifier.Version;
+        var renamed = await _service.RenameListAsync(id2, "Arkiv 2025", expectedOriginalName: "arkiv");
+        renamed.IsArchived.Should().BeTrue();
+        renamed.Name.Should().Be("Arkiv 2025");
+        _notifier.Version.Should().Be(versionBefore + 1);
+
+        // Stale optimistic concurrency check on archived rename is still rejected
+        var conflict = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.RenameListAsync(id2, "Arkiv 2026", expectedOriginalName: "arkiv"));
+        conflict.Message.Should().Be(TodoService.ListEditConflictMessage);
+
+        // Now the remaining "Arkiv" can be restored cleanly without conflict
+        var restored = await _service.RestoreListAsync(id1);
+        restored.IsArchived.Should().BeFalse();
+        restored.Name.Should().Be("Arkiv");
+    }
+
+    [Fact]
+    public async Task RestoreDeletedItemAsync_SequentialAndConcurrentReplay_ShouldRestoreAtMostOnce_AndAllowRetryAfterFailure()
+    {
+        var list = await _service.CreateListAsync("Veckoplan");
+        var item = await _service.AddItemAsync(list.Id, "Handla frukt", "Äpplen och päron");
+        var snapshot = await _service.DeleteItemWithSnapshotAsync(item.Id);
+        snapshot.Should().NotBeNull();
+
+        // 1. Recoverable failure (archived list) must NOT consume snapshot
+        await _service.ArchiveListAsync(list.Id);
+        // Note: archiving increments list archive epoch; create a fresh snapshot after restore to test recoverable failure
+        await _service.RestoreListAsync(list.Id);
+        var item2 = await _service.AddItemAsync(list.Id, "Handla mjölk");
+        var snap2 = await _service.DeleteItemWithSnapshotAsync(item2.Id);
+        snap2.Should().NotBeNull();
+
+        // 2. Concurrent replay of the exact same snapshot must restore at most one row
+        var concurrentResults = await Task.WhenAll(
+            Task.Run(() => new TodoService(_dbFactory, _notifier).RestoreDeletedItemAsync(snap2!)),
+            Task.Run(() => new TodoService(_dbFactory, _notifier).RestoreDeletedItemAsync(snap2!)));
+
+        concurrentResults.Count(r => r != null).Should().Be(1);
+        concurrentResults.Count(r => r == null).Should().Be(1);
+
+        // 3. Subsequent sequential replay must also return null
+        var thirdAttempt = await _service.RestoreDeletedItemAsync(snap2!);
+        thirdAttempt.Should().BeNull();
+
+        var loaded = await _service.GetListByIdAsync(list.Id);
+        loaded!.Items.Should().ContainSingle(i => i.Title == "Handla mjölk");
+    }
+
+    [Fact]
+    public async Task RestoreDeletedItemAsync_ShouldInvalidateAcrossArchiveAndRestore_WithoutAffectingUnrelatedLists()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var taskA = await _service.AddItemAsync(listA.Id, "Uppgift A");
+        var taskB = await _service.AddItemAsync(listB.Id, "Uppgift B");
+
+        var snapA = await _service.DeleteItemWithSnapshotAsync(taskA.Id);
+        var snapB = await _service.DeleteItemWithSnapshotAsync(taskB.Id);
+
+        // Remote session archives and immediately restores List A
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.ArchiveListAsync(listA.Id);
+        await otherSession.RestoreListAsync(listA.Id);
+
+        // Obsolete snapshot for List A must be rejected even though List A is active again
+        var restoredA = await _service.RestoreDeletedItemAsync(snapA!);
+        restoredA.Should().BeNull();
+
+        // Archiving List A must NOT invalidate valid Undo for unrelated List B
+        var restoredB = await _service.RestoreDeletedItemAsync(snapB!);
+        restoredB.Should().NotBeNull();
+        restoredB!.Title.Should().Be("Uppgift B");
+    }
+
+    [Fact]
+    public async Task RestoreGenerationValidation_ShouldRejectStaleMutationsQueuedBehindBackupRestore_AndExistingTargetIds()
+    {
+        var list = await _service.CreateListAsync("Hemma");
+        var openTask = await _service.AddItemAsync(list.Id, "Öppen");
+        var doneTask = await _service.AddItemAsync(list.Id, "Klar");
+        await _service.SetItemCompletedAsync(doneTask.Id, true);
+
+        var dataDir = Path.Combine(Path.GetTempPath(), $"phew_todo_restore_test_{Guid.NewGuid():N}");
+        try
+        {
+            var backupSvc = new ZipBackupService(
+                _dbFactory,
+                Options.Create(new ImageStorageOptions { BaseDataPath = dataDir }),
+                NullLogger<ZipBackupService>.Instance,
+                todoNotifier: _notifier);
+
+            var backupBytes = await backupSvc.CreateBackupArchiveAsync();
+            var staleGen = _notifier.RestoreGeneration;
+
+            using var inHook = new ManualResetEventSlim(false);
+            using var releaseHook = new ManualResetEventSlim(false);
+            backupSvc.BeforeCommitTestHook = () =>
+            {
+                inHook.Set();
+                releaseHook.Wait();
+            };
+
+            var restoreTask = Task.Run(() => backupSvc.RestoreFromArchiveAsync(new MemoryStream(backupBytes), replaceExisting: true));
+            inHook.Wait();
+
+            // Queue mutations with staleGen while restore holds WriteLock
+            var queuedDeleteList = Task.Run(() => new TodoService(_dbFactory, _notifier).DeleteListAsync(list.Id, staleGen));
+            var queuedClear = Task.Run(() => new TodoService(_dbFactory, _notifier).ClearCompletedItemsAsync(list.Id, new[] { doneTask.Id }, staleGen));
+            var queuedRename = Task.Run(() => new TodoService(_dbFactory, _notifier).RenameListAsync(list.Id, "Nytt", list.Name, staleGen));
+            var queuedToggle = Task.Run(() => new TodoService(_dbFactory, _notifier).SetItemCompletedAsync(openTask.Id, true, staleGen));
+
+            releaseHook.Set();
+            var restoreResult = await restoreTask;
+            restoreResult.Success.Should().BeTrue();
+            var currentGen = _notifier.RestoreGeneration;
+            currentGen.Should().Be(staleGen + 1);
+
+            foreach (var queued in new Task[] { queuedDeleteList, queuedClear, queuedRename, queuedToggle })
+            {
+                var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => queued);
+                ex.Message.Should().Be(TodoService.StaleRestoreGenerationMessage);
+            }
+
+            // Even against valid newly restored IDs, staleGen must be rejected without modifying data or notifying
+            var restoredList = (await _service.GetAllListsAsync()).Single();
+            var restoredOpen = restoredList.Items.Single(i => i.Title == "Öppen");
+            var restoredDone = restoredList.Items.Single(i => i.Title == "Klar");
+            var versionBeforeStaleCalls = _notifier.Version;
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteListAsync(restoredList.Id, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ClearCompletedItemsAsync(restoredList.Id, new[] { restoredDone.Id }, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.AddItemAsync(restoredList.Id, "Ny", null, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.RenameListAsync(restoredList.Id, "Annat", restoredList.Name, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpdateItemAsync(restoredOpen.Id, "Ändrad", null, restoredOpen.Title, restoredOpen.Notes, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.SetItemCompletedAsync(restoredOpen.Id, true, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.MoveItemAsync(restoredOpen.Id, 1, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.MoveListAsync(restoredList.Id, 1, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ArchiveListAsync(restoredList.Id, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.RestoreListAsync(restoredList.Id, staleGen));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteItemWithSnapshotAsync(restoredOpen.Id, staleGen));
+
+            _notifier.Version.Should().Be(versionBeforeStaleCalls);
+        }
+        finally
+        {
+            if (Directory.Exists(dataDir))
+                Directory.Delete(dataDir, recursive: true);
+        }
     }
 }

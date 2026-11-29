@@ -22,7 +22,7 @@ public sealed class CalendarNotifier
     /// <summary>
     /// Increments the version counter and notifies all active subscribers safely.
     /// </summary>
-    public long NotifyChanged()
+    public long NotifyChanged(Action<Exception>? onSubscriberError = null)
     {
         var newVersion = Interlocked.Increment(ref _version);
         var handlers = OnChanged;
@@ -37,6 +37,11 @@ public sealed class CalendarNotifier
                 catch (ObjectDisposedException)
                 {
                     // Ignore if a subscriber circuit is currently disposing.
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"CalendarNotifier subscriber failed: {ex}");
+                    onSubscriberError?.Invoke(ex);
                 }
             }
         }

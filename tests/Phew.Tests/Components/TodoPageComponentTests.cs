@@ -726,7 +726,7 @@ public class TodoPageComponentTests : TestContext
         _notifier.NotifyRestored();
         cut.WaitForAssertion(() => cut.FindAll(".modal-dialog-custom").Should().BeEmpty());
 
-        // 3. Delete task on Lista A to capture Undo snapshot, then archive Lista A remotely before clicking Undo -> Undo fails safely with Swedish error
+        // 3. Delete task on Lista A to capture Undo snapshot, then archive Lista A remotely -> remote archive invalidates Undo toast safely
         cut.Find($"[data-todo-item-id='{completedOnA.Id}'] .todo-task-menu-btn").Click();
         cut.Find(".todo-delete-task-btn").Click();
         cut.WaitForAssertion(() => cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra"));
@@ -734,12 +734,7 @@ public class TodoPageComponentTests : TestContext
         var otherSession = new TodoService(_dbFactory, _notifier);
         await otherSession.ArchiveListAsync(listA.Id);
 
-        // Click "Ångra" after listA was archived -> rejected safely with Swedish feedback
-        cut.Find(".rb-feedback-action-btn").Click();
-        cut.WaitForAssertion(() =>
-        {
-            cut.Find(".todo-feedback.rb-feedback-error").TextContent.Should().Contain("skrivskyddade");
-        });
+        cut.WaitForAssertion(() => cut.FindAll(".rb-feedback-action-btn").Should().BeEmpty());
         (await _service.GetListByIdAsync(listA.Id))!.Items.Should().BeEmpty();
 
         // 4. Failed quick-add submission on Lista B (archived remotely right before submit) preserves the draft on Lista B if restored, or cleans up when archived
@@ -846,5 +841,91 @@ public class TodoPageComponentTests : TestContext
 
         // Unrelated list "Ny lista" and its task remain intact
         (await _service.GetListByIdAsync(created[6].Id))!.Items.Select(i => i.Title).Should().Equal("Uppg 1");
+    }
+
+    [Fact]
+    public async Task ArchivedList_ShouldAllowRenameWithoutRestoring_AndKeepTasksReadOnly()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var now = DateTimeOffset.UtcNow;
+            db.TodoLists.AddRange(
+                new Phew.Core.Models.TodoList
+                {
+                    Name = "Arkiv",
+                    IsArchived = true,
+                    ArchivedAt = now,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    Items = [new Phew.Core.Models.TodoItem { Title = "Fryst uppgift", SortOrder = 1, CreatedAt = now, UpdatedAt = now }]
+                },
+                new Phew.Core.Models.TodoList
+                {
+                    Name = "arkiv",
+                    IsArchived = true,
+                    ArchivedAt = now.AddMinutes(1),
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find("#todo-toggle-archived-btn").Should().NotBeNull());
+
+        cut.Find("#todo-toggle-archived-btn").Click();
+        cut.FindAll(".todo-archived-drawer .todo-list-pill.is-archived").First().Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-archived-banner").Should().NotBeNull();
+            cut.Find("#todo-rename-archived-list-btn").Should().NotBeNull();
+            cut.FindAll("#todo-quick-add-input").Should().BeEmpty();
+            cut.FindAll(".todo-task-menu-btn").Should().BeEmpty();
+        });
+
+        cut.Find("#todo-rename-archived-list-btn").Click();
+        cut.Find("#todo-rename-list-input").Input("Arkiv 2025");
+        cut.Find(".todo-rename-list-form").Submit();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-active-list-title").TextContent.Should().Be("Arkiv 2025");
+            cut.Find(".todo-archived-banner").Should().NotBeNull();
+            cut.FindAll("#todo-quick-add-input").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task RemoteArchiveAndRestore_ShouldInvalidateUndoToast_WhileUnrelatedArchivePreservesIt()
+    {
+        var listA = await _service.CreateListAsync("Lista A");
+        var listB = await _service.CreateListAsync("Lista B");
+        var taskA1 = await _service.AddItemAsync(listA.Id, "Uppgift A1");
+        var taskA2 = await _service.AddItemAsync(listA.Id, "Uppgift A2");
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".todo-task-row").Should().HaveCount(2));
+
+        // Delete taskA1 on Lista A -> shows "Ångra"
+        cut.Find($"[data-todo-item-id='{taskA1.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-delete-task-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra"));
+
+        // Archive unrelated Lista B remotely -> Undo on Lista A remains valid and works
+        var otherSession = new TodoService(_dbFactory, _notifier);
+        await otherSession.ArchiveListAsync(listB.Id);
+        cut.WaitForAssertion(() => cut.FindAll(".todo-list-tabs .todo-list-pill").Should().ContainSingle());
+        cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra");
+
+        // Now delete taskA2 on Lista A, then remotely archive and restore Lista A -> Undo toast must be invalidated
+        cut.Find($"[data-todo-item-id='{taskA2.Id}'] .todo-task-menu-btn").Click();
+        cut.Find(".todo-delete-task-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".rb-feedback-action-btn").TextContent.Should().Be("Ångra"));
+
+        await otherSession.ArchiveListAsync(listA.Id);
+        await otherSession.RestoreListAsync(listA.Id);
+
+        cut.WaitForAssertion(() => cut.FindAll(".rb-feedback-action-btn").Should().BeEmpty());
     }
 }

@@ -15,7 +15,15 @@ public sealed record DeletedTodoItemSnapshot(
     int SortOrder,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    long RestoreGeneration);
+    long RestoreGeneration,
+    long ListArchiveEpoch = 0)
+{
+    private bool _isConsumed;
+
+    internal bool IsConsumed => _isConsumed;
+
+    internal void MarkConsumed() => _isConsumed = true;
+}
 
 public class TodoService
 {
@@ -23,6 +31,7 @@ public class TodoService
     public const string ArchivedDuplicateListNameMessage = "Det finns redan en arkiverad lista med det namnet.";
     public const string ListEditConflictMessage = "Listan har ändrats på en annan enhet. Läs in den senaste versionen innan du sparar igen.";
     public const string ItemEditConflictMessage = "Uppgiften har ändrats på en annan enhet. Läs in den senaste versionen innan du sparar igen.";
+    public const string StaleRestoreGenerationMessage = "Säkerhetskopian återställdes nyligen. Läs in listan igen och försök på nytt.";
 
     private static readonly SemaphoreSlim WriteLock = new(1, 1);
 
@@ -43,6 +52,7 @@ public class TodoService
     public TodoNotifier Notifier => _notifier;
     public long CurrentVersion => _notifier.Version;
     public long CurrentRestoreGeneration => _notifier.RestoreGeneration;
+    public long GetListArchiveEpoch(int listId) => _notifier.GetListArchiveEpoch(listId);
 
     internal static Task AcquireWriteLockAsync(CancellationToken cancellationToken = default) =>
         WriteLock.WaitAsync(cancellationToken);
@@ -150,12 +160,20 @@ public class TodoService
         int listId,
         string name,
         CancellationToken cancellationToken = default) =>
-        RenameListAsync(listId, name, expectedOriginalName: null, cancellationToken);
+        RenameListAsync(listId, name, expectedOriginalName: null, expectedRestoreGeneration: null, cancellationToken);
+
+    public Task<TodoList> RenameListAsync(
+        int listId,
+        string name,
+        string? expectedOriginalName,
+        CancellationToken cancellationToken = default) =>
+        RenameListAsync(listId, name, expectedOriginalName, expectedRestoreGeneration: null, cancellationToken);
 
     public async Task<TodoList> RenameListAsync(
         int listId,
         string name,
         string? expectedOriginalName,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken = default)
     {
         var normalizedName = NormalizeListName(name);
@@ -163,6 +181,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var allLists = await db.TodoLists
                 .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
@@ -170,8 +190,6 @@ public class TodoService
 
             var list = allLists.FirstOrDefault(l => l.Id == listId)
                 ?? throw new KeyNotFoundException($"Att göra-lista med ID {listId} hittades inte.");
-
-            EnsureListIsWritable(list);
 
             if (expectedOriginalName != null &&
                 !string.Equals(list.Name, expectedOriginalName, StringComparison.Ordinal))
@@ -199,7 +217,14 @@ public class TodoService
         }
     }
 
-    public async Task<bool> MoveListAsync(int listId, int direction, CancellationToken cancellationToken = default)
+    public Task<bool> MoveListAsync(int listId, int direction, CancellationToken cancellationToken = default) =>
+        MoveListAsync(listId, direction, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<bool> MoveListAsync(
+        int listId,
+        int direction,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         if (direction == 0)
             return false;
@@ -207,6 +232,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var activeLists = await db.TodoLists
                 .Where(l => !l.IsArchived)
@@ -246,11 +273,19 @@ public class TodoService
         }
     }
 
-    public async Task<TodoList> ArchiveListAsync(int listId, CancellationToken cancellationToken = default)
+    public Task<TodoList> ArchiveListAsync(int listId, CancellationToken cancellationToken = default) =>
+        ArchiveListAsync(listId, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<TodoList> ArchiveListAsync(
+        int listId,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var list = await db.TodoLists
                 .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
@@ -275,6 +310,7 @@ public class TodoService
             NormalizeListSortOrders(remainingActive);
             await db.SaveChangesAsync(cancellationToken);
 
+            _notifier.IncrementListArchiveEpoch(listId);
             _notifier.NotifyChanged();
             return list;
         }
@@ -284,11 +320,19 @@ public class TodoService
         }
     }
 
-    public async Task<TodoList> RestoreListAsync(int listId, CancellationToken cancellationToken = default)
+    public Task<TodoList> RestoreListAsync(int listId, CancellationToken cancellationToken = default) =>
+        RestoreListAsync(listId, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<TodoList> RestoreListAsync(
+        int listId,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var allLists = await db.TodoLists
                 .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
@@ -328,11 +372,19 @@ public class TodoService
         }
     }
 
-    public async Task<bool> DeleteListAsync(int listId, CancellationToken cancellationToken = default)
+    public Task<bool> DeleteListAsync(int listId, CancellationToken cancellationToken = default) =>
+        DeleteListAsync(listId, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<bool> DeleteListAsync(
+        int listId,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var list = await db.TodoLists.FirstOrDefaultAsync(l => l.Id == listId, cancellationToken);
             if (list == null)
@@ -362,10 +414,18 @@ public class TodoService
         }
     }
 
-    public async Task<TodoItem> AddItemAsync(
+    public Task<TodoItem> AddItemAsync(
         int listId,
         string title,
         string? notes = null,
+        CancellationToken cancellationToken = default) =>
+        AddItemAsync(listId, title, notes, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<TodoItem> AddItemAsync(
+        int listId,
+        string title,
+        string? notes,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken = default)
     {
         var normalizedTitle = NormalizeItemTitle(title);
@@ -374,6 +434,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var list = await db.TodoLists
                 .Include(l => l.Items)
@@ -431,6 +493,7 @@ public class TodoService
             expectedOriginalTitle: null,
             expectedOriginalNotes: null,
             verifyOriginalValues: false,
+            expectedRestoreGeneration: null,
             cancellationToken);
 
     public Task<TodoItem> UpdateItemAsync(
@@ -447,6 +510,25 @@ public class TodoService
             expectedOriginalTitle,
             expectedOriginalNotes,
             verifyOriginalValues: true,
+            expectedRestoreGeneration: null,
+            cancellationToken);
+
+    public Task<TodoItem> UpdateItemAsync(
+        int itemId,
+        string title,
+        string? notes,
+        string expectedOriginalTitle,
+        string? expectedOriginalNotes,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default) =>
+        UpdateItemAsync(
+            itemId,
+            title,
+            notes,
+            expectedOriginalTitle,
+            expectedOriginalNotes,
+            verifyOriginalValues: true,
+            expectedRestoreGeneration,
             cancellationToken);
 
     private async Task<TodoItem> UpdateItemAsync(
@@ -456,6 +538,7 @@ public class TodoService
         string? expectedOriginalTitle,
         string? expectedOriginalNotes,
         bool verifyOriginalValues,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken)
     {
         var normalizedTitle = NormalizeItemTitle(title);
@@ -465,6 +548,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var item = await db.TodoItems
                 .Include(i => i.TodoList)
@@ -505,14 +590,23 @@ public class TodoService
         }
     }
 
+    public Task<TodoItem> SetItemCompletedAsync(
+        int itemId,
+        bool isCompleted,
+        CancellationToken cancellationToken = default) =>
+        SetItemCompletedAsync(itemId, isCompleted, expectedRestoreGeneration: null, cancellationToken);
+
     public async Task<TodoItem> SetItemCompletedAsync(
         int itemId,
         bool isCompleted,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var item = await db.TodoItems
                 .Include(i => i.TodoList)
@@ -541,7 +635,14 @@ public class TodoService
         }
     }
 
-    public async Task<bool> MoveItemAsync(int itemId, int direction, CancellationToken cancellationToken = default)
+    public Task<bool> MoveItemAsync(int itemId, int direction, CancellationToken cancellationToken = default) =>
+        MoveItemAsync(itemId, direction, expectedRestoreGeneration: null, cancellationToken);
+
+    public async Task<bool> MoveItemAsync(
+        int itemId,
+        int direction,
+        long? expectedRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         if (direction == 0)
             return false;
@@ -549,6 +650,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var target = await db.TodoItems
                 .Include(i => i.TodoList)
@@ -605,13 +708,21 @@ public class TodoService
         return snapshot != null;
     }
 
+    public Task<DeletedTodoItemSnapshot?> DeleteItemWithSnapshotAsync(
+        int itemId,
+        CancellationToken cancellationToken = default) =>
+        DeleteItemWithSnapshotAsync(itemId, expectedRestoreGeneration: null, cancellationToken);
+
     public async Task<DeletedTodoItemSnapshot?> DeleteItemWithSnapshotAsync(
         int itemId,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var item = await db.TodoItems
                 .Include(i => i.TodoList)
@@ -633,7 +744,8 @@ public class TodoService
                 SortOrder: item.SortOrder,
                 CreatedAt: item.CreatedAt,
                 UpdatedAt: item.UpdatedAt,
-                RestoreGeneration: _notifier.RestoreGeneration);
+                RestoreGeneration: _notifier.RestoreGeneration,
+                ListArchiveEpoch: _notifier.GetListArchiveEpoch(item.TodoListId));
 
             var remaining = item.TodoList.Items
                 .Where(i => i.Id != itemId)
@@ -673,7 +785,9 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
-            if (snapshot.RestoreGeneration != _notifier.RestoreGeneration)
+            if (snapshot.IsConsumed ||
+                snapshot.RestoreGeneration != _notifier.RestoreGeneration ||
+                snapshot.ListArchiveEpoch != _notifier.GetListArchiveEpoch(snapshot.TodoListId))
             {
                 return null;
             }
@@ -717,6 +831,7 @@ public class TodoService
             list.UpdatedAt = now;
 
             await db.SaveChangesAsync(cancellationToken);
+            snapshot.MarkConsumed();
             _notifier.NotifyChanged();
             return restoredItem;
         }
@@ -729,11 +844,18 @@ public class TodoService
     public Task<int> ClearCompletedItemsAsync(
         int listId,
         CancellationToken cancellationToken = default) =>
-        ClearCompletedItemsAsync(listId, confirmedItemIds: null, cancellationToken);
+        ClearCompletedItemsAsync(listId, confirmedItemIds: null, expectedRestoreGeneration: null, cancellationToken);
+
+    public Task<int> ClearCompletedItemsAsync(
+        int listId,
+        IReadOnlyCollection<int>? confirmedItemIds,
+        CancellationToken cancellationToken = default) =>
+        ClearCompletedItemsAsync(listId, confirmedItemIds, expectedRestoreGeneration: null, cancellationToken);
 
     public async Task<int> ClearCompletedItemsAsync(
         int listId,
         IReadOnlyCollection<int>? confirmedItemIds,
+        long? expectedRestoreGeneration,
         CancellationToken cancellationToken = default)
     {
         if (confirmedItemIds != null && confirmedItemIds.Count == 0)
@@ -748,6 +870,8 @@ public class TodoService
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var list = await db.TodoLists
                 .Include(l => l.Items)
@@ -805,6 +929,15 @@ public class TodoService
         }
 
         throw new InvalidOperationException(ArchivedDuplicateListNameMessage);
+    }
+
+    private void EnsureRestoreGeneration(long? expectedRestoreGeneration)
+    {
+        if (expectedRestoreGeneration.HasValue &&
+            expectedRestoreGeneration.Value != _notifier.RestoreGeneration)
+        {
+            throw new InvalidOperationException(StaleRestoreGenerationMessage);
+        }
     }
 
     private static void EnsureListIsWritable(TodoList list)
