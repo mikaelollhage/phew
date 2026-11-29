@@ -568,6 +568,16 @@ Applikationsskalet i `MainLayout.razor`, `NavMenu.razor`, `app.css` och `cooking
 - **Navigeringslåda:** Samma `<NavMenu />` med full illustrerad logotyp (`148 px`, `112 px` på mycket liggande skärmar), bredd `min(280px, calc(100vw - 44px))`, skrollbar på korta liggande mobilskärmar, `180 ms` övergång som respekterar `prefers-reduced-motion`, stängningsknapp, bakgrundsdämpning, `Escape`-stängning, fokusfälla, `inert` på `.app-main` och skrollåsning utan att tappa skrollposition.
 - **PWA-systemfält:** `manifest.webmanifest`, `App.razor` och `cooking-helper.js` synkroniserar `meta[name="theme-color"]` neutralt (`#FFFFFF` i ljust läge, `#000000` i mörkt läge). Android WebAPK kan behålla tidigare `theme_color` i sitt installerade manifest tills WebAPK uppdateras eller PWA:n installeras om.
 
+### Resurssnål SignalR-återanslutning och PWA-livscykel (`PWA-RECONNECT-1`)
+
+För att ge en native-liknande mobilupplevelse utan bakgrundspolling eller onödig serverlast bygger återanslutningen i `reconnect-handler.js`, `MainLayout.razor`, `App.razor` och `app.css` på Blazors inbyggda SignalR-livscykel (`components-reconnect-state-changed` på `#components-reconnect-modal`):
+
+- **Kortare avbrott & återanslutning:** `show`/`retrying` använder en `400 ms` fördröjning innan bannern (`"Återansluter…"`) visas, så att korta nätverkshack återhämtar sig tyst. När bannern är synlig låses `.app-container` med `.phew-circuit-disconnected` för att förhindra klick på frånkopplade kontroller.
+- **Livscykelhändelser (`visibilitychange`, `pageshow`, `online`, `offline`):** En frisk anslutning (`connected`) återansluts eller laddas aldrig om bara för att appen blir synlig. När kretsen däremot är i `paused`, `failed` eller `rejected` återupptas återhämtningen först när dokumentet är synligt och online (via `Blazor.resumeCircuit()` eller `Blazor.reconnect()` med in-flight-spärr mot samtidiga anrop).
+- **Begränsade återförsök utan polling:** När Blazors inbyggda återförsök når `failed` körs en begränsad serie (`0 ms`, `2 s`, `5 s`, `10 s`) endast i förgrunden när enheten är online. Därefter stannar automatiken i `"Kunde inte återansluta."` med manuella knapparna `"Försök igen"` och `"Ladda om sidan"`. När dokumentet blir dolt eller offline avbryts väntande timers omedelbart.
+- **Utgången eller avvisad krets (`rejected`):** När servern startats om eller kretsen löpt ut kontrolleras klientsidans säkerhetsspärr och omladdningsbudget (max 2 automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Om allt är säkert laddas nuvarande URL (inklusive rutt och query-parametrar) om automatiskt (`"Återställer sessionen…"`).
+- **Skydd av osparade ändringar och aktiva lägen:** Automatisk omladdning blockeras helt på klientsidan (även med död krets) om `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]` (pågående sparning/import), `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller en öppen modal (`[role="dialog"][aria-modal="true"]`) finns i DOM:en. I dessa fall behålls manuell `"Ladda om sidan"`-knapp.
+
 ### Färgpalett
 ```css
 :root {

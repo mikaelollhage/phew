@@ -16,7 +16,9 @@
                 OnBeforeInternalNavigation="HandleBeforeInternalNavigation" />
 
 <!-- Header with Calendar Week, Date Interval & Week Navigation -->
-<div class="page-header weekly-menu-header">
+<div class="page-header weekly-menu-header"
+     data-phew-unsaved="@(hasUnsavedChanges ? "true" : null)"
+     data-phew-pending="@(isSaving ? "true" : null)">
     <div>
         <div class="weekly-menu-title-row">
             <h1 class="page-title">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</h1>

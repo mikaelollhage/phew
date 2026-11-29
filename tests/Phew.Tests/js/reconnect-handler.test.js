@@ -1,0 +1,504 @@
+'use strict';
+
+const assert = require('assert').strict;
+const path = require('path');
+
+const tests = [];
+function test(name, fn) {
+    tests.push({ name, fn });
+}
+async function runAllTests() {
+    let passed = 0;
+    for (const t of tests) {
+        await t.fn();
+        passed++;
+        console.log('PASS:', t.name);
+    }
+    console.log(`\nTotal: ${passed} passed, 0 failed`);
+}
+setImmediate(() => {
+    runAllTests().catch((err) => {
+        console.error('FAIL:', err);
+        process.exit(1);
+    });
+});
+
+const {
+    RETRY_DELAYS_MS,
+    createReconnectController
+} = require(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/reconnect-handler.js'));
+
+function createFakeTimerHarness(startMs = 1000) {
+    let currentMs = startMs;
+    let nextId = 1;
+    const timers = new Map();
+
+    return {
+        now: () => currentMs,
+        setTimeout: (fn, delay) => {
+            const id = nextId++;
+            timers.set(id, { fn, runAt: currentMs + (delay || 0) });
+            return id;
+        },
+        clearTimeout: (id) => {
+            timers.delete(id);
+        },
+        advanceBy: async (ms) => {
+            const target = currentMs + ms;
+            while (true) {
+                let earliestId = null;
+                let earliest = null;
+                for (const [id, entry] of timers.entries()) {
+                    if (entry.runAt <= target && (!earliest || entry.runAt < earliest.runAt)) {
+                        earliestId = id;
+                        earliest = entry;
+                    }
+                }
+                if (!earliest) {
+                    break;
+                }
+                timers.delete(earliestId);
+                currentMs = earliest.runAt;
+                await earliest.fn();
+            }
+            currentMs = target;
+        },
+        pendingCount: () => timers.size
+    };
+}
+
+function createFakeDom(options = {}) {
+    const attributes = {};
+    const textNodes = {
+        retrying: { textContent: 'Återansluter…' },
+        paused: { textContent: 'Återställer sessionen…' },
+        failed: { textContent: 'Kunde inte återansluta.' },
+        rejected: { textContent: 'Sessionen har upphört (servern kan ha startats om).' }
+    };
+    const retryBtn = {
+        style: { display: '' },
+        listeners: {},
+        addEventListener(type, fn) { this.listeners[type] = fn; },
+        removeEventListener(type, fn) { delete this.listeners[type]; }
+    };
+    const modal = {
+        listeners: {},
+        setAttribute(k, v) { attributes[k] = String(v); },
+        getAttribute(k) { return attributes[k] ?? null; },
+        addEventListener(type, fn) { this.listeners[type] = fn; },
+        removeEventListener(type, fn) { delete this.listeners[type]; },
+        querySelector(sel) {
+            if (sel === '[data-reconnect-action="retry"]') return retryBtn;
+            const match = sel.match(/^\[data-reconnect-text="([^"]+)"\]$/);
+            if (match) return textNodes[match[1]] || null;
+            return null;
+        }
+    };
+
+    const rootClasses = new Set();
+    const docListeners = {};
+    const winListeners = {};
+    const storageMap = new Map();
+
+    const selectors = new Map(options.selectors || []);
+    const dialogs = options.dialogs || [];
+
+    const documentObj = {
+        visibilityState: options.visibilityState || 'visible',
+        hidden: options.visibilityState === 'hidden',
+        documentElement: {
+            classList: {
+                add: (c) => rootClasses.add(c),
+                remove: (c) => rootClasses.delete(c),
+                contains: (c) => rootClasses.has(c)
+            }
+        },
+        getElementById(id) {
+            if (id === 'components-reconnect-modal') return modal;
+            if (id === 'settings-new-member-input') return options.newMemberInput || null;
+            return null;
+        },
+        querySelector(sel) {
+            return selectors.get(sel) || null;
+        },
+        querySelectorAll(sel) {
+            if (sel === '[role="dialog"][aria-modal="true"]') return dialogs;
+            return [];
+        },
+        addEventListener(type, fn) { docListeners[type] = fn; },
+        removeEventListener(type, fn) { delete docListeners[type]; }
+    };
+
+    const windowObj = {
+        location: {
+            pathname: options.pathname || '/recept/42',
+            search: options.search || '?portioner=6',
+            reload: () => {}
+        },
+        addEventListener(type, fn) { winListeners[type] = fn; },
+        removeEventListener(type, fn) { delete winListeners[type]; }
+    };
+
+    const navigatorObj = {
+        onLine: options.onLine !== undefined ? options.onLine : true
+    };
+
+    const storageObj = {
+        getItem: (k) => storageMap.has(k) ? storageMap.get(k) : null,
+        setItem: (k, v) => storageMap.set(k, String(v)),
+        removeItem: (k) => storageMap.delete(k)
+    };
+
+    return {
+        modal,
+        attributes,
+        textNodes,
+        retryBtn,
+        rootClasses,
+        documentObj,
+        windowObj,
+        navigatorObj,
+        storageObj,
+        selectors,
+        dialogs
+    };
+}
+
+function fireState(controller, state) {
+    controller.handleReconnectStateChanged({ detail: { state } });
+}
+
+test('brief interruption (<400ms) recovers without showing banner or locking UI', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'show');
+    await timers.advanceBy(200);
+    assert.equal(dom.attributes['data-phew-reconnect-visible'], undefined);
+    assert.equal(dom.rootClasses.has('phew-circuit-disconnected'), false);
+
+    fireState(controller, 'hide');
+    await timers.advanceBy(500);
+    assert.equal(dom.attributes['data-phew-reconnect-visible'], 'false');
+    assert.equal(dom.rootClasses.has('phew-circuit-disconnected'), false);
+    assert.equal(controller.getSnapshot().circuitState, 'connected');
+    controller.dispose();
+});
+
+test('longer interruption shows Återansluter… then hides immediately on hide', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'show');
+    await timers.advanceBy(450);
+    assert.equal(dom.attributes['data-phew-reconnect-visible'], 'true');
+    assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'retrying');
+    assert.equal(dom.textNodes.retrying.textContent, 'Återansluter…');
+    assert.equal(dom.rootClasses.has('phew-circuit-disconnected'), true);
+
+    fireState(controller, 'hide');
+    assert.equal(dom.attributes['data-phew-reconnect-visible'], 'false');
+    assert.equal(dom.rootClasses.has('phew-circuit-disconnected'), false);
+    controller.dispose();
+});
+
+test('returning to foreground with healthy connection does not reconnect or reload', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    let reconnectCalls = 0;
+    let reloadCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: { reconnect: async () => { reconnectCalls++; return true; } },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now,
+        reloadFn: () => { reloadCalls++; }
+    });
+
+    dom.documentObj.visibilityState = 'hidden';
+    controller.handleVisibilityChange();
+    dom.documentObj.visibilityState = 'visible';
+    controller.handleVisibilityChange();
+    controller.handlePageShow({ persisted: true });
+
+    assert.equal(reconnectCalls, 0);
+    assert.equal(reloadCalls, 0);
+    controller.dispose();
+});
+
+test('paused circuit resumes via Blazor.resumeCircuit when visible', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom({ visibilityState: 'hidden' });
+    let resumeCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: { resumeCircuit: async () => { resumeCalls++; return true; } },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'paused');
+    assert.equal(resumeCalls, 0, 'Should not resume while document is hidden');
+
+    dom.documentObj.visibilityState = 'visible';
+    controller.handleVisibilityChange();
+    await Promise.resolve();
+
+    assert.equal(resumeCalls, 1);
+    assert.equal(controller.getSnapshot().circuitState, 'connected');
+    controller.dispose();
+});
+
+test('failed state uses bounded retries [0, 2000, 5000, 10000] then stops at manual fallback', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    let reconnectCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: { reconnect: async () => { reconnectCalls++; return false; } },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    assert.deepEqual(RETRY_DELAYS_MS, [0, 2000, 5000, 10000]);
+
+    fireState(controller, 'failed');
+    await timers.advanceBy(0);
+    assert.equal(reconnectCalls, 1);
+
+    await timers.advanceBy(2000);
+    assert.equal(reconnectCalls, 2);
+
+    await timers.advanceBy(5000);
+    assert.equal(reconnectCalls, 3);
+
+    await timers.advanceBy(10000);
+    assert.equal(reconnectCalls, 4);
+
+    // No more automatic retries after bounded schedule
+    await timers.advanceBy(30000);
+    assert.equal(reconnectCalls, 4);
+    assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'failed');
+    assert.equal(dom.textNodes.failed.textContent, 'Kunde inte återansluta.');
+    controller.dispose();
+});
+
+test('hidden document cancels pending retry timer and resumes on visibilitychange', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    let reconnectCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: { reconnect: async () => { reconnectCalls++; return false; } },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'failed');
+    await timers.advanceBy(0);
+    assert.equal(reconnectCalls, 1);
+    assert.equal(controller.getSnapshot().hasRetryTimer, true);
+
+    dom.documentObj.visibilityState = 'hidden';
+    controller.handleVisibilityChange();
+    assert.equal(controller.getSnapshot().hasRetryTimer, false);
+
+    await timers.advanceBy(20000);
+    assert.equal(reconnectCalls, 1, 'No retries while hidden');
+
+    dom.documentObj.visibilityState = 'visible';
+    controller.handleVisibilityChange();
+    await Promise.resolve();
+    assert.equal(reconnectCalls, 2);
+    controller.dispose();
+});
+
+test('offline state shows Väntar på nätverksanslutning… and online triggers recovery', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom({ onLine: false });
+    let reconnectCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {
+            reconnect: async () => {
+                reconnectCalls++;
+                return true;
+            }
+        },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'failed');
+    assert.equal(dom.textNodes.failed.textContent, 'Väntar på nätverksanslutning…');
+    assert.equal(controller.getSnapshot().hasRetryTimer, false);
+
+    dom.navigatorObj.onLine = true;
+    controller.handleOnline();
+    await Promise.resolve();
+    assert.equal(reconnectCalls, 1);
+    assert.equal(controller.getSnapshot().circuitState, 'connected');
+    controller.dispose();
+});
+
+test('concurrent visibilitychange and online events do not run duplicate recovery attempts', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    let resolveReconnect;
+    let reconnectCalls = 0;
+    const controller = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {
+            reconnect: () => new Promise((resolve) => {
+                reconnectCalls++;
+                resolveReconnect = resolve;
+            })
+        },
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now
+    });
+
+    fireState(controller, 'failed');
+    await timers.advanceBy(0);
+    assert.equal(reconnectCalls, 1);
+
+    controller.handleVisibilityChange();
+    controller.handleOnline();
+    controller.handlePageShow({ persisted: true });
+    assert.equal(reconnectCalls, 1, 'In-flight guard blocks concurrent recovery calls');
+
+    resolveReconnect(true);
+    await Promise.resolve();
+    assert.equal(controller.getSnapshot().circuitState, 'connected');
+    controller.dispose();
+});
+
+test('rejected circuit reloads automatically when safe and enforces reload-loop guard', () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom();
+    let reloadCalls = 0;
+
+    const controller1 = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now,
+        reloadFn: () => { reloadCalls++; }
+    });
+    fireState(controller1, 'rejected');
+    assert.equal(reloadCalls, 1);
+    controller1.dispose();
+
+    const controller2 = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now,
+        reloadFn: () => { reloadCalls++; }
+    });
+    fireState(controller2, 'rejected');
+    assert.equal(reloadCalls, 2);
+    controller2.dispose();
+
+    // 3rd reload within 30s window must be blocked to prevent infinite loop
+    const controller3 = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now,
+        reloadFn: () => { reloadCalls++; }
+    });
+    fireState(controller3, 'rejected');
+    assert.equal(reloadCalls, 2, 'Reload loop guard stops 3rd reload');
+    assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'rejected');
+    assert.equal(dom.textNodes.rejected.textContent, 'Kunde inte återansluta.');
+    controller3.dispose();
+});
+
+test('rejected circuit blocks auto-reload for unsaved changes, cooking mode, pending ops, and open dialogs', () => {
+    const cases = [
+        { name: 'unsaved marker', selectors: [['[data-phew-unsaved="true"]', {}]] },
+        { name: 'pending marker', selectors: [['[data-phew-pending="true"]', {}]] },
+        { name: 'cooking mode active', selectors: [['[data-phew-cooking-active="true"]', {}]] },
+        { name: 'open modal dialog', dialogs: [{ id: 'calendar-modal' }] },
+        { name: 'new family member input', newMemberInput: { value: 'Kalle' } }
+    ];
+
+    for (const c of cases) {
+        const timers = createFakeTimerHarness();
+        const dom = createFakeDom(c);
+        let reloadCalls = 0;
+        const controller = createReconnectController({
+            windowObj: dom.windowObj,
+            documentObj: dom.documentObj,
+            navigatorObj: dom.navigatorObj,
+            storageObj: dom.storageObj,
+            blazorObj: {},
+            setTimeoutFn: timers.setTimeout,
+            clearTimeoutFn: timers.clearTimeout,
+            nowFn: timers.now,
+            reloadFn: () => { reloadCalls++; }
+        });
+
+        fireState(controller, 'rejected');
+        assert.equal(reloadCalls, 0, `Auto-reload should be blocked for ${c.name}`);
+        assert.equal(dom.attributes['data-phew-reconnect-ui-state'], 'rejected');
+        controller.dispose();
+    }
+});

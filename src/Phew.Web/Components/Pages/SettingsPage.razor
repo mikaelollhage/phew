@@ -125,7 +125,10 @@
             </div>
         </section>
 
-        <section class="detail-card settings-card settings-family-card" aria-label="Familjemedlemmar">
+        <section class="detail-card settings-card settings-family-card"
+                 aria-label="Familjemedlemmar"
+                 data-phew-unsaved="@(editingMemberId != null ? "true" : null)"
+                 data-phew-pending="@(isBusy ? "true" : null)">
             <div class="settings-card-header">
                 <h2 class="detail-card-title">👥 Familjemedlemmar (@activeMembers.Count)</h2>
             </div>

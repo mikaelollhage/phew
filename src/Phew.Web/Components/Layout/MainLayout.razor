@@ -81,15 +81,23 @@
 
 <div id="components-reconnect-modal" class="rb-reconnect-modal" role="status" aria-live="polite" data-nosnippet>
     <div class="rb-reconnect-msg rb-reconnect-retrying">
-        <span>⚠ Anslutningen till servern bröts – återansluter...</span>
+        <span class="rb-reconnect-text" data-reconnect-text="retrying">Återansluter…</span>
+    </div>
+    <div class="rb-reconnect-msg rb-reconnect-paused">
+        <span class="rb-reconnect-text" data-reconnect-text="paused">Återställer sessionen…</span>
     </div>
     <div class="rb-reconnect-msg rb-reconnect-failed">
-        <span>✕ Kunde inte återansluta automatiskt.</span>
-        <button type="button" class="btn-secondary-custom rb-reconnect-btn" onclick="location.reload()">Ladda om sidan</button>
+        <span class="rb-reconnect-text" data-reconnect-text="failed">Kunde inte återansluta.</span>
+        <div class="rb-reconnect-actions">
+            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="retry">Försök igen</button>
+            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
+        </div>
     </div>
     <div class="rb-reconnect-msg rb-reconnect-rejected">
-        <span>✕ Sessionen har upphört (servern kan ha startats om).</span>
-        <button type="button" class="btn-secondary-custom rb-reconnect-btn" onclick="location.reload()">Ladda om sidan</button>
+        <span class="rb-reconnect-text" data-reconnect-text="rejected">Sessionen har upphört (servern kan ha startats om).</span>
+        <div class="rb-reconnect-actions">
+            <button type="button" class="btn-secondary-custom rb-reconnect-btn" data-reconnect-action="reload" onclick="location.reload()">Ladda om sidan</button>
+        </div>
     </div>
 </div>
 
@@ -134,6 +142,7 @@
             try
             {
                 isMobileNavMode = await JSRuntime.InvokeAsync<bool>("phew.registerNavDrawerListener", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phewReconnect.init");
                 StateHasChanged();
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)

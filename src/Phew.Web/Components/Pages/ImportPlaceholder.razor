@@ -22,7 +22,7 @@
 
 <ContextualFeedback State="discardFeedback" Floating="true" CssClass="import-discard-feedback" />
 
-<div class="form-section">
+<div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
     <h2 class="form-section-title">1. Ange receptets webbadress (URL)</h2>
     <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
         <div style="flex: 1; min-width: 280px;">
@@ -221,7 +221,9 @@
 
 @if (draft != null)
 {
-    <div style="margin-bottom: 24px; padding: 18px 24px; border-radius: var(--rb-radius-lg); background-color: var(--rb-accent-gold-subtle); border: 1px solid var(--rb-accent-gold); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+    <div data-phew-unsaved="true"
+         data-phew-pending="@(isSaving ? "true" : null)"
+         style="margin-bottom: 24px; padding: 18px 24px; border-radius: var(--rb-radius-lg); background-color: var(--rb-accent-gold-subtle); border: 1px solid var(--rb-accent-gold); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
         <div>
             <div style="font-weight: 700; font-size: 16px; color: var(--rb-accent-gold);">
                 👁️ Förhandsgranskning — Väntar på ditt godkännande
@@ -271,7 +273,7 @@
     </div>
 
     <div style="display: flex; flex-direction: column; gap: 24px;">
-        <div class="form-section">
+        <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
             <h3 class="form-section-title">Grunduppgifter</h3>
             <RecipeBasicInfoFields Recipe="draft"
                                    IdPrefix="import"
@@ -279,7 +281,7 @@
                                    OnValidationStateChanged="HandleValidationStateChanged" />
         </div>
 
-        <div class="form-section">
+        <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
             <h3 class="form-section-title">Receptbild</h3>
 
             @if (!string.IsNullOrWhiteSpace(imageFetchNotice))
@@ -358,7 +360,7 @@
                                  AddButtonText="+ Lägg till steg"
                                  ShowAddIcon="false" />
 
-        <div class="form-section">
+        <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
             <h3 class="form-section-title">Egna anteckningar</h3>
             <FluentTextArea @bind-Value="draft.Notes" Placeholder="Lägg till egna kommentarer..." Style="width: 100%;" Rows="2" />
         </div>

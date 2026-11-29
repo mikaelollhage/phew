@@ -43,7 +43,9 @@ else
         <ContextualFeedback State="saveFeedback" CssClass="recipe-save-feedback recipe-save-feedback-top" />
     }
 
-    <div class="recipe-edit-sections">
+    <div class="recipe-edit-sections"
+         data-phew-dirty-on-input="recipe-edit"
+         data-phew-pending="@(isSaving || isUploadingImage ? "true" : null)">
         <div class="form-section">
             <h2 class="form-section-title">Grunduppgifter</h2>
             <RecipeBasicInfoFields Recipe="model"

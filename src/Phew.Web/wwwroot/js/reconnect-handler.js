@@ -1,0 +1,660 @@
+(function (globalScope) {
+    'use strict';
+
+    const RETRY_DELAYS_MS = [0, 2000, 5000, 10000];
+    const BANNER_GRACE_MS = 400;
+    const RELOAD_HISTORY_KEY = 'phew.reconnect.reloadHistory';
+    const RELOAD_WINDOW_MS = 30000;
+    const MAX_RELOADS_IN_WINDOW = 2;
+    const STABLE_CONNECTION_CLEAR_MS = 5000;
+
+    function createReconnectController(customDeps) {
+        const deps = Object.assign({
+            windowObj: typeof window !== 'undefined' ? window : null,
+            documentObj: typeof document !== 'undefined' ? document : null,
+            navigatorObj: typeof navigator !== 'undefined' ? navigator : null,
+            storageObj: typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+            blazorObj: typeof Blazor !== 'undefined' ? Blazor : null,
+            setTimeoutFn: setTimeout,
+            clearTimeoutFn: clearTimeout,
+            nowFn: function () { return Date.now(); },
+            reloadFn: null
+        }, customDeps || {});
+
+        const win = deps.windowObj;
+        const doc = deps.documentObj;
+        const nav = deps.navigatorObj;
+        const storage = deps.storageObj;
+        const setTimer = deps.setTimeoutFn;
+        const clearTimer = deps.clearTimeoutFn;
+        const now = deps.nowFn;
+
+        let circuitState = 'connected'; // 'connected' | 'reconnecting' | 'paused' | 'failed' | 'rejected' | 'reloading'
+        let retryIndex = 0;
+        let retryTimerId = null;
+        let bannerGraceTimerId = null;
+        let stabilityTimerId = null;
+        let inFlightRecovery = false;
+        let dirtyByInput = false;
+        let disposed = false;
+
+        function getBlazor() {
+            if (deps.blazorObj) {
+                return deps.blazorObj;
+            }
+            if (win && win.Blazor) {
+                return win.Blazor;
+            }
+            if (typeof Blazor !== 'undefined') {
+                return Blazor;
+            }
+            return null;
+        }
+
+        function isHidden() {
+            if (!doc) {
+                return false;
+            }
+            if (typeof doc.visibilityState === 'string') {
+                return doc.visibilityState === 'hidden';
+            }
+            return Boolean(doc.hidden);
+        }
+
+        function isOnline() {
+            if (!nav || typeof nav.onLine !== 'boolean') {
+                return true;
+            }
+            return nav.onLine;
+        }
+
+        function getModal() {
+            return doc ? doc.getElementById('components-reconnect-modal') : null;
+        }
+
+        function getCurrentUrlKey() {
+            if (!win || !win.location) {
+                return '/';
+            }
+            return (win.location.pathname || '/') + (win.location.search || '');
+        }
+
+        function performReload() {
+            if (typeof deps.reloadFn === 'function') {
+                deps.reloadFn();
+                return;
+            }
+            if (win && win.location && typeof win.location.reload === 'function') {
+                win.location.reload();
+            }
+        }
+
+        function clearRetryTimer() {
+            if (retryTimerId !== null) {
+                clearTimer(retryTimerId);
+                retryTimerId = null;
+            }
+        }
+
+        function clearBannerGraceTimer() {
+            if (bannerGraceTimerId !== null) {
+                clearTimer(bannerGraceTimerId);
+                bannerGraceTimerId = null;
+            }
+        }
+
+        function clearStabilityTimer() {
+            if (stabilityTimerId !== null) {
+                clearTimer(stabilityTimerId);
+                stabilityTimerId = null;
+            }
+        }
+
+        function clearReloadHistory() {
+            if (!storage) {
+                return;
+            }
+            try {
+                storage.removeItem(RELOAD_HISTORY_KEY);
+            } catch (_) {
+                // Ignore storage errors in restricted contexts
+            }
+        }
+
+        function scheduleStabilityCleanup() {
+            clearStabilityTimer();
+            stabilityTimerId = setTimer(function () {
+                stabilityTimerId = null;
+                if (circuitState === 'connected') {
+                    clearReloadHistory();
+                }
+            }, STABLE_CONNECTION_CLEAR_MS);
+        }
+
+        function canConsumeAutoReloadBudget() {
+            if (!storage) {
+                return true;
+            }
+            const currentUrl = getCurrentUrlKey();
+            const ts = now();
+            let history = [];
+            try {
+                const raw = storage.getItem(RELOAD_HISTORY_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) {
+                        history = parsed.filter(function (entry) {
+                            return entry &&
+                                typeof entry.url === 'string' &&
+                                typeof entry.ts === 'number' &&
+                                (ts - entry.ts) >= 0 &&
+                                (ts - entry.ts) <= RELOAD_WINDOW_MS;
+                        });
+                    }
+                }
+            } catch (_) {
+                history = [];
+            }
+
+            const recentForUrl = history.filter(function (entry) {
+                return entry.url === currentUrl;
+            });
+
+            if (recentForUrl.length >= MAX_RELOADS_IN_WINDOW) {
+                return false;
+            }
+
+            history.push({ url: currentUrl, ts: ts });
+            try {
+                storage.setItem(RELOAD_HISTORY_KEY, JSON.stringify(history));
+            } catch (_) {
+                // Ignore storage quota errors
+            }
+            return true;
+        }
+
+        function hasOpenBlockingDialog() {
+            if (!doc || typeof doc.querySelectorAll !== 'function') {
+                return false;
+            }
+            const dialogs = doc.querySelectorAll('[role="dialog"][aria-modal="true"]');
+            for (let i = 0; i < dialogs.length; i++) {
+                const el = dialogs[i];
+                if (el.id === 'app-navigation-drawer' || el.id === 'components-reconnect-modal') {
+                    continue;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        function getReloadSafetyResult() {
+            if (!doc) {
+                return { safe: true, reason: null };
+            }
+
+            if (typeof doc.querySelector === 'function') {
+                if (doc.querySelector('[data-phew-unsaved="true"]')) {
+                    return { safe: false, reason: 'unsaved' };
+                }
+                if (doc.querySelector('[data-phew-pending="true"]')) {
+                    return { safe: false, reason: 'pending' };
+                }
+                if (doc.querySelector('[data-phew-cooking-active="true"]')) {
+                    return { safe: false, reason: 'cooking' };
+                }
+                if (dirtyByInput && doc.querySelector('[data-phew-dirty-on-input]')) {
+                    return { safe: false, reason: 'unsaved' };
+                }
+                const newMemberInput = doc.getElementById('settings-new-member-input');
+                if (newMemberInput && typeof newMemberInput.value === 'string' && newMemberInput.value.trim().length > 0) {
+                    return { safe: false, reason: 'unsaved' };
+                }
+            }
+
+            if (hasOpenBlockingDialog()) {
+                return { safe: false, reason: 'dialog' };
+            }
+
+            return { safe: true, reason: null };
+        }
+
+        function setDisconnectedInteractionLock(locked) {
+            if (!doc || !doc.documentElement || !doc.documentElement.classList) {
+                return;
+            }
+            if (locked) {
+                doc.documentElement.classList.add('phew-circuit-disconnected');
+            } else {
+                doc.documentElement.classList.remove('phew-circuit-disconnected');
+            }
+        }
+
+        function updateBannerUi(visible, uiState, messageOverride, showRetryButton) {
+            const modal = getModal();
+            if (!modal) {
+                return;
+            }
+
+            modal.setAttribute('data-phew-reconnect-managed', 'true');
+            modal.setAttribute('data-phew-reconnect-visible', visible ? 'true' : 'false');
+            modal.setAttribute('data-phew-reconnect-ui-state', uiState || 'connected');
+
+            if (typeof modal.querySelector === 'function') {
+                if (uiState && messageOverride) {
+                    const textEl = modal.querySelector('[data-reconnect-text="' + uiState + '"]');
+                    if (textEl) {
+                        textEl.textContent = messageOverride;
+                    }
+                }
+                const retryBtn = modal.querySelector('[data-reconnect-action="retry"]');
+                if (retryBtn) {
+                    retryBtn.style.display = showRetryButton === false ? 'none' : '';
+                }
+            }
+
+            setDisconnectedInteractionLock(Boolean(visible));
+        }
+
+        function hideBanner() {
+            clearBannerGraceTimer();
+            updateBannerUi(false, 'connected', null, true);
+        }
+
+        function showRetryingBannerWithGrace() {
+            clearBannerGraceTimer();
+            bannerGraceTimerId = setTimer(function () {
+                bannerGraceTimerId = null;
+                if (circuitState === 'reconnecting') {
+                    updateBannerUi(true, 'retrying', 'Återansluter…', true);
+                }
+            }, BANNER_GRACE_MS);
+        }
+
+        async function attemptRecovery(source) {
+            if (disposed || inFlightRecovery) {
+                return false;
+            }
+
+            if (circuitState === 'connected' || circuitState === 'reloading') {
+                return false;
+            }
+
+            if (isHidden()) {
+                return false;
+            }
+
+            if (circuitState === 'rejected') {
+                handleRejectedState();
+                return false;
+            }
+
+            if (!isOnline()) {
+                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                return false;
+            }
+
+            const blazor = getBlazor();
+            if (!blazor) {
+                return false;
+            }
+
+            inFlightRecovery = true;
+            try {
+                if (circuitState === 'paused' && typeof blazor.resumeCircuit === 'function') {
+                    updateBannerUi(true, 'paused', 'Återställer sessionen…', false);
+                    const resumed = await blazor.resumeCircuit();
+                    if (resumed) {
+                        handleConnectedState();
+                        return true;
+                    }
+                    // If resumeCircuit returned false without firing rejected, fall through to reconnect/rejected handling
+                }
+
+                if (typeof blazor.reconnect === 'function') {
+                    if (circuitState === 'failed') {
+                        updateBannerUi(true, 'retrying', 'Återansluter…', true);
+                    }
+                    const reconnected = await blazor.reconnect();
+                    if (reconnected) {
+                        handleConnectedState();
+                        return true;
+                    }
+                }
+            } catch (_) {
+                // Handled by subsequent state transition or retry schedule
+            } finally {
+                inFlightRecovery = false;
+            }
+
+            if (circuitState === 'failed') {
+                scheduleNextFailedRetry();
+            }
+            return false;
+        }
+
+        function scheduleNextFailedRetry() {
+            clearRetryTimer();
+
+            if (disposed || circuitState !== 'failed') {
+                return;
+            }
+
+            if (!isOnline()) {
+                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                return;
+            }
+
+            if (isHidden()) {
+                return;
+            }
+
+            if (retryIndex >= RETRY_DELAYS_MS.length) {
+                updateBannerUi(true, 'failed', 'Kunde inte återansluta.', true);
+                return;
+            }
+
+            const delayMs = RETRY_DELAYS_MS[retryIndex];
+            retryIndex += 1;
+            updateBannerUi(true, 'retrying', 'Återansluter…', true);
+
+            retryTimerId = setTimer(function () {
+                retryTimerId = null;
+                attemptRecovery('retry-timer');
+            }, delayMs);
+        }
+
+        function handleConnectedState() {
+            circuitState = 'connected';
+            retryIndex = 0;
+            inFlightRecovery = false;
+            clearRetryTimer();
+            hideBanner();
+            clearReloadHistory();
+        }
+
+        function handleRejectedState() {
+            circuitState = 'rejected';
+            clearRetryTimer();
+            clearBannerGraceTimer();
+
+            if (isHidden()) {
+                return;
+            }
+
+            const safety = getReloadSafetyResult();
+            if (!safety.safe) {
+                const blockedMsg = safety.reason === 'cooking'
+                    ? 'Sessionen har upphört. Ladda om sidan manuellt för att fortsätta matlagningen.'
+                    : 'Sessionen har upphört. Osparade ändringar hindrar automatisk omladdning.';
+                updateBannerUi(true, 'rejected', blockedMsg, false);
+                return;
+            }
+
+            if (!canConsumeAutoReloadBudget()) {
+                updateBannerUi(true, 'rejected', 'Kunde inte återansluta.', false);
+                return;
+            }
+
+            circuitState = 'reloading';
+            updateBannerUi(true, 'paused', 'Återställer sessionen…', false);
+            performReload();
+        }
+
+        function handleReconnectStateChanged(event) {
+            const state = event && event.detail ? event.detail.state : null;
+            if (!state) {
+                return;
+            }
+
+            switch (state) {
+                case 'show':
+                case 'retrying':
+                    circuitState = 'reconnecting';
+                    clearRetryTimer();
+                    showRetryingBannerWithGrace();
+                    break;
+
+                case 'paused':
+                    circuitState = 'paused';
+                    clearRetryTimer();
+                    clearBannerGraceTimer();
+                    if (!isHidden()) {
+                        attemptRecovery('paused');
+                    }
+                    break;
+
+                case 'hide':
+                    handleConnectedState();
+                    break;
+
+                case 'failed':
+                    circuitState = 'failed';
+                    clearBannerGraceTimer();
+                    scheduleNextFailedRetry();
+                    break;
+
+                case 'rejected':
+                    handleRejectedState();
+                    break;
+            }
+        }
+
+        function handleVisibilityChange() {
+            if (isHidden()) {
+                clearRetryTimer();
+                return;
+            }
+
+            if (circuitState === 'connected' || circuitState === 'reloading') {
+                return;
+            }
+
+            if (circuitState === 'rejected') {
+                handleRejectedState();
+                return;
+            }
+
+            if (circuitState === 'paused' || circuitState === 'failed') {
+                if (isOnline()) {
+                    retryIndex = 0;
+                    attemptRecovery('visibilitychange');
+                } else {
+                    updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+                }
+            }
+        }
+
+        function handlePageShow(event) {
+            if (isHidden() || circuitState === 'connected' || circuitState === 'reloading') {
+                return;
+            }
+
+            if (event && event.persisted) {
+                if (circuitState === 'rejected') {
+                    handleRejectedState();
+                    return;
+                }
+                if (circuitState === 'paused' || circuitState === 'failed') {
+                    retryIndex = 0;
+                    attemptRecovery('pageshow');
+                }
+            }
+        }
+
+        function handleOnline() {
+            if (circuitState === 'connected' || circuitState === 'reloading') {
+                return;
+            }
+
+            if (circuitState === 'rejected') {
+                if (!isHidden()) {
+                    handleRejectedState();
+                }
+                return;
+            }
+
+            if (circuitState === 'failed' || circuitState === 'paused') {
+                retryIndex = 0;
+                if (!isHidden()) {
+                    attemptRecovery('online');
+                }
+            }
+        }
+
+        function handleOffline() {
+            clearRetryTimer();
+            if (circuitState === 'failed' || circuitState === 'reconnecting') {
+                clearBannerGraceTimer();
+                updateBannerUi(true, 'failed', 'Väntar på nätverksanslutning…', true);
+            }
+        }
+
+        function handleDocumentInput(event) {
+            const target = event && event.target;
+            if (!target || typeof target.closest !== 'function') {
+                return;
+            }
+            if (target.closest('[data-phew-dirty-on-input]')) {
+                dirtyByInput = true;
+            }
+        }
+
+        function handleClearDirty() {
+            dirtyByInput = false;
+        }
+
+        function handleManualRetryClick() {
+            if (circuitState === 'rejected') {
+                performReload();
+                return;
+            }
+            retryIndex = 0;
+            attemptRecovery('manual-retry');
+        }
+
+        const modalEl = getModal();
+        const retryBtnEl = modalEl && typeof modalEl.querySelector === 'function'
+            ? modalEl.querySelector('[data-reconnect-action="retry"]')
+            : null;
+
+        if (modalEl && typeof modalEl.addEventListener === 'function') {
+            modalEl.addEventListener('components-reconnect-state-changed', handleReconnectStateChanged);
+            modalEl.setAttribute('data-phew-reconnect-managed', 'true');
+        }
+        if (retryBtnEl && typeof retryBtnEl.addEventListener === 'function') {
+            retryBtnEl.addEventListener('click', handleManualRetryClick);
+        }
+        if (doc && typeof doc.addEventListener === 'function') {
+            doc.addEventListener('visibilitychange', handleVisibilityChange);
+            doc.addEventListener('input', handleDocumentInput, true);
+            doc.addEventListener('change', handleDocumentInput, true);
+            doc.addEventListener('phew:clear-dirty', handleClearDirty);
+        }
+        if (win && typeof win.addEventListener === 'function') {
+            win.addEventListener('pageshow', handlePageShow);
+            win.addEventListener('online', handleOnline);
+            win.addEventListener('offline', handleOffline);
+        }
+
+        scheduleStabilityCleanup();
+
+        return {
+            handleReconnectStateChanged: handleReconnectStateChanged,
+            handleVisibilityChange: handleVisibilityChange,
+            handlePageShow: handlePageShow,
+            handleOnline: handleOnline,
+            handleOffline: handleOffline,
+            handleManualRetryClick: handleManualRetryClick,
+            getReloadSafetyResult: getReloadSafetyResult,
+            getModalElement: function () { return modalEl; },
+            setDirtyByInput: function (value) { dirtyByInput = Boolean(value); },
+            getSnapshot: function () {
+                return {
+                    circuitState: circuitState,
+                    retryIndex: retryIndex,
+                    inFlightRecovery: inFlightRecovery,
+                    hasRetryTimer: retryTimerId !== null,
+                    hasBannerGraceTimer: bannerGraceTimerId !== null,
+                    dirtyByInput: dirtyByInput
+                };
+            },
+            dispose: function () {
+                disposed = true;
+                clearRetryTimer();
+                clearBannerGraceTimer();
+                clearStabilityTimer();
+                setDisconnectedInteractionLock(false);
+
+                if (modalEl && typeof modalEl.removeEventListener === 'function') {
+                    modalEl.removeEventListener('components-reconnect-state-changed', handleReconnectStateChanged);
+                }
+                if (retryBtnEl && typeof retryBtnEl.removeEventListener === 'function') {
+                    retryBtnEl.removeEventListener('click', handleManualRetryClick);
+                }
+                if (doc && typeof doc.removeEventListener === 'function') {
+                    doc.removeEventListener('visibilitychange', handleVisibilityChange);
+                    doc.removeEventListener('input', handleDocumentInput, true);
+                    doc.removeEventListener('change', handleDocumentInput, true);
+                    doc.removeEventListener('phew:clear-dirty', handleClearDirty);
+                }
+                if (win && typeof win.removeEventListener === 'function') {
+                    win.removeEventListener('pageshow', handlePageShow);
+                    win.removeEventListener('online', handleOnline);
+                    win.removeEventListener('offline', handleOffline);
+                }
+            }
+        };
+    }
+
+    let activeController = null;
+
+    function initBrowserController() {
+        if (typeof document === 'undefined') {
+            return null;
+        }
+        const currentModal = document.getElementById('components-reconnect-modal');
+        if (!currentModal) {
+            return null;
+        }
+        if (activeController) {
+            if (activeController.getModalElement && activeController.getModalElement() === currentModal) {
+                return activeController;
+            }
+            activeController.dispose();
+            activeController = null;
+        }
+        activeController = createReconnectController();
+        return activeController;
+    }
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initBrowserController);
+        } else {
+            initBrowserController();
+        }
+    }
+
+    if (globalScope) {
+        globalScope.phewReconnect = {
+            RETRY_DELAYS_MS: RETRY_DELAYS_MS.slice(),
+            BANNER_GRACE_MS: BANNER_GRACE_MS,
+            RELOAD_WINDOW_MS: RELOAD_WINDOW_MS,
+            MAX_RELOADS_IN_WINDOW: MAX_RELOADS_IN_WINDOW,
+            createController: createReconnectController,
+            init: initBrowserController,
+            getController: function () { return activeController; }
+        };
+    }
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = {
+            RETRY_DELAYS_MS: RETRY_DELAYS_MS.slice(),
+            BANNER_GRACE_MS: BANNER_GRACE_MS,
+            RELOAD_WINDOW_MS: RELOAD_WINDOW_MS,
+            MAX_RELOADS_IN_WINDOW: MAX_RELOADS_IN_WINDOW,
+            createReconnectController: createReconnectController
+        };
+    }
+})(typeof window !== 'undefined' ? window : globalThis);

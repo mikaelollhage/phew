@@ -12,6 +12,7 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   Funktionalitet före kosmetiska förbättringar. Mobile-first, ljust och mörkt tema.
 -   Inga orelaterade ändringar eller automatisk deploy i utvecklingsuppdrag.
 -   Uppdatera denna fil när en uppgift påbörjas, avslutas eller ändrar omfattning.
+-   Prototype First: Större UI-ändringar ska föregås av en interaktiv klickbar prototyp och godkännande av ägaren innan produktionsimplementation. Mindre buggfixar och isolerade funktionella ändringar kräver ingen prototyp.
 -   TODO-UX-1 tas sist bland de aktiva UI-projekten.
 
 ## Fas 0 --- Namnbyte och produktionsövergång
@@ -58,6 +59,14 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 -   [ ] Planera REST-integration för att-göra-listor med Jarvis.
 -   API-kontrakt, autentisering och omfattning behöver fastställas innan implementation.
+
+### PWA-RECONNECT-1 --- Resurssnål automatisk återanslutning
+
+-   [x] Implementerad och verifierad lokalt (`reconnect-handler.js`, `MainLayout.razor`, `App.razor`, `app.css` samt klientsidesmarkörer i `WeeklyMenuPage`, `RecipeEdit`, `ImportPlaceholder`, `CookingMode` och `SettingsPage`; fysisk Android/iOS PWA-verifiering återstår för ägaren).
+-   **Återhämtningsstrategi:** Lyssnar på Blazors inbyggda `components-reconnect-state-changed` på `#components-reconnect-modal`, använder `400 ms` fördröjning innan `"Återansluter…"` visas, återupptar via `Blazor.resumeCircuit()` / `Blazor.reconnect()` vid `visibilitychange`, `pageshow` (`persisted`) och `online`, samt laddar automatiskt om aktuell URL vid `rejected` när det är säkert.
+-   **Resurseffektivitet:** Ingen bakgrundspolling, ingen extra WebSocket, ingen Wake Lock för anslutningen, oförändrad serverretention (`3 min`), timers avbryts när dokumentet blir dolt eller offline, in-flight-spärr mot samtidiga återhämtningsanrop och begränsad förgrundsserie (`0 ms`, `2 s`, `5 s`, `10 s`) innan manuell `"Försök igen"` / `"Ladda om sidan"`.
+-   **Omladdningssäkerhet & begränsningar:** Omladdningsloop-spärr (`max 2` automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Automatisk omladdning blockeras helt på klientsidan vid `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]`, `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller öppen modal (`[role="dialog"][aria-modal="true"]`); dessa fall behåller manuell `"Ladda om sidan"`-knapp och påbörjade skrivningar spelas aldrig upp automatiskt.
+-   **Verifiering:** `10` JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), `3` bUnit-tester (`ReconnectBannerAndSafetyTests`), simulerad livscykelverifiering i headless Edge mot körande `Phew.Web` (inklusive `/recept?sort=name`-bevarande, osynlig kort störning `<400 ms`, låsning av frånkopplat UI och blockering vid osparad ändring) samt full Release-testsvit (`dotnet test Phew.sln -c Release`). Fysisk Android/iOS PWA-verifiering (bakgrundsväxling, serveromstart, nätverksbortfall) återstår för ägaren.
 
 ## Fas 2 --- Mindre UX-förbättringar
 
@@ -134,6 +143,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `PWA-RECONNECT-1` implementerad (`reconnect-handler.js`, `MainLayout.razor`, `App.razor`, `app.css` och klientsidesmarkörer för osparade ändringar/matlagningsläge) samt dokumenterad i `ARCHITECTURE.md` och `BACKLOG.md` (inklusive arbetsprincipen *Prototype First*). Verifierad med JS-enhetstester, bUnit, simulerad headless Edge-verifiering och full Release-testsvit; fysisk Android/iOS PWA-verifiering återstår för ägaren.
 -   2026-11-25: `SHOP-IMPORT-3.1` implementerad (`ShoppingListAggregator.FormatTotalForDisplay` och `ShoppingListService.TrySimulateMergedTotal` visar överlappningssummor i befintlig enhet när de kan representeras exakt inom två decimaler med svensk decimalformatering, t.ex. `4,1 l` i stället för `41 dl`).
 -   2026-11-25: `SHOP-IMPORT-3` slutförd med reducerad omfattning (selektiv statusvisning för befintliga varor och veckomenystatus i `ShoppingImportPreviewRow.razor`, temastöd/radbrytning i `app.css` samt bUnit-tester; befintlig backendlogik bevarad och dokumenterad, upprepad receptimport tillåten utan bidragsspårning).
 -   2026-11-25: `UX-NAV-1.1` implementerad (horisontellt centrerad kompakt varumärkesgrupp i `.app-mobile-header` med balanserad trekolumnsgrid utan överlappning ned till `320 px`).

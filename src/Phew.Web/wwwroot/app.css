@@ -5354,9 +5354,12 @@ body.shopping-touch-reordering * {
   box-shadow: var(--rb-shadow);
 }
 
-.rb-reconnect-modal.components-reconnect-show,
-.rb-reconnect-modal.components-reconnect-failed,
-.rb-reconnect-modal.components-reconnect-rejected {
+.rb-reconnect-modal[data-phew-reconnect-visible="true"],
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-show,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-retrying,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-paused,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-failed,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-rejected {
   display: block;
 }
 
@@ -5370,16 +5373,39 @@ body.shopping-touch-reordering * {
   font-weight: 600;
 }
 
-.rb-reconnect-modal.components-reconnect-show .rb-reconnect-retrying {
+.rb-reconnect-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rb-reconnect-modal[data-phew-reconnect-ui-state="retrying"] .rb-reconnect-retrying,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-show .rb-reconnect-retrying,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-retrying .rb-reconnect-retrying {
   display: flex;
 }
 
-.rb-reconnect-modal.components-reconnect-failed .rb-reconnect-failed {
+.rb-reconnect-modal[data-phew-reconnect-ui-state="paused"] .rb-reconnect-paused,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-paused .rb-reconnect-paused {
   display: flex;
 }
 
-.rb-reconnect-modal.components-reconnect-rejected .rb-reconnect-rejected {
+.rb-reconnect-modal[data-phew-reconnect-ui-state="failed"] .rb-reconnect-failed,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-failed .rb-reconnect-failed {
   display: flex;
+}
+
+.rb-reconnect-modal[data-phew-reconnect-ui-state="rejected"] .rb-reconnect-rejected,
+.rb-reconnect-modal:not([data-phew-reconnect-managed="true"]).components-reconnect-rejected .rb-reconnect-rejected {
+  display: flex;
+}
+
+html.phew-circuit-disconnected .app-container {
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
 }
 
 .rb-reconnect-btn {
