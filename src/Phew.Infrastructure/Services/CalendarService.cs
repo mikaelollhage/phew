@@ -126,6 +126,7 @@ public class CalendarService
             EndTime = input.IsAllDay ? null : input.EndTime,
             Location = normalized.Location,
             Notes = normalized.Notes,
+            FamilyMembersCsv = participantMemberIds.Count == 0 ? normalized.FamilyMembersCsv : null,
             ReminderMinutesBefore = input.ReminderMinutesBefore,
             RecurrenceIntervalWeeks = input.RecurrenceIntervalWeeks,
             RecurrenceDaysOfWeekMask = (int)input.RecurrenceDaysOfWeekMask,
@@ -186,6 +187,7 @@ public class CalendarService
         entity.EndTime = input.IsAllDay ? null : input.EndTime;
         entity.Location = normalized.Location;
         entity.Notes = normalized.Notes;
+        entity.FamilyMembersCsv = participantMemberIds.Count == 0 ? normalized.FamilyMembersCsv : null;
         entity.ReminderMinutesBefore = input.ReminderMinutesBefore;
         entity.RecurrenceIntervalWeeks = input.RecurrenceIntervalWeeks;
         entity.RecurrenceDaysOfWeekMask = (int)input.RecurrenceDaysOfWeekMask;
@@ -302,6 +304,8 @@ public class CalendarService
             db.CalendarEventExceptions.Add(exception);
         }
 
+        var preserveLegacyCsv = participantMemberIds.Count == 0 && !string.IsNullOrEmpty(normalized.FamilyMembersCsv);
+
         exception.IsCancelled = false;
         exception.OverrideDate = input.Date != originalDate ? input.Date : null;
         exception.OverrideTitle = normalized.Title;
@@ -310,7 +314,8 @@ public class CalendarService
         exception.OverrideEndTime = input.IsAllDay ? null : input.EndTime;
         exception.OverrideLocation = normalized.Location ?? string.Empty;
         exception.OverrideNotes = normalized.Notes ?? string.Empty;
-        exception.OverrideParticipants = true;
+        exception.OverrideFamilyMembersCsv = preserveLegacyCsv ? normalized.FamilyMembersCsv : null;
+        exception.OverrideParticipants = !preserveLegacyCsv;
         exception.OverrideReminderMinutesBefore = input.ReminderMinutesBefore;
         exception.OverrideReminderCleared = !input.ReminderMinutesBefore.HasValue;
         exception.UpdatedAt = now;

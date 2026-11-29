@@ -58,6 +58,13 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Filter-UI & tillgänglighet:** Kompakt neutral filtersektion ovanför dagskorten (`"Visa aktiviteter för"`, `"Alla"`, medlemschips som radbryts naturligt, `"Visa gemensamma händelser"`, diskret träffräknare vid aktivt filter och `"Återställ"`). Dagskort behålls synliga med `"Inga aktiviteter för valda filter"` när filtrering döljer dagens händelser.
 -   **Webbläsarlokal lagring:** Sparas enhetslokalt i `localStorage['phew.calendar.memberFilter']` med stabila familjemedlems-ID:n, läge (`all`/`custom`) och `showShared` (ingen serverlagring). Nya medlemmar inkluderas automatiskt i `Alla`-läge, namnändringar bevarar urval, borttagna medlemmar rensas, och saknad/ogiltig lagring faller tillbaka till standardläge utan skrivning vid initiering.
 
+### CAL-3.1 --- Deltagarvisning och tomma händelsedetaljer i kalendern
+
+-   [x] Utredning och kodåtgärder implementerade lokalt (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`); fysisk Android PWA-/webbläsarverifiering samt eventuell manuell/kontrollerad datarättelse i produktion (utan att blint konvertera legacy-namn) återstår.
+-   **Utredningsresultat:** `CalendarDayCard` visar ensam deltagare i det kollapsade kortet men inte i expanderade detaljer när plats/anteckningar saknas. Dessutom saknade `AddCalendarEventParticipants` datamigrering från legacy `FamilyMembersCsv`/`OverrideFamilyMembersCsv`: äldre händelser utan rader i `CalendarEventParticipants` fick tom `ParticipantMemberIds`, vilket gjorde att `CalendarMemberFilter` felaktigt klassade dem som gemensamma händelser och att `CalendarEventFormModal` visade deltagare som ovalda (och vid redigering av enstaka tillfälle kunde spara `OverrideParticipants = true` med tom deltagarlista så namnet försvann helt; äldre undantag med `OverrideFamilyMembersCsv = ""` döljer också seriens deltagare). Produktionsdatabasen har inte inspekterats eller ändrats.
+-   **Åtgärder:** `CalendarMemberFilter` klassificerar endast tillfällen utan både `ParticipantMemberIds` och `FamilyMembers` som gemensamma händelser. `CalendarEventFormModal` och `CalendarService` bevarar okopplade legacy-deltagare med tydlig upplysning och explicit `"rensa"`-val i stället för tyst bortfall, och rensar `FamilyMembersCsv` när relationella deltagare sparas eller uttryckligen rensas. `CalendarDayCard` visar `"Ingen övrig information."` i sekundär stil när expanderade detaljer saknar plats, anteckningar och flerdags-/flerdeltagarinnehåll.
+-   **Verifiering:** `5` nya riktade regressionstester i `CalendarMemberFilterTests`, `CalendarServiceTests` och `CalendarPageAndHomeTests`; full Release-testsvit `1 055` godkända tester (`0` misslyckade, `0` hoppade, `0` byggvarningar).
+
 ### TODO-1C --- Jarvis REST
 
 -   [ ] Planera REST-integration för att-göra-listor med Jarvis.
@@ -71,7 +78,15 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Omladdningssäkerhet & begränsningar:** Omladdningsloop-spärr (`max 2` automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Automatisk omladdning blockeras helt på klientsidan vid `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]`, `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller öppen modal (`[role="dialog"][aria-modal="true"]`); dessa fall behåller manuell `"Ladda om sidan"`-knapp och påbörjade skrivningar spelas aldrig upp automatiskt.
 -   **Verifiering:** `10` JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), `3` bUnit-tester (`ReconnectBannerAndSafetyTests`), simulerad livscykelverifiering i headless Edge mot körande `Phew.Web` (inklusive `/recept?sort=name`-bevarande, osynlig kort störning `<400 ms`, låsning av frånkopplat UI och blockering vid osparad ändring) samt full Release-testsvit (`dotnet test Phew.sln -c Release`). Fysisk Android/iOS PWA-verifiering (bakgrundsväxling, serveromstart, nätverksbortfall) återstår för ägaren.
 
-## Fas 2 --- Mindre UX-förbättringar
+## Fas 2 --- Mindre UX-förbättringar och planerad UI-översyn
+
+### Minimalist UI Refresh (appövergripande)
+
+-   [ ] Planerad appövergripande minimalistisk UI-översyn enligt `DESIGN.md` (*Prototype First*, lugnare hierarki, mindre visuellt brus, bibehållen funktionalitet i ljust och mörkt tema).
+
+### CAL-UX-1 --- Minimalistisk omdesign av kalendern
+
+-   [ ] Planerad omdesign av kalendern enligt *Prototype First* (`DESIGN.md`): interaktiv klickbar prototyp och godkännande av ägaren före produktionsimplementation.
 
 ### UX-ING-1 --- Ingrediensradens markering
 
@@ -136,9 +151,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter CAL-3 och FAM-1C):** `1 050` godkända tester (`0` misslyckade, `0` hoppade), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter CAL-3.1):** `1 055` godkända tester (`0` misslyckade, `0` hoppade), `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON` och `CAL-3` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12 samt `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge då `chrome_devtools`-verktyg saknades i sessionen) samt produktionsdeploy återstår efter ägarens godkännande.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3` och `CAL-3.1` är slutförd i kod och automatiserade tester, men visuell/responsiv granskning i riktig webbläsare (bl.a. full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`-responsivitet över `320–430 px`, liggande mobil, surfplatta och desktop i ljust/mörkt/systemläge samt `CAL-3.1` på fysisk Android PWA) samt produktionsdeploy återstår efter ägarens godkännande.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -148,6 +163,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `CAL-3.1` utredd och implementerad (`CalendarMemberFilter.cs`, `CalendarService.cs`, `CalendarEventFormModal.razor`, `CalendarDayCard.razor`, `app.css`, `ARCHITECTURE.md` samt `5` nya regressionstester; full Release-svit `1 055` godkända tester, `0` byggvarningar). `CAL-UX-1` och appövergripande Minimalist UI Refresh (`DESIGN.md`) tillagda som planerade.
 -   2026-11-29: `FAM-1C` stängd (relationella deltagare verifierade, godkänd semantik för gemensamma händelser dokumenterad, föråldrad text/kommentar åtgärdad i `SettingsPage.razor` och `FamilyMemberService.cs`) och `CAL-3` implementerad (`CalendarMemberFilter.cs`, `CalendarMemberFilterBar.razor`, `CalendarPage.razor`, `CalendarDayCard.razor`, `cooking-helper.js`, `app.css`, `ARCHITECTURE.md` samt `12` nya enhets-/bUnit-tester; full Release-svit `1 050` godkända tester). Interaktiv webbläsarverifiering över vyportar och teman återstår för manuell kontroll.
 -   2026-11-29: Backlogguppdatering: `SHOP-IMPORT-4` markerad som slutförd och godkänd av ägaren; kontrastproblem för receptbeskrivning över mörk hero-bild i ljust tema tillagt under `UX-1B`.
 -   2026-11-29: `PWA-RECONNECT-1` implementerad (`reconnect-handler.js`, `MainLayout.razor`, `App.razor`, `app.css` och klientsidesmarkörer för osparade ändringar/matlagningsläge) samt dokumenterad i `ARCHITECTURE.md` och `BACKLOG.md` (inklusive arbetsprincipen *Prototype First*). Verifierad med JS-enhetstester, bUnit, simulerad headless Edge-verifiering och full Release-testsvit; fysisk Android/iOS PWA-verifiering återstår för ägaren.

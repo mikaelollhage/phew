@@ -465,4 +465,99 @@ public class CalendarServiceTests : IDisposable
         decemberFirstWeek[0].IsMoved.Should().BeTrue();
         decemberFirstWeek[0].Title.Should().Be("Bokklubb (flyttad)");
     }
+
+    [Fact]
+    public async Task LegacyCsvParticipants_UpdateSeriesAndSingleOccurrence_ShouldPreserveOrClearCleanly()
+    {
+        var saga = await _familyMemberService.CreateAsync("Saga");
+
+        // Simulate a legacy recurring event created before relational participants (FamilyMembersCsv only)
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.CalendarEvents.Add(new CalendarEvent
+            {
+                Title = "Balett",
+                StartDate = new DateOnly(2026, 11, 10),
+                IsAllDay = false,
+                StartTime = new TimeOnly(17, 0),
+                FamilyMembersCsv = "Saga",
+                RecurrenceIntervalWeeks = 1,
+                RecurrenceDaysOfWeekMask = (int)IsoWeekdayMask.Tuesday
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var initial = await _service.GetOccurrencesAsync(new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 22));
+        initial.Should().HaveCount(2);
+        initial[0].FamilyMembers.Should().Equal("Saga");
+        initial[0].ParticipantMemberIds.Should().BeEmpty();
+
+        // Editing a single occurrence while preserving legacy FamilyMembers must not silently discard "Saga"
+        await _service.UpdateSingleOccurrenceAsync(
+            initial[0].CalendarEventId,
+            new DateOnly(2026, 11, 10),
+            new CalendarOccurrenceOverrideInput
+            {
+                Title = "Balett",
+                Date = new DateOnly(2026, 11, 10),
+                IsAllDay = false,
+                StartTime = new TimeOnly(17, 30),
+                FamilyMembers = ["Saga"],
+                ParticipantMemberIds = []
+            });
+
+        var afterSingleEdit = await _service.GetOccurrencesAsync(new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 22));
+        afterSingleEdit[0].FamilyMembers.Should().Equal("Saga");
+        afterSingleEdit[0].StartTime.Should().Be(new TimeOnly(17, 30));
+
+        // Explicitly clearing participants on a single occurrence must produce an explicitly empty override
+        await _service.UpdateSingleOccurrenceAsync(
+            initial[0].CalendarEventId,
+            new DateOnly(2026, 11, 17),
+            new CalendarOccurrenceOverrideInput
+            {
+                Title = "Balett (öppen träning)",
+                Date = new DateOnly(2026, 11, 17),
+                IsAllDay = false,
+                StartTime = new TimeOnly(17, 0),
+                FamilyMembers = null,
+                ParticipantMemberIds = []
+            });
+
+        var afterExplicitEmpty = await _service.GetOccurrencesAsync(new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 22));
+        afterExplicitEmpty[1].FamilyMembers.Should().BeEmpty();
+        afterExplicitEmpty[1].ParticipantMemberIds.Should().BeEmpty();
+
+        // Updating the series to relational Saga clears FamilyMembersCsv and populates ParticipantMemberIds
+        await _service.UpdateEventAsync(initial[0].CalendarEventId, new CalendarEventInput
+        {
+            Title = "Balett",
+            StartDate = new DateOnly(2026, 11, 10),
+            IsAllDay = false,
+            StartTime = new TimeOnly(17, 0),
+            RecurrenceIntervalWeeks = 1,
+            RecurrenceDaysOfWeekMask = IsoWeekdayMask.Tuesday,
+            ParticipantMemberIds = [saga.Id]
+        });
+
+        var reloadedSeries = await _service.GetEventByIdAsync(initial[0].CalendarEventId);
+        reloadedSeries!.FamilyMembersCsv.Should().BeNull();
+        reloadedSeries.Participants.Select(p => p.FamilyMemberId).Should().Equal(saga.Id);
+
+        // Explicitly clearing all participants on the series clears both Participants and FamilyMembersCsv
+        await _service.UpdateEventAsync(initial[0].CalendarEventId, new CalendarEventInput
+        {
+            Title = "Balett",
+            StartDate = new DateOnly(2026, 11, 10),
+            IsAllDay = false,
+            StartTime = new TimeOnly(17, 0),
+            RecurrenceIntervalWeeks = 1,
+            RecurrenceDaysOfWeekMask = IsoWeekdayMask.Tuesday,
+            ParticipantMemberIds = []
+        });
+
+        var clearedSeries = await _service.GetEventByIdAsync(initial[0].CalendarEventId);
+        clearedSeries!.FamilyMembersCsv.Should().BeNull();
+        clearedSeries.Participants.Should().BeEmpty();
+    }
 }

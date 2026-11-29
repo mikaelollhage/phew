@@ -795,4 +795,143 @@ public class CalendarPageAndHomeTests : TestContext
             homeCut.Markup.Should().NotContain("Erik");
         });
     }
+
+    [Fact]
+    public async Task CalendarPage_ExpandedDetails_ShouldShowPlaceholderOnlyWhenNoAdditionalDetailsExist()
+    {
+        var monday = new DateOnly(2026, 11, 9);
+        using var bundle = SetupServices(monday);
+        var saga = await bundle.FamilyMemberService.CreateAsync("Saga");
+        var erik = await bundle.FamilyMemberService.CreateAsync("Erik");
+
+        // 1. Shared event with no location or notes -> empty details placeholder
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Balett",
+            StartDate = monday,
+            IsAllDay = false,
+            StartTime = new TimeOnly(17, 0),
+            ParticipantMemberIds = []
+        });
+
+        // 2. Single participant event with no location or notes -> name in summary, placeholder in expanded details
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Simning",
+            StartDate = monday,
+            IsAllDay = false,
+            StartTime = new TimeOnly(18, 0),
+            ParticipantMemberIds = [saga.Id]
+        });
+
+        // 3. Multiple participant event with no location or notes -> chips in details, NO placeholder
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Middag",
+            StartDate = monday,
+            IsAllDay = false,
+            StartTime = new TimeOnly(19, 0),
+            ParticipantMemberIds = [saga.Id, erik.Id]
+        });
+
+        // 4. Event with notes -> notes in details, NO placeholder
+        await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Läkarbesök",
+            StartDate = monday,
+            IsAllDay = false,
+            StartTime = new TimeOnly(20, 0),
+            Notes = "Ta med legitimation",
+            ParticipantMemberIds = [saga.Id]
+        });
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+            cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-item").Should().HaveCount(4));
+
+        for (var i = 0; i < 4; i++)
+        {
+            cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-summary-btn").ElementAt(i).Click();
+        }
+
+        cut.WaitForAssertion(() =>
+        {
+            var items = cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-item.is-expanded").ToList();
+            items.Should().HaveCount(4);
+
+            // Event 1: no participants, no location, no notes -> placeholder shown + actions preserved
+            items[0].QuerySelector(".calendar-event-empty-details")!.TextContent.Trim().Should().Be("Ingen övrig information.");
+            items[0].QuerySelector(".calendar-event-edit-btn").Should().NotBeNull();
+            items[0].QuerySelector(".calendar-event-delete-btn").Should().NotBeNull();
+
+            // Event 2: 1 participant in summary, no location/notes -> placeholder shown in details + Saga in summary
+            items[1].QuerySelector(".calendar-event-summary-btn .calendar-event-person-badge")!.TextContent.Trim().Should().Be("Saga");
+            items[1].QuerySelector(".calendar-event-empty-details")!.TextContent.Trim().Should().Be("Ingen övrig information.");
+
+            // Event 3: 2 participants -> participant chips shown, NO placeholder
+            items[2].QuerySelector(".calendar-event-members").Should().NotBeNull();
+            items[2].QuerySelectorAll(".calendar-event-empty-details").Should().BeEmpty();
+            items[2].TextContent.Should().NotContain("Ingen övrig information.");
+
+            // Event 4: notes -> notes shown, NO placeholder
+            items[3].QuerySelector(".calendar-event-notes")!.TextContent.Should().Contain("Ta med legitimation");
+            items[3].QuerySelectorAll(".calendar-event-empty-details").Should().BeEmpty();
+            items[3].TextContent.Should().NotContain("Ingen övrig information.");
+        });
+    }
+
+    [Fact]
+    public async Task CalendarPage_LegacyRecurringEvent_ShouldDisplayAndPreserveLegacyParticipantsInEditModal()
+    {
+        var monday = new DateOnly(2026, 11, 9);
+        using var bundle = SetupServices(monday);
+        var saga = await bundle.FamilyMemberService.CreateAsync("Saga");
+        var erik = await bundle.FamilyMemberService.CreateAsync("Erik");
+
+        await using (var db = bundle.DbFactory.CreateDbContext())
+        {
+            db.CalendarEvents.Add(new CalendarEvent
+            {
+                Title = "Balett",
+                StartDate = monday,
+                IsAllDay = false,
+                StartTime = new TimeOnly(17, 0),
+                FamilyMembersCsv = "Saga",
+                RecurrenceIntervalWeeks = 1,
+                RecurrenceDaysOfWeekMask = (int)IsoWeekdayMask.Monday
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var badge = cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge");
+            badge.TextContent.Trim().Should().Be("Saga");
+        });
+
+        // Expand and click Edit -> Series
+        cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-summary-btn").Click();
+        cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-edit-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".calendar-scope-actions").Should().NotBeNull());
+        cut.FindAll(".calendar-scope-actions button").ElementAt(1).Click(); // Entire series
+
+        cut.WaitForAssertion(() =>
+        {
+            var legacyNote = cut.Find(".calendar-participants-legacy-note");
+            legacyNote.TextContent.Should().Contain("Saga");
+        });
+
+        // Save without selecting relational chips -> legacy "Saga" is preserved, not silently discarded
+        cut.Find("form.calendar-form-body").Submit();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().BeEmpty());
+        cut.Find(".calendar-day-card[data-date='2026-11-09'] .calendar-event-person-badge")
+            .TextContent.Trim().Should().Be("Saga");
+
+        // Turning off shared events should not match legacy personal event as shared, nor match Erik
+        cut.FindAll(".calendar-filter-chip").First(b => b.TextContent.Contains("Erik")).Click();
+        cut.WaitForAssertion(() =>
+            cut.FindAll(".calendar-day-card[data-date='2026-11-09'] .calendar-event-item").Should().BeEmpty());
+        _ = saga;
+    }
 }

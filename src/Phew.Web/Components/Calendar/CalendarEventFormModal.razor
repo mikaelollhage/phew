@@ -146,6 +146,18 @@
                             }
                         </div>
                     }
+
+                    @if (legacyParticipantNames.Count > 0 && selectedMemberIds.Count == 0 && !clearLegacyParticipants)
+                    {
+                        <div class="calendar-participants-legacy-note" role="note">
+                            <span>Tidigare sparade deltagare (okopplade): <strong>@string.Join(", ", legacyParticipantNames)</strong>. Välj familjemedlem ovan för att koppla, eller</span>
+                            <button type="button"
+                                    class="calendar-participants-clear-legacy-btn"
+                                    @onclick="@(() => clearLegacyParticipants = true)">
+                                rensa
+                            </button>
+                        </div>
+                    }
                 </div>
 
                 <div class="calendar-form-field">
@@ -266,6 +278,8 @@
     private string? location;
     private string? notes;
     private List<int> selectedMemberIds = [];
+    private List<string> legacyParticipantNames = [];
+    private bool clearLegacyParticipants;
     private int? reminderMinutesBefore;
     private bool isRecurring;
     private int recurrenceIntervalWeeks = 1;
@@ -310,6 +324,8 @@
             location = null;
             notes = null;
             selectedMemberIds = [];
+            legacyParticipantNames = [];
+            clearLegacyParticipants = false;
             reminderMinutesBefore = null;
             isRecurring = false;
             recurrenceIntervalWeeks = 1;
@@ -328,6 +344,10 @@
             location = OccurrenceToEdit.Location;
             notes = OccurrenceToEdit.Notes;
             selectedMemberIds = OccurrenceToEdit.ParticipantMemberIds.Distinct().ToList();
+            legacyParticipantNames = selectedMemberIds.Count == 0
+                ? OccurrenceToEdit.FamilyMembers.ToList()
+                : [];
+            clearLegacyParticipants = false;
             reminderMinutesBefore = OccurrenceToEdit.ReminderMinutesBefore;
             isRecurring = OccurrenceToEdit.IsRecurring;
             recurrenceIntervalWeeks = OccurrenceToEdit.RecurrenceIntervalWeeks;
@@ -349,6 +369,10 @@
                 .Select(p => p.FamilyMemberId)
                 .Distinct()
                 .ToList();
+            legacyParticipantNames = selectedMemberIds.Count == 0
+                ? SeriesEventToEdit.FamilyMembers.ToList()
+                : [];
+            clearLegacyParticipants = false;
             reminderMinutesBefore = SeriesEventToEdit.ReminderMinutesBefore;
             isRecurring = SeriesEventToEdit.RecurrenceIntervalWeeks > 0;
             recurrenceIntervalWeeks = isRecurring ? SeriesEventToEdit.RecurrenceIntervalWeeks : 1;
@@ -463,6 +487,9 @@
         }
 
         var membersToSave = selectedMemberIds.Distinct().ToList();
+        var legacyToPreserve = membersToSave.Count == 0 && !clearLegacyParticipants && legacyParticipantNames.Count > 0
+            ? legacyParticipantNames
+            : null;
 
         isSaving = true;
         try
@@ -478,6 +505,7 @@
                     EndTime = parsedEndTime,
                     Location = location,
                     Notes = notes,
+                    FamilyMembers = legacyToPreserve,
                     ParticipantMemberIds = membersToSave,
                     ReminderMinutesBefore = reminderMinutesBefore
                 };
@@ -498,6 +526,7 @@
                     EndTime = parsedEndTime,
                     Location = location,
                     Notes = notes,
+                    FamilyMembers = legacyToPreserve,
                     ParticipantMemberIds = membersToSave,
                     ReminderMinutesBefore = reminderMinutesBefore,
                     RecurrenceIntervalWeeks = isRecurring ? recurrenceIntervalWeeks : 0,

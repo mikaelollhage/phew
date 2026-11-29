@@ -55,9 +55,12 @@ public static class CalendarMemberFilter
 
     /// <summary>
     /// Filters occurrences using approved CAL-3 semantics:
-    /// - Events with no assigned participants (<see cref="CalendarOccurrenceDto.ParticipantMemberIds"/> empty)
-    ///   are shared family events and visible when <see cref="CalendarMemberFilterState.ShowShared"/> is true.
-    /// - Events with one or more assigned participants are visible if at least one participant is selected (OR).
+    /// - Events with no assigned participants (<see cref="CalendarOccurrenceDto.ParticipantMemberIds"/> and
+    ///   <see cref="CalendarOccurrenceDto.FamilyMembers"/> both empty) are shared family events and visible
+    ///   when <see cref="CalendarMemberFilterState.ShowShared"/> is true.
+    /// - Unresolved legacy personal events (empty <see cref="CalendarOccurrenceDto.ParticipantMemberIds"/>
+    ///   but non-empty <see cref="CalendarOccurrenceDto.FamilyMembers"/>) are not classified as shared.
+    /// - Events with one or more assigned relational participants are visible if at least one participant is selected (OR).
     /// - In default all-selected state, all occurrences are visible.
     /// </summary>
     public static IReadOnlyList<CalendarOccurrenceDto> FilterOccurrences(
@@ -93,7 +96,10 @@ public static class CalendarMemberFilter
         ArgumentNullException.ThrowIfNull(state);
 
         if (occurrence.ParticipantMemberIds.Count == 0)
-            return state.ShowShared;
+        {
+            // Only events with neither relational IDs nor legacy participant names are shared family events.
+            return occurrence.FamilyMembers.Count == 0 && state.ShowShared;
+        }
 
         foreach (var memberId in occurrence.ParticipantMemberIds)
         {
