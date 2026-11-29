@@ -78,22 +78,24 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 Följande prioritetsordning gäller för kommande funktionella uppgifter (separata implementationsuppdrag):
 
 1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd och godkänd av ägaren)*.
-2.  `BUG-2` --- Delad receptbildsintegritet *(implementerad och verifierad lokalt; inväntar ägarens verifiering och separat produktionsdeploy)*.
-3.  `BUG-1` --- Midnattsomslag *(Medium; nästa planerade funktionella uppgift)*.
-4.  `TODO-1C` --- Jarvis REST-API.
+2.  `BUG-2` --- Delad receptbildsintegritet *(driftsatt och verifierad av ägaren)*.
+3.  `BUG-1` --- Midnattsomslag *(Medium; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens verifiering)*.
+4.  `TODO-1C` --- Jarvis REST-API *(nästa planerade funktionella uppgift)*.
 5.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
--   [x] Påbörjad och implementerad i kod och automatiserade tester (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`); fysisk produktionsdeploy och ägarens manuella verifiering återstår.
+-   [x] Påbörjad, implementerad, driftsatt och **verifierad av ägaren** (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`). Ägaren har bekräftat att duplicering, radering av dubblett samt bildbyte fungerar utan att skada originalreceptets bild.
 -   **Bekräftad grundorsak:** `RecipeService.DuplicateRecipeAsync` delade originalets `ImagePath`, medan `UpdateRecipeAsync` raderade den gamla bildfilen *före* `SaveChangesAsync()` utan referenskontroll och `DeleteRecipeAsync` raderade bildfilen efter `SaveChangesAsync()` utan att kontrollera om andra recept fortfarande refererade till samma `ImagePath`. Dessutom tillät `LocalImageStorageService.DeleteImageAsync` gränskontroll mot `BaseDataPath` i stället för strikt mot den hanterade bildkatalogen `images/recipes/`.
 -   **Vald lösning:** Oföränderliga unika bildfiler (`{guid}.webp`) med delade referenser och referensmedveten efter-commit-städning (`IsImageReferencedAsync` med normaliserad sökvägsjämförelse), kombinerat med `RecipeImageLock` (Singleton per normaliserad `ImagePath` över alla scopade `RecipeService`-instanser och Blazor-kretsar) samt striktare `images/recipes/`-gränskontroll i `LocalImageStorageService.DeleteImageAsync`. Ingen databasmigrering eller ändring av ZIP-backupformatet krävdes; befintliga recept med delad `ImagePath` skyddas automatiskt.
 -   **Verifiering:** `18` nya regressionstester (`17` i `RecipeImageIntegrityTests` och `1` i `LocalImageStorageServiceTests`; delade referenser, 3+ recept, befintliga delade sökvägar, databas-/bild-/städfel, deterministisk samtidighet, bildlösa recept och ZIP-backup/-restore), full Release-testsvit `1 077` godkända .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester samt rent Release-bygge (`0` varningar).
 
 ### BUG-1 --- Midnattsomslag (Medium)
 
--   [ ] Utred och åtgärda bekräftat fel (från `ARCH-1A` F-02): `SwedishLocalDateProvider.SetClientLocalDate` låser `_clientOverrideDate` statiskt efter första renderingen, vilket gör att 30-sekunders `PeriodicTimer` i `Home.razor` och `CalendarPage.razor` inte upptäcker datumskifte vid långlivade Blazor-kretsar över midnatt.
--   Framtida implementation måste bevara korrekt lokal datumsemantik utan onödig polling, bakgrundsarbete eller servertrafik, och inkludera regressionstester för långlivade kretsar och datumgränser.
+-   [x] Påbörjad, implementerad och verifierad lokalt i kod och automatiserade tester (`ILocalDateProvider.cs`, `SwedishLocalDateProvider.cs`, `LocalDateSyncService.cs`, `local-date.js`, `App.razor`, `MainLayout.razor`, `Home.razor`, `CalendarPage.razor`, `WeeklyMenuPage.razor`, `Program.cs`, `SwedishLocalDateProviderTests.cs`, `LocalDateRolloverComponentTests.cs`, `local-date.test.js`, `ARCHITECTURE.md`, `BACKLOG.md`); produktionsdeploy och ägarens fysiska enhetsverifiering återstår.
+-   **Bekräftad grundorsak:** `SwedishLocalDateProvider.SetClientLocalDate` lagrade ett statiskt `_clientOverrideDate` (`SwedishLocalDateProvider.cs`) som `GetLocalToday()` returnerade utan att beakta `TimeProvider`. `Home.razor`, `CalendarPage.razor` och `WeeklyMenuPage.razor` satte detta värde vid första renderingen, varefter 30-sekunders `PeriodicTimer`-looparna i `Home.razor` och `CalendarPage.razor` läste samma frusna datum om och om igen.
+-   **Vald lösning:** Tidszonsmedveten live-beräkning i `SwedishLocalDateProvider` (lagrar klientens IANA-tidszon tillsammans med `TimeProvider`, med säker relativ fallback vid enbart datumöverstyrning eller saknad tidszon), kretsscoped `LocalDateSyncService` som bara aviserar prenumererande sidor när det lokala datumet faktiskt ändras, samt `local-date.js` (`window.phewLocalDate`) med en enda engångstimer (`setTimeout`) till nästa lokala midnatt och händelsestyrd förgrundsavstämning (`visibilitychange`, `pageshow`, `online`, `components-reconnect-state-changed`). Båda 30-sekunders `PeriodicTimer`-looparna togs bort och inga nya bakgrundstjänster, pollingloopar, Wake Locks eller databasmigreringar infördes.
+-   **Verifiering:** `13` nya .NET-regressionstester (`8` i `SwedishLocalDateProviderTests`, `5` i `LocalDateRolloverComponentTests`) och `7` nya JS-tester (`local-date.test.js`); full Release-testsvit `1 090` godkända .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester, `7` lokaldatum-JS-tester samt rent Release-bygge (`0` varningar). Fysisk mobil-/PWA-verifiering över midnatt och viloläge återstår för ägaren.
 
 ### TODO-1C --- Jarvis REST-API
 
@@ -231,9 +233,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter BUG-2):** `1 077` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända gest-JS-tester, `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter BUG-1):** `1 090` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända gest-JS-tester, `10` godkända JS-återanslutningstester, `7` godkända JS-lokaldatumtester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2` och `BUG-2` är slutförd i kod och automatiserade tester, men slutlig visuell/interaktiv granskning på fysisk Android/iOS-enhet, ägarverifiering av `BUG-2` samt produktionsdeploy återstår.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2` och `BUG-1` är slutförd i kod och automatiserade tester (`BUG-2` driftsatt och verifierad av ägaren), men slutlig visuell/interaktiv granskning på fysisk Android/iOS-enhet (inklusive fysisk verifiering av `BUG-1` över midnatt/viloläge) samt produktionsdeploy av `BUG-1` återstår.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -243,6 +245,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `BUG-1` påbörjad, implementerad och verifierad lokalt (`ILocalDateProvider.cs`, `SwedishLocalDateProvider.cs`, `LocalDateSyncService.cs`, `local-date.js`, `App.razor`, `MainLayout.razor`, `Home.razor`, `CalendarPage.razor`, `WeeklyMenuPage.razor`, `Program.cs`, `SwedishLocalDateProviderTests.cs`, `LocalDateRolloverComponentTests.cs`, `local-date.test.js`, `ARCHITECTURE.md`, `BACKLOG.md`); `BUG-2` markerad som driftsatt och verifierad av ägaren. Verifierad med rent Release-bygge (`0` varningar), `1 090` .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester och `7` lokaldatum-JS-tester; produktionsdeploy och fysisk enhetsverifiering av `BUG-1` återstår.
 -   2026-11-29: `BUG-2` påbörjad, implementerad och verifierad lokalt (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`); `ARCH-1B` markerad som godkänd av ägaren. Verifierad med rent Release-bygge (`0` varningar), `1 077` .NET-tester, `10` gest-JS-tester och `10` återanslutnings-JS-tester; produktionsdeploy och ägarverifiering återstår.
 -   2026-11-29: `ARCH-1B` påbörjad och slutförd: fullständig källkodsverifierad dokumentationsavstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md`; `ARCH-1A` markerad som levererad och granskad; godkänd funktionell arbetsordning (`BUG-2`, `BUG-1`, `TODO-1C`, `SHOP-IMPORT-5`), trestegsstrategin *Mobile First, Desktop Refined*, godkänd kalenderstatus (`CAL-UX-1`, `CAL-UX-1.1`, `CAL-UX-1.2` på fysisk Android) samt planerad `HOME-UX-2`/`HOME-NAV-1` dokumenterade.
 

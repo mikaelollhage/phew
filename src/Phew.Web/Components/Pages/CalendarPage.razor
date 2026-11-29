@@ -3,6 +3,7 @@
 @inject CalendarService CalendarService
 @inject FamilyMemberService FamilyMemberService
 @inject ILocalDateProvider LocalDateProvider
+@inject IServiceProvider ServiceProvider
 @inject IJSRuntime JSRuntime
 @inject ILogger<CalendarPage> Logger
 
@@ -131,7 +132,7 @@
     private bool isLoading = true;
     private long _lastLoadedVersion;
     private bool _isDisposed;
-    private CancellationTokenSource? _midnightWatcherCts;
+    private LocalDateSyncService? _localDateSyncService;
 
     private IReadOnlyList<CalendarOccurrenceDto> allWeekOccurrences = [];
     private Dictionary<DateOnly, int> unfilteredCountByDate = new();
@@ -165,13 +166,16 @@
         var initialDate = ParseQueryDateOrDefault(DateQuery, localToday);
         currentWeek = CalendarWeek.FromDate(initialDate);
 
+        _localDateSyncService = ServiceProvider.GetService<LocalDateSyncService>();
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged += HandleLocalDateChanged;
+        }
+
         CalendarService.Notifier.OnChanged += HandleCalendarChanged;
         FamilyMemberService.OnChanged += HandleFamilyMembersChanged;
 
         await LoadWeekAsync(currentWeek.WeekStartDate);
-
-        _midnightWatcherCts = new CancellationTokenSource();
-        _ = StartMidnightWatcherAsync(_midnightWatcherCts.Token);
     }
 
     protected override async Task OnParametersSetAsync()
@@ -205,34 +209,6 @@
                     {
                         filterState = parsed;
                         ApplyFilter();
-                        needsStateHasChanged = true;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
-            {
-                // Ignore when prerendering, disconnected, or running in bUnit
-            }
-
-            try
-            {
-                var clientDateStr = await JSRuntime.InvokeAsync<string?>("phew.getClientLocalDate");
-                if (DateOnly.TryParseExact(clientDateStr, "yyyy-MM-dd", out var clientDate))
-                {
-                    LocalDateProvider.SetClientLocalDate(clientDate);
-                    if (clientDate != localToday)
-                    {
-                        var previousLocalWeek = CalendarWeek.FromDate(localToday);
-                        localToday = clientDate;
-                        var newLocalWeek = CalendarWeek.FromDate(localToday);
-
-                        if (string.IsNullOrWhiteSpace(DateQuery) &&
-                            previousLocalWeek.WeekStartDate != newLocalWeek.WeekStartDate)
-                        {
-                            currentWeek = newLocalWeek;
-                            await LoadWeekAsync(currentWeek.WeekStartDate);
-                        }
-
                         needsStateHasChanged = true;
                     }
                 }
@@ -638,40 +614,36 @@
         });
     }
 
-    private async Task StartMidnightWatcherAsync(CancellationToken token)
+    private void HandleLocalDateChanged(DateOnly newDate)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
-        while (!token.IsCancellationRequested)
+        if (_isDisposed)
+            return;
+
+        _ = InvokeAsync(async () =>
         {
+            if (_isDisposed || newDate == localToday)
+                return;
+
             try
             {
-                await timer.WaitForNextTickAsync(token);
-                var latestToday = LocalDateProvider.GetLocalToday();
-                if (latestToday != localToday && !_isDisposed)
+                var previousLocalWeek = CalendarWeek.FromDate(localToday);
+                localToday = newDate;
+                var newLocalWeek = CalendarWeek.FromDate(localToday);
+
+                if (previousLocalWeek.WeekStartDate == currentWeek.WeekStartDate &&
+                    previousLocalWeek.WeekStartDate != newLocalWeek.WeekStartDate &&
+                    string.IsNullOrWhiteSpace(DateQuery))
                 {
-                    var previousLocalWeek = CalendarWeek.FromDate(localToday);
-                    localToday = latestToday;
-                    var newLocalWeek = CalendarWeek.FromDate(localToday);
-
-                    if (previousLocalWeek.WeekStartDate == currentWeek.WeekStartDate &&
-                        previousLocalWeek.WeekStartDate != newLocalWeek.WeekStartDate &&
-                        string.IsNullOrWhiteSpace(DateQuery))
-                    {
-                        await LoadWeekAsync(newLocalWeek.WeekStartDate);
-                    }
-
-                    await InvokeAsync(StateHasChanged);
+                    await LoadWeekAsync(newLocalWeek.WeekStartDate, preserveFeedback: true);
                 }
+
+                StateHasChanged();
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is ObjectDisposedException or TaskCanceledException)
             {
-                break;
+                // Ignore if component is disposing
             }
-            catch
-            {
-                // Defensive
-            }
-        }
+        });
     }
 
     private static DateOnly ParseQueryDateOrDefault(string? query, DateOnly fallback)
@@ -714,10 +686,10 @@
         _isDisposed = true;
         CalendarService.Notifier.OnChanged -= HandleCalendarChanged;
         FamilyMemberService.OnChanged -= HandleFamilyMembersChanged;
-
-        _midnightWatcherCts?.Cancel();
-        _midnightWatcherCts?.Dispose();
-        _midnightWatcherCts = null;
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged -= HandleLocalDateChanged;
+        }
 
         if (!string.IsNullOrEmpty(_swipeHandleId))
         {

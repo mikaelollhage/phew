@@ -87,6 +87,7 @@ builder.Services.AddSingleton<PantryIngredientMatcher>();
 builder.Services.AddSingleton<WeeklyMenuGenerationWeights>();
 builder.Services.AddSingleton<WeeklyMenuGenerator>();
 builder.Services.AddScoped<ILocalDateProvider, SwedishLocalDateProvider>();
+builder.Services.AddScoped<LocalDateSyncService>();
 builder.Services.AddScoped<RecipeService>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<ShoppingListService>();

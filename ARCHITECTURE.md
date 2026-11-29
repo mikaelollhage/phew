@@ -136,7 +136,7 @@ Konfigurerat i `src/Phew.Web/Program.cs`:
   - Realtids-notifiers: `ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`
   - Web Push-kärna: `IVapidKeyProvider` (`VapidKeyProvider`), `PushSubscriptionService`, `CalendarReminderScheduler`
 - **Scoped (per SignalR-krets eller HTTP-anrop)**:
-  - `ILocalDateProvider` (`SwedishLocalDateProvider`)
+  - `ILocalDateProvider` (`SwedishLocalDateProvider`), `LocalDateSyncService`
   - Applikationstjänster: `RecipeService`, `CategoryService`, `ShoppingListService`, `WeeklyMenuService`, `CalendarService`, `TodoService`, `FamilyMemberService`, `RecipeRatingService`, `IBackupService` (`ZipBackupService`)
   - UI-tjänster: `AppNotificationService`, `AppThemeService`
 - **Transient via `AddHttpClient`**:
@@ -265,9 +265,12 @@ Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifi
 
 ---
 
-## 14. Blazor Interactive Server-livscykel
+## 14. Blazor Interactive Server-livscykel och Lokal Datumhantering
 
-`App.razor` renderar `<Routes @rendermode="InteractiveServer" />` med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`). SignalR-hubben konfigureras med `MaximumReceiveMessageSize = 1 MB` för stora inklistrade JSON-LD-recept. `Home.razor` och `CalendarPage.razor` använder en 30-sekunders `PeriodicTimer` mot `ILocalDateProvider` (`SwedishLocalDateProvider`) för att upptäcka datumskifte (*känd bugg `BUG-1`: `SetClientLocalDate` låser `_clientOverrideDate` statiskt efter första renderingen*).
+`App.razor` renderar `<Routes @rendermode="InteractiveServer" />` med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`). SignalR-hubben konfigureras med `MaximumReceiveMessageSize = 1 MB` för stora inklistrade JSON-LD-recept.
+
+- **Sanningskälla & tidszonssemantik (`SwedishLocalDateProvider`)**: `GetLocalToday()` beräknas alltid dynamiskt från `TimeProvider.GetUtcNow()`. När webbläsaren rapporterar lokal dag och IANA-tidszon (`Intl.DateTimeFormat().resolvedOptions().timeZone`) används klientens tidszon för exakt beräkning över midnatt, DST-övergångar, månad-/årsskiften och ISO-veckoskiften; vid avvikande manuell enhetsklocka spåras datumet relativt `TimeProvider`, och vid saknad eller ogiltig klientinformation sker fallback till `Europe/Stockholm` (`ResolveSwedishOrLocalTimeZone()`). Serverns kalenderpåminnelser (`CalendarReminderScheduler`) fortsätter att använda `Europe/Stockholm`.
+- **Händelsestyrt midnattsomslag & förgrundsavstämning (`local-date.js`, `LocalDateSyncService`, `MainLayout.razor`)**: `MainLayout` initierar `phewLocalDate.init` en gång per krets. Webbläsaren schemalägger en enda engångstimer (`setTimeout`) till nästa lokala midnatt och stämmer av omedelbart vid `visibilitychange` (synlig), `pageshow`, `online` och `components-reconnect-state-changed` (`hide`). När dokumentet är dolt eller kretsen frånkopplad rensas timern och inga `.NET`-anrop görs. Om datum och tidszon är oförändrade skickas ingen servertrafik; vid faktiskt datumskifte aviserar `LocalDateSyncService` prenumererande sidor (`Home`, `CalendarPage`, `WeeklyMenuPage`) utan 30-sekunders pollingloopar. Fysisk mobil-/PWA-verifiering över midnatt och viloläge återstår för ägaren.
 
 ---
 
@@ -323,9 +326,9 @@ Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 M
 
 ## 20. Automatiserad Testning och Verifiering
 
-Testprojektet `tests/Phew.Tests` omfattar **76 C#-testfiler** och **2 Node.js-testfiler**:
+Testprojektet `tests/Phew.Tests` omfattar **78 C#-testfiler** och **3 Node.js-testfiler**:
 
 - **Domänenhetstester (`Core/`)**: `SwedishIngredientParser`, `VoiceShoppingListParser`, `ServingCalculator`, `ShoppingListAggregator`, `WeeklyMenuGenerator`, `CalendarRecurrenceExpander`, `CalendarMemberFilter`, `SwedishLocalDateProvider`, m.fl.
 - **Integrationstester (`Infrastructure/`, `Integration/`)**: Riktig SQLite i minnet/temp, `ZipBackupService`-transaktioner och Zip-Slip/Zip-Bomb, SSRF-blockering, Web Push-kryptering och `WebApplicationFactory<Program>`-tester (inklusive `/api/voice/shopping-list/add`, `/health` och `deploy.ps1 -DryRun -SkipTests`).
 - **UI-komponenttester (`Components/`)**: `bUnit`-tester för Blazor-sidor, kalender, inköpsimport, matlagningsläge och återanslutningsbanner.
-- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js` och `swipe-gesture.test.js` körs direkt med `node`.
+- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js`, `swipe-gesture.test.js` och `local-date.test.js` körs direkt med `node`.

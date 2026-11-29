@@ -423,10 +423,17 @@ else
     private DotNetObjectReference<WeeklyMenuPage>? _dotNetRef;
     private RecipeRatingNotifier? _ratingNotifier;
     private FamilyMemberNotifier? _familyMemberNotifier;
+    private LocalDateSyncService? _localDateSyncService;
     private Dictionary<int, RecipeRatingSummary>? _ratingSummariesByRecipeId;
 
     protected override async Task OnInitializedAsync()
     {
+        _localDateSyncService = ServiceProvider.GetService<LocalDateSyncService>();
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged += HandleLocalDateChanged;
+        }
+
         _ratingNotifier = ServiceProvider.GetService<RecipeRatingNotifier>();
         if (_ratingNotifier != null)
         {
@@ -469,35 +476,6 @@ else
             {
                 _dotNetRef = DotNetObjectReference.Create(this);
                 await JSRuntime.InvokeVoidAsync("phew.registerWeeklyMenuTouchDrag", _dotNetRef);
-            }
-            catch
-            {
-                // Ignore if JS interop is unavailable (e.g. unit test environment)
-            }
-
-            try
-            {
-                var clientDateStr = await JSRuntime.InvokeAsync<string?>("phew.getClientLocalDate");
-                if (DateOnly.TryParseExact(clientDateStr, "yyyy-MM-dd", out var clientDate))
-                {
-                    LocalDateProvider.SetClientLocalDate(clientDate);
-                    if (clientDate != localToday)
-                    {
-                        var previousLocalWeek = CalendarWeek.FromDate(localToday);
-                        localToday = clientDate;
-                        var newLocalWeek = CalendarWeek.FromDate(localToday);
-
-                        if (string.IsNullOrWhiteSpace(DateQuery) &&
-                            previousLocalWeek.WeekStartDate != newLocalWeek.WeekStartDate &&
-                            !hasUnsavedChanges)
-                        {
-                            currentWeek = newLocalWeek;
-                            await LoadWeekAsync(currentWeek.WeekStartDate);
-                        }
-
-                        StateHasChanged();
-                    }
-                }
             }
             catch
             {
@@ -1368,12 +1346,51 @@ else
         });
     }
 
+    private void HandleLocalDateChanged(DateOnly newDate)
+    {
+        if (_isDisposed)
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed || newDate == localToday)
+                return;
+
+            try
+            {
+                var previousLocalWeek = CalendarWeek.FromDate(localToday);
+                localToday = newDate;
+                var newLocalWeek = CalendarWeek.FromDate(localToday);
+
+                if (string.IsNullOrWhiteSpace(DateQuery) &&
+                    previousLocalWeek.WeekStartDate == currentWeek.WeekStartDate &&
+                    previousLocalWeek.WeekStartDate != newLocalWeek.WeekStartDate &&
+                    !hasUnsavedChanges)
+                {
+                    currentWeek = newLocalWeek;
+                    await LoadWeekAsync(currentWeek.WeekStartDate);
+                }
+
+                StateHasChanged();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if component is disposing
+            }
+        });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_isDisposed)
             return;
 
         _isDisposed = true;
+
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged -= HandleLocalDateChanged;
+        }
 
         if (_ratingNotifier != null)
         {

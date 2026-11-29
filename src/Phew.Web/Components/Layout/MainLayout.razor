@@ -152,10 +152,13 @@
 
 @code {
     private AppThemeService? _themeService;
+    private LocalDateSyncService? _localDateSyncService;
     private DotNetObjectReference<MainLayout>? _dotNetRef;
     private bool _isDisposed;
     private bool isDrawerOpen;
     private bool isMobileNavMode;
+
+    private sealed record ClientLocalDateInfo(string? Date, string? TimeZone);
 
     private DesignThemeModes CurrentFluentThemeMode =>
         _themeService?.FluentMode ?? DesignThemeModes.Dark;
@@ -168,6 +171,7 @@
             _themeService.OnChange += OnThemeChanged;
         }
 
+        _localDateSyncService = ServiceProvider.GetService<LocalDateSyncService>();
         NotificationService.OnChange += OnNotificationChanged;
         Navigation.LocationChanged += OnLocationChanged;
     }
@@ -186,12 +190,42 @@
             {
                 isMobileNavMode = await JSRuntime.InvokeAsync<bool>("phew.registerNavDrawerListener", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phewReconnect.init");
+                var clientDateInfo = await JSRuntime.InvokeAsync<ClientLocalDateInfo?>("phewLocalDate.init", _dotNetRef);
+                if (clientDateInfo != null &&
+                    DateOnly.TryParseExact(clientDateInfo.Date, "yyyy-MM-dd", out var clientDate))
+                {
+                    ApplyClientLocalDate(clientDate, clientDateInfo.TimeZone);
+                }
                 StateHasChanged();
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
             {
                 // Ignore disconnected circuits or test hosts without JS implementation
             }
+        }
+    }
+
+    [JSInvokable]
+    public Task OnClientLocalDateChangedAsync(string? dateStr, string? timeZoneId)
+    {
+        if (_isDisposed || !DateOnly.TryParseExact(dateStr, "yyyy-MM-dd", out var clientDate))
+        {
+            return Task.CompletedTask;
+        }
+
+        ApplyClientLocalDate(clientDate, timeZoneId);
+        return Task.CompletedTask;
+    }
+
+    private void ApplyClientLocalDate(DateOnly clientDate, string? timeZoneId)
+    {
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.UpdateClientDate(clientDate, timeZoneId);
+        }
+        else
+        {
+            ServiceProvider.GetService<ILocalDateProvider>()?.SetClientLocalDate(clientDate, timeZoneId);
         }
     }
 
@@ -345,6 +379,7 @@
             {
                 await JSRuntime.InvokeVoidAsync("phew.unregisterThemeListener", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phew.unregisterNavDrawerListener", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phewLocalDate.dispose");
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
             {

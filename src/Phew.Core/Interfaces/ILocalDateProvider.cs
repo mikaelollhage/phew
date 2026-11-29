@@ -8,5 +8,6 @@ public interface ILocalDateProvider
 {
     DateOnly GetLocalToday();
     void SetClientLocalDate(DateOnly clientDate);
+    void SetClientLocalDate(DateOnly clientDate, string? timeZoneId) => SetClientLocalDate(clientDate);
 }
 

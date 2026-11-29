@@ -4,13 +4,16 @@ namespace Phew.Core.Services;
 
 /// <summary>
 /// Resolves the user's local calendar date.
-/// Supports client-reported local date (from browser) and falls back to Swedish local time (Europe/Stockholm)
-/// rather than raw server UTC, ensuring midnight boundary accuracy even inside UTC Linux containers.
+/// Tracks the client-reported IANA timezone (when available) so <see cref="GetLocalToday"/>
+/// advances live with <see cref="TimeProvider"/> across midnight, DST, and multi-day jumps,
+/// and falls back to Swedish local time (Europe/Stockholm) rather than raw server UTC.
 /// </summary>
 public class SwedishLocalDateProvider : ILocalDateProvider
 {
     private readonly TimeProvider _timeProvider;
+    private TimeZoneInfo? _clientTimeZone;
     private DateOnly? _clientOverrideDate;
+    private DateOnly? _clientOverrideBaseDate;
 
     public SwedishLocalDateProvider(TimeProvider? timeProvider = null)
     {
@@ -19,21 +22,55 @@ public class SwedishLocalDateProvider : ILocalDateProvider
 
     public void SetClientLocalDate(DateOnly clientDate)
     {
+        SetClientLocalDate(clientDate, null);
+    }
+
+    public void SetClientLocalDate(DateOnly clientDate, string? timeZoneId)
+    {
+        if (!string.IsNullOrWhiteSpace(timeZoneId) &&
+            TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId.Trim(), out var resolvedTz))
+        {
+            _clientTimeZone = resolvedTz;
+            var tzToday = FromUtcInstant(_timeProvider.GetUtcNow(), resolvedTz);
+            if (clientDate == tzToday)
+            {
+                _clientOverrideDate = null;
+                _clientOverrideBaseDate = null;
+                return;
+            }
+
+            _clientOverrideDate = clientDate;
+            _clientOverrideBaseDate = tzToday;
+            return;
+        }
+
+        var fallbackToday = FromUtcInstant(_timeProvider.GetUtcNow(), GetEffectiveTimeZone());
+        if (clientDate == fallbackToday)
+        {
+            _clientOverrideDate = null;
+            _clientOverrideBaseDate = null;
+            return;
+        }
+
         _clientOverrideDate = clientDate;
+        _clientOverrideBaseDate = fallbackToday;
     }
 
     public DateOnly GetLocalToday()
     {
-        if (_clientOverrideDate.HasValue)
+        var currentTzToday = FromUtcInstant(_timeProvider.GetUtcNow(), GetEffectiveTimeZone());
+
+        if (_clientOverrideDate.HasValue && _clientOverrideBaseDate.HasValue)
         {
-            return _clientOverrideDate.Value;
+            var elapsedDays = currentTzToday.DayNumber - _clientOverrideBaseDate.Value.DayNumber;
+            return _clientOverrideDate.Value.AddDays(elapsedDays);
         }
 
-        var utcNow = _timeProvider.GetUtcNow();
-        var tz = ResolveSwedishOrLocalTimeZone();
-        var localDateTime = TimeZoneInfo.ConvertTime(utcNow, tz);
-        return DateOnly.FromDateTime(localDateTime.DateTime);
+        return currentTzToday;
     }
+
+    private TimeZoneInfo GetEffectiveTimeZone() =>
+        _clientTimeZone ?? ResolveSwedishOrLocalTimeZone();
 
     public static DateOnly FromUtcInstant(DateTimeOffset utcInstant, TimeZoneInfo? timeZone = null)
     {

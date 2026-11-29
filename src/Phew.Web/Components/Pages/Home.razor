@@ -194,7 +194,7 @@ else if (mealPlan != null)
     private CalendarService? _calendarService;
     private FamilyMemberNotifier? _familyMemberNotifier;
     private RecipeRatingNotifier? _recipeRatingNotifier;
-    private CancellationTokenSource? _midnightWatcherCts;
+    private LocalDateSyncService? _localDateSyncService;
     private Recipe? ratingTargetRecipe;
     private bool showRatingModal;
     private RecipeRatingSummary? todayRatingSummary;
@@ -203,6 +203,12 @@ else if (mealPlan != null)
     {
         var localDateProvider = ServiceProvider.GetService<ILocalDateProvider>() ?? new SwedishLocalDateProvider();
         currentLocalToday = localDateProvider.GetLocalToday();
+
+        _localDateSyncService = ServiceProvider.GetService<LocalDateSyncService>();
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged += HandleLocalDateChanged;
+        }
 
         _calendarService = ServiceProvider.GetService<CalendarService>();
         hasCalendarService = _calendarService != null;
@@ -224,37 +230,6 @@ else if (mealPlan != null)
         }
 
         await LoadDataAsync();
-
-        _midnightWatcherCts = new CancellationTokenSource();
-        _ = StartMidnightWatcherAsync(_midnightWatcherCts.Token);
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender)
-        {
-            try
-            {
-                var clientDateStr = await JSRuntime.InvokeAsync<string?>("phew.getClientLocalDate");
-                if (DateOnly.TryParseExact(clientDateStr, "yyyy-MM-dd", out var clientDate))
-                {
-                    var localDateProvider = ServiceProvider.GetService<ILocalDateProvider>();
-                    var currentLocal = localDateProvider?.GetLocalToday();
-                    localDateProvider?.SetClientLocalDate(clientDate);
-
-                    if (currentLocal != clientDate)
-                    {
-                        currentLocalToday = clientDate;
-                        await LoadDataAsync();
-                        StateHasChanged();
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore when prerendering or in bUnit testing
-            }
-        }
     }
 
     private async Task LoadDataAsync()
@@ -346,32 +321,27 @@ else if (mealPlan != null)
         return $"{dayName} {monthDate} · Vecka {week.IsoWeek}";
     }
 
-    private async Task StartMidnightWatcherAsync(CancellationToken token)
+    private void HandleLocalDateChanged(DateOnly newDate)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
-        while (!token.IsCancellationRequested)
+        if (_isDisposed)
+            return;
+
+        _ = InvokeAsync(async () =>
         {
+            if (_isDisposed || newDate == currentLocalToday)
+                return;
+
             try
             {
-                await timer.WaitForNextTickAsync(token);
-                var localDateProvider = ServiceProvider.GetService<ILocalDateProvider>() ?? new SwedishLocalDateProvider();
-                var latestToday = localDateProvider.GetLocalToday();
-                if (latestToday != currentLocalToday)
-                {
-                    currentLocalToday = latestToday;
-                    await LoadDataAsync();
-                    await InvokeAsync(StateHasChanged);
-                }
+                currentLocalToday = newDate;
+                await LoadDataAsync();
+                StateHasChanged();
             }
-            catch (OperationCanceledException)
+            catch (ObjectDisposedException)
             {
-                break;
+                // Ignore if component is disposing
             }
-            catch
-            {
-                // Defensive
-            }
-        }
+        });
     }
 
     private void OpenRatingModal(Recipe recipe)
@@ -440,8 +410,9 @@ else if (mealPlan != null)
         {
             _recipeRatingNotifier.OnChanged -= HandleRecipeRatingsChanged;
         }
-
-        _midnightWatcherCts?.Cancel();
-        _midnightWatcherCts?.Dispose();
+        if (_localDateSyncService != null)
+        {
+            _localDateSyncService.OnDateChanged -= HandleLocalDateChanged;
+        }
     }
 }
