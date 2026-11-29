@@ -306,4 +306,63 @@ public class UX2E1BAccessibilityTests : TestContext
         checkboxes.ElementAt(0).Change(true);
         cut.Find("li.ingredient-item").ClassList.Should().Contain("checked");
     }
+
+    [Fact]
+    public async Task RecipeDetail_HeroDescription_UsesThemeAwareCssClassWithoutInlineSecondaryTextColor()
+    {
+        using var dbFactory = new TestDbContextFactory();
+        var imageStorage = new MockImageStorageService();
+        var recipeService = new RecipeService(dbFactory, imageStorage, NullLogger<RecipeService>.Instance);
+        var categoryService = new CategoryService(dbFactory, NullLogger<CategoryService>.Instance);
+        var servingCalc = new ServingCalculator();
+        var shoppingListService = new ShoppingListService(dbFactory, new ShoppingListAggregator(servingCalc), new SwedishIngredientParser());
+
+        var created = await recipeService.CreateRecipeAsync(new Recipe
+        {
+            Title = "Krämig pastasås",
+            Description = "En snabb och smakrik vardagspasta med vitlök och örter.",
+            Servings = 4,
+            ServingsUnit = "portioner",
+            Ingredients = new List<Ingredient>
+            {
+                new() { OrderIndex = 1, Quantity = 400m, Unit = "g", Name = "pasta", RawText = "400 g pasta" }
+            },
+            Instructions = new List<InstructionStep>
+            {
+                new() { StepNumber = 1, InstructionText = "Koka pastan." }
+            }
+        });
+
+        Services.AddScoped<AppNotificationService>();
+        Services.AddSingleton<IImageStorageService>(imageStorage);
+        Services.AddSingleton(recipeService);
+        Services.AddSingleton(categoryService);
+        Services.AddSingleton(shoppingListService);
+        Services.AddSingleton(servingCalc);
+
+        var cut = RenderComponent<RecipeDetail>(parameters => parameters
+            .Add(p => p.Id, created.Id));
+
+        cut.WaitForAssertion(() =>
+        {
+            var description = cut.Find(".recipe-detail-hero-overlay p.recipe-detail-hero-description");
+            description.TextContent.Trim().Should().Be("En snabb och smakrik vardagspasta med vitlök och örter.");
+            (description.GetAttribute("style") ?? string.Empty).Should().NotContain("--rb-text-secondary");
+        });
+    }
+
+    [Fact]
+    public void RecipeDetail_HeroDescription_HasLightThemeHighContrastOverrideInAppCss()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var appCssPath = Path.Combine(repoRoot, "src", "Phew.Web", "wwwroot", "app.css");
+        File.Exists(appCssPath).Should().BeTrue($"expected app.css at {appCssPath}");
+
+        var css = File.ReadAllText(appCssPath);
+
+        css.Should().Contain(".recipe-detail-hero-description {");
+        css.Should().Contain("color: var(--rb-text-secondary);");
+        css.Should().Contain("[data-theme=\"light\"] .recipe-detail-hero-description");
+        css.Should().Contain("color: rgba(255, 255, 255, 0.92);");
+    }
 }
