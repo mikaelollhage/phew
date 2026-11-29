@@ -428,8 +428,8 @@ public class CalendarPageAndHomeTests : TestContext
         cut.WaitForAssertion(() =>
         {
             cut.Markup.Should().Contain("Köttfärssås");
-            cut.Find(".home-calendar-section").TextContent.Should().Contain("Inga händelser idag.");
-            cut.Find(".home-calendar-section").TextContent.Should().Contain("Inga fler händelser denna vecka.");
+            cut.Find(".home-calendar-section").TextContent.Should().Contain("En lugn dag idag");
+            cut.Find(".home-calendar-section").TextContent.Should().Contain("Inga planerade aktiviteter.");
             cut.Find("a.home-calendar-open-link").GetAttribute("href").Should().Be("/kalender");
         });
 
@@ -453,8 +453,11 @@ public class CalendarPageAndHomeTests : TestContext
         {
             var calSection = cut.Find(".home-calendar-section");
             calSection.TextContent.Should().Contain("Föräldramöte");
-            calSection.TextContent.Should().Contain("Fredagsmys");
+            calSection.TextContent.Should().Contain("Resten av veckan");
         });
+
+        cut.Find("#home-calendar-rest-of-week-toggle").Click();
+        cut.Find("#home-calendar-rest-of-week").TextContent.Should().Contain("Fredagsmys");
     }
 
     [Fact]

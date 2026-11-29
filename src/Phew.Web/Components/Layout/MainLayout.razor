@@ -190,6 +190,7 @@
             {
                 isMobileNavMode = await JSRuntime.InvokeAsync<bool>("phew.registerNavDrawerListener", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phewReconnect.init");
+                await JSRuntime.InvokeVoidAsync("phewQuickNav.init");
                 var clientDateInfo = await JSRuntime.InvokeAsync<ClientLocalDateInfo?>("phewLocalDate.init", _dotNetRef);
                 if (clientDateInfo != null &&
                     DateOnly.TryParseExact(clientDateInfo.Date, "yyyy-MM-dd", out var clientDate))
@@ -380,6 +381,7 @@
                 await JSRuntime.InvokeVoidAsync("phew.unregisterThemeListener", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phew.unregisterNavDrawerListener", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phewLocalDate.dispose");
+                await JSRuntime.InvokeVoidAsync("phewQuickNav.dispose");
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
             {

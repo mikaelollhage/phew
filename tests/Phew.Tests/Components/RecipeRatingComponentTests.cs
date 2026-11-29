@@ -314,15 +314,16 @@ public class RecipeRatingComponentTests : TestContext
         var cut = RenderComponent<Home>();
         cut.WaitForAssertion(() => cut.Find(".todays-dinner-card").ClassList.Should().Contain("has-image"));
 
+        var dinnerSection = cut.Find(".home-dinner-section");
         var card = cut.Find(".todays-dinner-card");
         card.QuerySelector(".todays-dinner-image-wrap").Should().NotBeNull();
         card.QuerySelector(".todays-dinner-image-gradient").Should().BeNull();
         card.QuerySelector(".todays-dinner-title")!.TextContent.Trim().Should().Be(longTitle);
-        card.QuerySelector(".todays-dinner-header .home-card-title")!.TextContent.Should().Be("Dagens middag");
+        dinnerSection.QuerySelector(".home-section-heading")!.TextContent.Should().Be("Dagens middag");
         card.QuerySelector(".todays-dinner-meta")!.TextContent.Should().Contain("90 min").And.Contain("4 portioner");
         card.QuerySelector(".todays-dinner-cook-btn").Should().NotBeNull();
         card.QuerySelector(".todays-dinner-view-btn").Should().NotBeNull();
-        card.QuerySelector(".todays-dinner-week-link").Should().NotBeNull();
+        dinnerSection.QuerySelector(".todays-dinner-week-link").Should().NotBeNull();
 
         // Rating badge remains interactive
         cut.Find(".todays-dinner-rating-badge").Click();

@@ -520,6 +520,36 @@ public class WeeklyMenuService
     }
 
     /// <summary>
+    /// Retrieves today's planned meal for the start page (Home), supporting both Confirmed and Draft saved menus.
+    /// </summary>
+    public async Task<PlannedDayMealDto> GetTodaysPlannedMealAsync(
+        DateOnly localToday,
+        CancellationToken cancellationToken = default)
+    {
+        var todayWeek = CalendarWeek.FromDate(localToday);
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var todayMenu = await context.WeeklyMenus
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Where(m => m.WeekStartDate == todayWeek.WeekStartDate)
+            .Include(m => m.Days)
+                .ThenInclude(d => d.Recipe)
+                    .ThenInclude(r => r!.Instructions)
+            .Include(m => m.Days)
+                .ThenInclude(d => d.Recipe)
+                    .ThenInclude(r => r!.RecipeCategories)
+                        .ThenInclude(rc => rc.Category)
+            .Include(m => m.Days)
+                .ThenInclude(d => d.Recipe)
+                    .ThenInclude(r => r!.Ratings)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return ExtractDayMeal(todayWeek, localToday, todayMenu);
+    }
+
+    /// <summary>
     /// Retrieves the meal plan for the start page (Home) containing both today's planned dinner and tomorrow's meal,
     /// supporting both Confirmed and Draft saved menus and handling week transitions (e.g. Sunday to Monday).
     /// </summary>

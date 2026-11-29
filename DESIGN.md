@@ -145,34 +145,25 @@ The owner has approved a minimalist reconnection and recovery status pattern (`P
 
 **Implementation & verification status:** Implemented in `MainLayout.razor`, `app.css` and `reconnect-handler.js`; verified with Release build (`0` warnings), `1 055` .NET tests, `10` JS unit tests and simulated headless Edge verification across `28` viewport/theme combinations (`320–430 px`, mobile landscape, tablet, desktop; Light, Dark and System). Physical-device PWA verification remains pending.
 
-## 9. Planned design directions (not yet implemented)
+### Home v0.5 — HOME-UX-2 and HOME-NAV-1 (Owner-approved direction, implemented)
 
-### Upcoming Home redesign — HOME-UX-2
+The owner has approved the minimalist **Home v0.5** redesign (`HOME-UX-2`) and adaptive personal quick navigation (`HOME-NAV-1`), prioritizing them ahead of `TODO-1C`.
 
-`HOME-UX-2` is an approved design direction currently undergoing prototype refinement, not an implemented or fully approved final design.
+**Approved mobile-first structure (exact order):**
+1. Existing global application header (`MainLayout.razor` — unchanged).
+2. Current date and week number (`Söndag 29 november` / `Vecka 48` in sentence-case Swedish).
+3. Personalized quick navigation (`"Dina vanligaste sidor"` with discreet accessible info disclosure).
+4. Today's dinner (`"Dagens middag"`).
+5. Family calendar (`"Familjens kalender"` in Calendar Hybrid visual language).
 
-Current design direction:
-- Clear date heading.
-- Compact presentation of today's dinner.
-- Secondary presentation of tomorrow's dinner.
-- Hybrid-inspired calendar summary.
-- Consistent Fluent UI icons.
-- Removal of large static quick-navigation cards.
-- Equal consideration of Light and Dark themes.
+**Key approved decisions:**
+- **Tomorrow's dinner removed:** Home focuses exclusively on today's dinner; tomorrow's meal card and Home-specific tomorrow retrieval are removed completely. Future meals remain in `Veckomeny`.
+- **Static shortcut cards removed:** The large `"Snabbval i vardagen"` cards are replaced by a lightweight 4-column horizontal row (`QuickNavigationSection.razor`) directly below the date/week heading, with `~48 × 48 px` softly tinted icon surfaces, consistent Fluent line icons, short Swedish labels, and `>= 44 × 44 px` touch targets without an enclosing card.
+- **Adaptive, but predictable (stability must not become stagnation):** Default order for new/unavailable storage is `Inköpslista`, `Kalender`, `Veckomeny`, `Att göra`. The ranking updates only when Home is entered (never while Home is visible), adapts gradually via 14-day exponential decay and 20% relative hysteresis, protects cold-start defaults until meaningful usage (`>= 2.0` for non-defaults), and recovers cleanly from prolonged inactivity (`< 0.1` inactive threshold) so stale historical items never retain positions over active usage.
+- **Today's dinner states:** Section heading `"Dagens middag"` outside the softly tinted surface with discreet semantic status (`"Spikad meny"` in green or `"Preliminär meny"` in gold/amber), `16:7` compact mobile image ratio when available, equal-width `"Laga!"` and `"Visa recept"` actions, rating interaction, and lightweight `"Visa hela veckomenyn →"` link. Empty state shows a calm utensil icon, `"Ingen middag planerad för idag"`, and `"Välj rätt i veckomenyn"` / `"Bläddra bland recept"`.
+- **Home calendar Hybrid presentation:** Reuses `CAL-UX-1.1` Hybrid tokens without an enclosing card: softly tinted `"Idag · N aktiviteter"` header, compact event rows with `3 px` muted green left accent, tabular time column, participants, location (Fluent `Location` icon), Fluent `ArrowSync`/`Alert` icons (no emojis), compact `"En lugn dag idag"` empty state, collapsed-by-default `"Resten av veckan"` disclosure with day-grouped Hybrid rows, and lightweight `"Öppna kalendern →"` link.
 
-Alternative Home states still require prototype review before implementation.
-
-### Adaptive Quick Navigation — HOME-NAV-1
-
-`HOME-NAV-1` is an owner-approved feature concept recorded as planned functionality (not implemented):
-- Four adaptive quick-navigation destinations near the top of Home, immediately below the date, in a compact icon-and-label presentation.
-- Heading: `"Dina vanligaste sidor"`, accompanied by a discreet, accessible information control explaining the adaptive behavior.
-- **Privacy & storage:** Browser-local usage history only; no database changes, no external analytics or tracking, and no additional server requests solely for usage tracking.
-- **Stability & scope:** Stable ordering while Home is displayed; gradual adaptation to sustained changes in usage; preservation of the complete hamburger navigation; administrative destinations excluded from adaptive ranking.
-- **Default destinations:** `Inköpslista`, `Kalender`, `Veckomeny`, `Att göra`.
-- **Proposed information text:** `"Här visas de fyra sidor du använder mest. Genvägarna anpassas automatiskt efter dina vanor. Informationen sparas endast i din webbläsare."`
-
-The detailed ranking algorithm, decay policy, stability thresholds, route classification and implementation contract will be finalized in a separate task.
+**Implementation & verification status:** Implemented in `Home.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `WeeklyMenuService.cs`, `MainLayout.razor`, `App.razor`, `quick-nav.js` and `app.css`; verified in automated tests and clean Release build. Physical-device verification and owner acceptance remain separate from implementation completion.
 
 ## 10. Phased UI strategy & design review roadmap
 
@@ -186,7 +177,7 @@ The detailed ranking algorithm, decay policy, stability thresholds, route classi
 
 The proposed Minimalist UI Refresh will review the following areas. This is a design inventory, not a committed implementation order or a replacement for `BACKLOG.md`.
 
-- [ ] Home (`HOME-UX-2` and `HOME-NAV-1` undergoing prototype refinement)
+- [x] Home (`HOME-UX-2` and `HOME-NAV-1` implemented in v0.5; physical-device verification pending)
 - [ ] Recipe overview
 - [ ] Recipe details
 - [ ] Recipe creation and editing
@@ -229,3 +220,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29:** Documented `CAL-UX-1.1` Hybrid calendar visual grouping refinement and updated design principles (hierarchy, visual grouping, spacing, realistic density validation).
 - **2026-11-29:** Added the reusable touch gesture principle (`CAL-UX-1.2`): gestures enhance existing navigation without replacing accessible visible controls or interfering with normal scrolling.
 - **2026-11-29 (`ARCH-1B`):** Recorded owner approval of `CAL-UX-1`, `CAL-UX-1.1` (Hybrid) and `CAL-UX-1.2` on physical Android (with iOS unconfirmed and desktop optimization deferred to Phase 2), added the 3-phase *Mobile First, Desktop Refined* strategy, added the *Adaptive, but predictable* principle, and recorded `HOME-UX-2` and `HOME-NAV-1` as planned design directions.
+- **2026-11-29 (`HOME-NAV-1` & `HOME-UX-2`):** Recorded the owner-approved Home v0.5 design (removal of tomorrow's dinner and static shortcut cards, adaptive quick navigation `"Dina vanligaste sidor"`, today's dinner states, and Calendar Hybrid Home summary) and documented that stability must not become stagnation.

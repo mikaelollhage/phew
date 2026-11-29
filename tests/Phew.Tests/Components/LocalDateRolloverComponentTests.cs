@@ -153,10 +153,11 @@ public class LocalDateRolloverComponentTests : TestContext
         var cut = RenderComponent<Home>();
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".home-date-intro").TextContent.Should().Contain("Måndag 2 november · Vecka 45");
+            cut.Find(".home-date-intro").TextContent.Should().Contain("Måndag 2 november");
+            cut.Find(".home-week-intro").TextContent.Should().Contain("Vecka 45");
             cut.Markup.Should().Contain("Måndagspasta");
-            cut.Markup.Should().Contain("Tisdagssoppa");
-            cut.Markup.Should().Contain("Tisdagsträning");
+            cut.Markup.Should().NotContain("Tisdagssoppa");
+            cut.Markup.Should().Contain("En lugn dag idag");
         });
 
         // Advance past midnight to Tuesday 2026-11-03 00:05 CET
@@ -166,10 +167,11 @@ public class LocalDateRolloverComponentTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            cut.Find(".home-date-intro").TextContent.Should().Contain("Tisdag 3 november · Vecka 45");
+            cut.Find(".home-date-intro").TextContent.Should().Contain("Tisdag 3 november");
+            cut.Find(".home-week-intro").TextContent.Should().Contain("Vecka 45");
             cut.Markup.Should().Contain("Tisdagssoppa");
-            cut.Markup.Should().Contain("Onsdagsgryta");
-            cut.Markup.Should().Contain("Onsdagsmöte");
+            cut.Markup.Should().NotContain("Onsdagsgryta");
+            cut.Markup.Should().Contain("Tisdagsträning");
         });
     }
 

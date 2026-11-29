@@ -254,14 +254,15 @@ public class HomePageAndMealPlanTests : TestContext
         {
             cut.Find("h1.visually-hidden").TextContent.Should().Be("Hem");
             cut.Find(".home-date-intro").TextContent.Should().Contain("Måndag");
-            cut.Find(".home-date-intro").TextContent.Should().Contain("Vecka 45");
+            cut.Find(".home-week-intro").TextContent.Should().Contain("Vecka 45");
 
-            // Dagens middag-kort
+            // Dagens middag
+            var dinnerSection = cut.Find(".home-dinner-section");
+            dinnerSection.QuerySelector("h2.home-section-heading")!.TextContent.Should().Be("Dagens middag");
+            dinnerSection.TextContent.Should().Contain("Spikad meny");
+
             var hero = cut.Find(".todays-dinner-card");
-            hero.ClassList.Should().Contain("home-card");
-            hero.QuerySelector("h2.home-card-title")!.TextContent.Should().Be("Dagens middag");
             hero.TextContent.Should().Contain("Krämig lax med dill");
-            hero.TextContent.Should().Contain("Spikad meny");
             hero.TextContent.Should().Contain("4 portioner");
 
             // Knappar
@@ -273,12 +274,9 @@ public class HomePageAndMealPlanTests : TestContext
             viewBtn.GetAttribute("href").Should().Be($"/recept/{r1.Id}");
             viewBtn.ClassList.Should().Contain("btn-secondary-custom");
 
-            // Morgondagens middag-kort
-            var tomorrow = cut.Find(".home-tomorrow-card");
-            tomorrow.ClassList.Should().Contain("home-card");
-            tomorrow.QuerySelector("h2.home-card-title")!.TextContent.Should().Be("Morgondagens middag");
-            tomorrow.TextContent.Should().Contain("Vegansk linsgryta");
-            tomorrow.TextContent.Should().Contain("6 portioner");
+            // Morgondagens middag ska inte visas på startsidan (HOME-UX-2)
+            cut.FindAll(".home-tomorrow-card").Should().BeEmpty();
+            cut.Markup.Should().NotContain("Vegansk linsgryta");
         });
     }
 
@@ -297,9 +295,9 @@ public class HomePageAndMealPlanTests : TestContext
 
         cut.WaitForAssertion(() =>
         {
-            var hero = cut.Find(".todays-dinner-card");
-            hero.TextContent.Should().Contain("Planerat i utkast");
-            hero.TextContent.Should().Contain("Planeringen är ett utkast");
+            var dinnerSection = cut.Find(".home-dinner-section");
+            dinnerSection.TextContent.Should().Contain("Preliminär meny");
+            dinnerSection.QuerySelector(".todays-dinner-week-link")!.TextContent.Should().Contain("Visa hela veckomenyn");
 
             // Matlagningsknappen ska fortfarande fungera i utkast
             var cookBtn = cut.Find("a.todays-dinner-cook-btn");
@@ -347,7 +345,7 @@ public class HomePageAndMealPlanTests : TestContext
         cut.WaitForAssertion(() =>
         {
             cut.FindAll(".todays-dinner-card").Should().ContainSingle();
-            cut.FindAll(".home-tomorrow-card").Should().BeEmpty("Morgondagens kort ska inte visas om ingen rätt är planerad");
+            cut.FindAll(".home-tomorrow-card").Should().BeEmpty("Morgondagens kort ska inte visas på startsidan");
         });
     }
 
@@ -359,7 +357,7 @@ public class HomePageAndMealPlanTests : TestContext
         using var _ = dbFactory;
 
         var cut = RenderComponent<Home>();
-        cut.WaitForAssertion(() => cut.Find(".home-date-intro").TextContent.Should().Contain("Vecka 45"));
+        cut.WaitForAssertion(() => cut.Find(".home-week-intro").TextContent.Should().Contain("Vecka 45"));
 
         var act = () => cut.Dispose();
         act.Should().NotThrow();

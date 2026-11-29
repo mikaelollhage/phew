@@ -11,7 +11,7 @@
 
 Applikationen omfattar följande funktionella områden:
 
-- **Startsida (`/`)**: Dagens och morgondagens middag, kalendersammanfattning och snabböversikt.
+- **Startsida (`/`)**: Dagens middag (`GetTodaysPlannedMealAsync`), adaptiva webbläsarlokala snabbval (`HOME-NAV-1`) och kalendersammanfattning i Hybrid-stil (`HOME-UX-2`). Morgondagens middag har tagits bort från startsidan.
 - **Recept & Familjebetyg (`/recept`, `/recept/{id}`, `/favoriter`, `/kategorier`, `/importera`, `/recept/{id}/laga`)**: Skapa, redigera, duplicera, betygsätta per familjemedlem (inklusive Bayesiansk dämpning), skala portioner, importera recept deterministiskt från webben med SSRF-skydd samt laga mat i steg-för-steg-läge med Screen Wake Lock.
 - **Veckomeny (`/veckomeny`)**: Veckoplanering med kategoribaserad menygenerator (viktad matchning mot recept och skafferiminne) samt integrerad inköpslisteöverföring med bidragsspårning.
 - **Delad Inköpslista (`/inkopslista` & `POST /api/voice/shopping-list/add`)**: Realtidssynkroniserad inköpslista med enhetsnormalisering, sammanslagning av kompatibla mått, mängdfri importstandard och röstintegrations-API.
@@ -292,7 +292,28 @@ Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifi
   - Registrerar passiva `touchstart`, `touchmove`, `touchend`, `touchcancel` samt en capturing `click`-lyssnare per handtag i `Map`.
   - Standardparametrar: `minHorizontalPx: 60`, `horizontalToVerticalRatio: 1.5`, `edgeGuardPx: 24`, `clickSuppressMs: 400`.
   - Blockerar vid frånkopplad krets (`phew-circuit-disconnected` / `#components-reconnect-modal`), öppen modal och exkluderade kontroller (formulärfält, kalenderknappar, filterbar, dialoger). Skickar ett enda `OnSwipeWeekAsync`-anrop per giltigt svep.
-- **Övriga JS-moduler**: `cooking-helper.js` (Screen Wake Lock, tema-synk, navigeringslåda, kalenderfilter i `localStorage`, drag-och-släpp för inköp/veckomeny/ingredienser), `calendar-push.js` (PushManager-prenumeration) och `recipe-picker.js`.
+- **Övriga JS-moduler**: `quick-nav.js` (`window.phewQuickNav` för `HOME-NAV-1` klientlokal spårning och rankning), `cooking-helper.js` (Screen Wake Lock, tema-synk, navigeringslåda, kalenderfilter i `localStorage`, drag-och-släpp för inköp/veckomeny/ingredienser), `calendar-push.js` (PushManager-prenumeration) och `recipe-picker.js`.
+
+---
+
+## 16b. Adaptiva Snabbval och Minimalistisk Startsida (`HOME-NAV-1` & `HOME-UX-2`)
+
+- **Integritet & lagring (`localStorage['phew.home.quickNavigation']`)**:
+  - Lagrar enbart `version: 1`, `scores` (`{ score, updatedAt }` per tillåtet destinations-ID), `displayedOrder` (4 unika ID:n) och `hasEstablishedRanking` (boolean).
+  - Inga URL:er, frågesträngar, receptnamn/ID:n, kalenderdata, familjemedlemmar, databasmigreringar, cookies eller extern telemetri. Saknad, ogiltig eller blockerad `localStorage` faller säkert tillbaka till standardordningen.
+- **Navigationsspårning (`wwwroot/js/quick-nav.js`)**:
+  - Initieras en gång per krets i `MainLayout.razor` (`phewQuickNav.init()`) och städas upp i `DisposeAsync` (`phewQuickNav.dispose()`).
+  - Lyssnar lokalt i webbläsaren på `history.pushState`, `history.replaceState` och `popstate` utan extra serveranrop eller timers.
+  - **Tillåtna destinationer & gruppering**: `shopping-list` (`/inkopslista`), `calendar` (`/kalender`), `weekly-menu` (`/veckomeny`), `todo` (`/att-gora`), `recipes` (`/recept` och `/recept/{id}`), `favorites` (`/favoriter`), `categories` (`/kategorier`).
+  - **Exkluderade rutter**: `/` (återställer grupp så att retur till Hem följt av nytt besök räknas), `/installningar`, `/backup`, `/importera`, `/recept/ny`, `/recept/{id}/redigera` och `/recept/{id}/laga` (bevarar `recipes`-gruppen så att matlagningsläge inte blåser upp poängen vid retur). Omladdningar, omritningar, SignalR-återanslutningar och enbart query/hash-ändringar räknas aldrig.
+- **Poängmodell & rankning (`evaluateRanking`)**:
+  - **Exponentiell avklingning**: `effectiveScore = storedScore * 0.5^(elapsedDays / 14)` (`HALF_LIFE_DAYS = 14`, lat beräkning utan timers, skydd mot bakåtställd klocka/framtida tidsstämplar).
+  - **Inaktivitetströskel (`INACTIVITY_THRESHOLD = 0.1`)**: Destinationer med `effectiveScore < 0.1` är inaktiva och förlorar all historisk rankningsfördel. Om alla är inaktiva återställs `DEFAULT_ORDER` och kallstartsskyddet (`hasEstablishedRanking = false`).
+  - **Kallstartsskydd (`COLD_START_ADMISSION_THRESHOLD = 2.0`)**: I en ny eller återställd webbläsare kräver icke-standarddestinationer minst `2.0` effektiv poäng för att ersätta en standardgenväg.
+  - **Relativ hysteres (`RELATIVE_HYSTERESIS_FACTOR = 1.20`)**: Mellan aktiva destinationer krävs `challengerScore > incumbentScore * 1.20` (20% relativ fördel) för att byta plats. Den tidigare fasta absoluta tröskeln (`>= 2` poäng) avvisades eftersom den lät gamla destinationer med nästan noll kvarvarande poäng behålla topplaceringar efter lång inaktivitet (t.ex. 140 dagar).
+  - **Determinism & stabilitet**: `QuickNavigationSection.razor` anropar `phewQuickNav.getShortcuts()` exakt en gång per besök på Hem (`OnAfterRenderAsync(firstRender: true)`) och ändrar aldrig ordningen under pågående besök.
+- **Datahämtning på Hem (`HOME-UX-2`)**:
+  - `Home.razor` använder `WeeklyMenuService.GetTodaysPlannedMealAsync(currentLocalToday)` som enbart hämtar innevarande veckas meny utan morgondagslogik. `GetHomeMealPlanAsync` bevaras i `WeeklyMenuService` för bakåtkompatibilitet i tjänstetester.
 
 ---
 
@@ -326,9 +347,9 @@ Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 M
 
 ## 20. Automatiserad Testning och Verifiering
 
-Testprojektet `tests/Phew.Tests` omfattar **78 C#-testfiler** och **3 Node.js-testfiler**:
+Testprojektet `tests/Phew.Tests` omfattar **79 C#-testfiler** och **4 Node.js-testfiler**:
 
 - **Domänenhetstester (`Core/`)**: `SwedishIngredientParser`, `VoiceShoppingListParser`, `ServingCalculator`, `ShoppingListAggregator`, `WeeklyMenuGenerator`, `CalendarRecurrenceExpander`, `CalendarMemberFilter`, `SwedishLocalDateProvider`, m.fl.
 - **Integrationstester (`Infrastructure/`, `Integration/`)**: Riktig SQLite i minnet/temp, `ZipBackupService`-transaktioner och Zip-Slip/Zip-Bomb, SSRF-blockering, Web Push-kryptering och `WebApplicationFactory<Program>`-tester (inklusive `/api/voice/shopping-list/add`, `/health` och `deploy.ps1 -DryRun -SkipTests`).
 - **UI-komponenttester (`Components/`)**: `bUnit`-tester för Blazor-sidor, kalender, inköpsimport, matlagningsläge och återanslutningsbanner.
-- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js`, `swipe-gesture.test.js` och `local-date.test.js` körs direkt med `node`.
+- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js`, `swipe-gesture.test.js`, `local-date.test.js` och `quick-nav.test.js` körs direkt med `node`.

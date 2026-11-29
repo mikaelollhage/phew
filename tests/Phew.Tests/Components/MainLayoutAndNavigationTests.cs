@@ -156,14 +156,15 @@ public class MainLayoutAndNavigationTests : TestContext
         cut.WaitForAssertion(() =>
         {
             cut.Find(".home-date-intro").TextContent.Should().Contain("Måndag");
-            cut.Find(".home-empty-state").TextContent.Should().Contain("Dags att planera veckan?");
-            cut.Find("#home-empty-plan-week-btn").GetAttribute("href").Should().Be("/veckomeny");
+            cut.Find(".home-empty-state").TextContent.Should().Contain("Ingen middag planerad för idag");
+            cut.Find("#home-empty-choose-menu-btn").GetAttribute("href").Should().Be("/veckomeny");
             cut.Find("#home-empty-browse-recipes-btn").GetAttribute("href").Should().Be("/recept");
 
-            // Snabbval
-            cut.Find("#home-shortcut-weekly-menu").GetAttribute("href").Should().Be("/veckomeny");
-            cut.Find("#home-shortcut-shopping-list").GetAttribute("href").Should().Be("/inkopslista");
-            cut.Find("#home-shortcut-recipes").GetAttribute("href").Should().Be("/recept");
+            // Adaptiva snabbval (standardordning)
+            cut.Find("#home-quick-nav-shopping-list").GetAttribute("href").Should().Be("/inkopslista");
+            cut.Find("#home-quick-nav-calendar").GetAttribute("href").Should().Be("/kalender");
+            cut.Find("#home-quick-nav-weekly-menu").GetAttribute("href").Should().Be("/veckomeny");
+            cut.Find("#home-quick-nav-todo").GetAttribute("href").Should().Be("/att-gora");
         });
     }
 

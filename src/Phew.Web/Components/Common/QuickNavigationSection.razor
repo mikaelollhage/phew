@@ -1,0 +1,148 @@
+@using Microsoft.FluentUI.AspNetCore.Components
+@using Icons = Microsoft.FluentUI.AspNetCore.Components.Icons
+@inject IJSRuntime JSRuntime
+
+<section class="home-quick-nav-section" aria-labelledby="home-quick-nav-heading">
+    <div class="home-quick-nav-header">
+        <h2 id="home-quick-nav-heading" class="home-section-heading">Dina vanligaste sidor</h2>
+        <button type="button"
+                id="home-quick-nav-info-btn"
+                class="home-quick-nav-info-btn"
+                aria-label="Om personliga snabbval"
+                aria-expanded="@(isInfoOpen ? "true" : "false")"
+                aria-controls="home-quick-nav-info-panel"
+                @onclick="ToggleInfo"
+                @onkeydown="HandleInfoKeyDown">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </div>
+
+    @if (isInfoOpen)
+    {
+        <div id="home-quick-nav-info-panel"
+             class="home-quick-nav-info-panel"
+             role="region"
+             aria-label="Personliga snabbval"
+             @onkeydown="HandleInfoKeyDown">
+            <div class="home-quick-nav-info-content">
+                <strong class="home-quick-nav-info-title">Personliga snabbval</strong>
+                <p class="home-quick-nav-info-text">
+                    Här visas de fyra sidor du använder mest. Genvägarna anpassas automatiskt efter dina vanor. Informationen sparas endast i din webbläsare.
+                </p>
+            </div>
+            <button type="button"
+                    class="home-quick-nav-info-close"
+                    aria-label="Stäng information om personliga snabbval"
+                    @onclick="CloseInfo">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+        </div>
+    }
+
+    <nav class="home-quick-nav-grid" aria-label="Dina vanligaste sidor">
+        @foreach (var item in displayedItems)
+        {
+            <a href="@item.Route"
+               class="home-quick-nav-item"
+               id="@($"home-quick-nav-{item.Id}")"
+               data-quick-nav-id="@item.Id">
+                <span class="home-quick-nav-icon-surface" aria-hidden="true">
+                    <FluentIcon Value="@item.Icon" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+                <span class="home-quick-nav-label">@item.Label</span>
+            </a>
+        }
+    </nav>
+</section>
+
+@code {
+    public sealed record QuickNavDestination(string Id, string Label, string Route, Icon Icon);
+
+    private static readonly QuickNavDestination[] AllDestinations =
+    [
+        new("shopping-list", "Inköpslista", "/inkopslista", new Icons.Regular.Size24.Cart()),
+        new("calendar", "Kalender", "/kalender", new Icons.Regular.Size24.CalendarDate()),
+        new("weekly-menu", "Veckomeny", "/veckomeny", new Icons.Regular.Size24.CalendarLtr()),
+        new("todo", "Att göra", "/att-gora", new Icons.Regular.Size24.CheckboxChecked()),
+        new("recipes", "Recept", "/recept", new Icons.Regular.Size24.BookOpen()),
+        new("favorites", "Favoriter", "/favoriter", new Icons.Regular.Size24.Star()),
+        new("categories", "Kategorier", "/kategorier", new Icons.Regular.Size24.Tag())
+    ];
+
+    private static readonly Dictionary<string, QuickNavDestination> DestinationById =
+        AllDestinations.ToDictionary(d => d.Id, StringComparer.Ordinal);
+
+    private static readonly QuickNavDestination[] DefaultItems = AllDestinations.Take(4).ToArray();
+
+    private QuickNavDestination[] displayedItems = DefaultItems;
+    private bool _hasEvaluatedForVisit;
+    private bool isInfoOpen;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _hasEvaluatedForVisit)
+        {
+            return;
+        }
+
+        _hasEvaluatedForVisit = true;
+        try
+        {
+            var ids = await JSRuntime.InvokeAsync<string[]?>("phewQuickNav.getShortcuts");
+            var resolved = ResolveUniqueFour(ids);
+            if (resolved != null && !resolved.SequenceEqual(displayedItems))
+            {
+                displayedItems = resolved;
+                StateHasChanged();
+            }
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Keep default items when localStorage or JS interop is unavailable
+        }
+    }
+
+    private static QuickNavDestination[]? ResolveUniqueFour(string[]? ids)
+    {
+        if (ids == null || ids.Length == 0)
+        {
+            return null;
+        }
+
+        var result = new List<QuickNavDestination>(4);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            if (!string.IsNullOrEmpty(id) &&
+                seen.Add(id) &&
+                DestinationById.TryGetValue(id, out var dest))
+            {
+                result.Add(dest);
+                if (result.Count == 4)
+                {
+                    return result.ToArray();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void ToggleInfo()
+    {
+        isInfoOpen = !isInfoOpen;
+    }
+
+    private void CloseInfo()
+    {
+        isInfoOpen = false;
+    }
+
+    private void HandleInfoKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && isInfoOpen)
+        {
+            isInfoOpen = false;
+        }
+    }
+}

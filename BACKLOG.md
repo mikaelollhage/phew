@@ -79,9 +79,10 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 
 1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd och godkänd av ägaren)*.
 2.  `BUG-2` --- Delad receptbildsintegritet *(driftsatt och verifierad av ägaren)*.
-3.  `BUG-1` --- Midnattsomslag *(Medium; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens verifiering)*.
-4.  `TODO-1C` --- Jarvis REST-API *(nästa planerade funktionella uppgift)*.
-5.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
+3.  `BUG-1` --- Midnattsomslag *(Medium; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens fysiska midnattsverifiering)*.
+4.  `HOME-NAV-1` & `HOME-UX-2` --- Adaptiva snabbval och minimalistisk Startsida v0.5 *(prioriterad av ägaren före `TODO-1C`; implementerad och verifierad lokalt; inväntar produktionsdeploy och ägarens verifiering)*.
+5.  `TODO-1C` --- Jarvis REST-API *(nästa planerade funktionella uppgift)*.
+6.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
@@ -129,11 +130,21 @@ Följande prioritetsordning gäller för kommande funktionella uppgifter (separa
 Godkänd trestegsstrategi och parallellt designspår enligt `DESIGN.md` (designgodkännande innebär inte automatiskt godkännande för implementation):
 
 1.  **Kalenderns mobila omdesign godkänd** (`CAL-UX-1`, `CAL-UX-1.1` Hybrid i ljust och mörkt tema samt `CAL-UX-1.2` svepnavigering verifierade och godkända på fysisk Android; fysisk iOS-verifiering ej bekräftad).
-2.  **Prototypförfining av `HOME-UX-2` och `HOME-NAV-1`** (adaptiva genvägar `"Dina vanligaste sidor"` lokalt i webbläsaren).
+2.  **`HOME-UX-2` och `HOME-NAV-1`** implementerade lokalt (Home v0.5 med adaptiva genvägar `"Dina vanligaste sidor"` lokalt i webbläsaren; inväntar produktionsdeploy och ägarens fysiska verifiering).
 3.  **Återstående mobila sidomdesigner** enligt *Prototype First* (bevara desktopkompatibilitet och tillgänglighet genom hela Fas 1).
 4.  **`TODO-UX-1`** sist bland aktiva mobila UI-omdesignprojekt.
 5.  **Desktop Refinement (Fas 2)** efter godkänd mobil design (inklusive desktopspecifik kalenderoptimering).
 6.  **Final Design Consistency Audit (Fas 3)**.
+
+### HOME-NAV-1 --- Adaptiva personliga snabbval
+
+-   [x] Implementerad och verifierad lokalt i kod och automatiserade tester (`quick-nav.js`, `QuickNavigationSection.razor`, `MainLayout.razor`, `App.razor`, `app.css`, `quick-nav.test.js`, `HomeV05AndQuickNavTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`); produktionsdeploy och ägarens verifiering återstår.
+-   **Prototypfynd & korrigerad rankning:** Ägaren identifierade att prototypens fasta absoluta hysteres (`>= 2` poäng) lät gamla destinationer (`Kategorier`, `Favoriter`) behålla topplaceringar efter 140 dagars inaktivitet trots att deras avklingade poäng var nära noll. Produktionsimplementationen ersätter detta med `INACTIVITY_THRESHOLD = 0.1`, kallstartsskydd (`>= 2.0` för icke-standarddestinationer vid ny/återställd profil), `14`-dagars halveringstid och ren relativ hysteres (`> 1.20x`) mellan aktiva destinationer.
+
+### HOME-UX-2 --- Minimalistisk omdesign av Startsidan (Home v0.5)
+
+-   [x] Implementerad och verifierad lokalt i kod och automatiserade tester (`Home.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `WeeklyMenuService.cs`, `app.css`, `HomeV05AndQuickNavTests.cs`, `HomePageAndMealPlanTests.cs`, `LocalDateRolloverComponentTests.cs`, `RecipeRatingComponentTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`); produktionsdeploy och ägarens verifiering återstår.
+-   **Struktur & rensning:** Exakt ordning (global header -> datum/vecka -> `"Dina vanligaste sidor"` -> `"Dagens middag"` -> `"Familjens kalender"`), borttagen morgondagens middag (inklusive `GetTodaysPlannedMealAsync` utan morgondagshämtning), borttagna statiska genvägskort, `"Preliminär meny"`-status, Calendar Hybrid-kalendersammanfattning med Fluent-ikoner utan emojis samt kollapsad `"Resten av veckan"`.
 
 ### CAL-UX-1 --- Minimalistisk omdesign av kalendern
 
@@ -245,6 +256,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `HOME-NAV-1` och `HOME-UX-2` prioriterade före `TODO-1C`, implementerade och verifierade lokalt (`quick-nav.js`, `QuickNavigationSection.razor`, `Home.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `WeeklyMenuService.cs`, `MainLayout.razor`, `App.razor`, `app.css`, `quick-nav.test.js`, `HomeV05AndQuickNavTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`). Korrigerade prototypens 140-dagars inaktivitetsregression med `0.1` inaktivitetströskel, kallstartsskydd och `1.20x` relativ hysteres.
 -   2026-11-29: `BUG-1` påbörjad, implementerad och verifierad lokalt (`ILocalDateProvider.cs`, `SwedishLocalDateProvider.cs`, `LocalDateSyncService.cs`, `local-date.js`, `App.razor`, `MainLayout.razor`, `Home.razor`, `CalendarPage.razor`, `WeeklyMenuPage.razor`, `Program.cs`, `SwedishLocalDateProviderTests.cs`, `LocalDateRolloverComponentTests.cs`, `local-date.test.js`, `ARCHITECTURE.md`, `BACKLOG.md`); `BUG-2` markerad som driftsatt och verifierad av ägaren. Verifierad med rent Release-bygge (`0` varningar), `1 090` .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester och `7` lokaldatum-JS-tester; produktionsdeploy och fysisk enhetsverifiering av `BUG-1` återstår.
 -   2026-11-29: `BUG-2` påbörjad, implementerad och verifierad lokalt (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`); `ARCH-1B` markerad som godkänd av ägaren. Verifierad med rent Release-bygge (`0` varningar), `1 077` .NET-tester, `10` gest-JS-tester och `10` återanslutnings-JS-tester; produktionsdeploy och ägarverifiering återstår.
 -   2026-11-29: `ARCH-1B` påbörjad och slutförd: fullständig källkodsverifierad dokumentationsavstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md`; `ARCH-1A` markerad som levererad och granskad; godkänd funktionell arbetsordning (`BUG-2`, `BUG-1`, `TODO-1C`, `SHOP-IMPORT-5`), trestegsstrategin *Mobile First, Desktop Refined*, godkänd kalenderstatus (`CAL-UX-1`, `CAL-UX-1.1`, `CAL-UX-1.2` på fysisk Android) samt planerad `HOME-UX-2`/`HOME-NAV-1` dokumenterade.

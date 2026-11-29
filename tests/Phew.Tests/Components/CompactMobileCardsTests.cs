@@ -123,15 +123,14 @@ public class CompactMobileCardsTests : TestContext
         card.QuerySelectorAll("a.todays-dinner-view-btn").Should().ContainSingle();
         card.QuerySelectorAll("button.todays-dinner-rating-badge").Should().ContainSingle();
 
-        // Compact mobile labels + desktop labels present in single semantic controls
+        // Primary and secondary actions in single semantic controls
         var cookBtn = card.QuerySelector("a.todays-dinner-cook-btn")!;
         cookBtn.GetAttribute("href").Should().Be($"/recept/{recipe.Id}/laga?portioner=4");
-        cookBtn.QuerySelector(".todays-dinner-label-mobile")!.TextContent.Should().Be("Laga!");
-        cookBtn.QuerySelector(".todays-dinner-label-desktop")!.TextContent.Should().Contain("Starta matlagningsläge");
+        cookBtn.TextContent.Trim().Should().Be("Laga!");
 
         var viewBtn = card.QuerySelector("a.todays-dinner-view-btn")!;
         viewBtn.GetAttribute("href").Should().Be($"/recept/{recipe.Id}");
-        viewBtn.QuerySelector(".todays-dinner-label-mobile")!.TextContent.Should().Be("Recept");
+        viewBtn.TextContent.Trim().Should().Be("Visa recept");
 
         // Unrated compact CTA is "Rösta"
         var ratingBtn = card.QuerySelector("button.todays-dinner-rating-badge")!;
