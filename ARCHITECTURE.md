@@ -1,816 +1,328 @@
 # PHEW! — Arkitektur och Teknisk Specifikation
 
-## 1. Systemöversikt
+> **Family life, sorted.**  
+> Denna specifikation beskriver den verifierade tekniska arkitekturen för **PHEW!** (ursprungligen startad som *Receptbanken*). För visuella riktlinjer och godkända designbeslut se [`DESIGN.md`](DESIGN.md); för prioriterad utvecklingsplan och status se [`BACKLOG.md`](BACKLOG.md).
 
-**PHEW!** är en komplett, självhostad webbapplikation för personlig recepthantering. Applikationen är utvecklad från grunden i **C# och .NET 10 LTS** med **Blazor Web App (Interactive Server)** och **Microsoft Fluent UI Blazor**, backad av **SQLite** via **Entity Framework Core**.
+---
 
-Systemet är optimerat för ett modernt, betrott hemnätverk (t.ex. på en Ubuntu Linux-hemserver via Docker), kräver inga externa databasservrar, inga molnabonnemang och **inga externa AI-tjänster**. All receptimport, ingredienstolkning och portionsberäkning sker helt deterministiskt och lokalt.
+## 1. Syfte och Omfattning
 
-> [!IMPORTANT]
-> **Säkerhetsförutsättning och Nätverksisolering:**
-> Applikationen har medvetet ingen inbyggd autentisering då den är designad för ett betrott hemnätverk. Den **får inte exponeras direkt mot det publika internet** utan en autentiserande omvänd proxy (t.ex. Cloudflare Tunnel / Zero Trust, Authelia eller Tailscale).
+**PHEW!** är en självhostad webbapplikation för hushållets vardagsorganisation, byggd för att köras på en lokal Ubuntu Linux-hemserver via Docker utan externa molntjänster, abonnemang eller AI-API:er.
+
+Applikationen omfattar följande funktionella områden:
+
+- **Startsida (`/`)**: Dagens och morgondagens middag, kalendersammanfattning och snabböversikt.
+- **Recept & Familjebetyg (`/recept`, `/recept/{id}`, `/favoriter`, `/kategorier`, `/importera`, `/recept/{id}/laga`)**: Skapa, redigera, duplicera, betygsätta per familjemedlem (inklusive Bayesiansk dämpning), skala portioner, importera recept deterministiskt från webben med SSRF-skydd samt laga mat i steg-för-steg-läge med Screen Wake Lock.
+- **Veckomeny (`/veckomeny`)**: Veckoplanering med kategoribaserad menygenerator (viktad matchning mot recept och skafferiminne) samt integrerad inköpslisteöverföring med bidragsspårning.
+- **Delad Inköpslista (`/inkopslista` & `POST /api/voice/shopping-list/add`)**: Realtidssynkroniserad inköpslista med enhetsnormalisering, sammanslagning av kompatibla mått, mängdfri importstandard och röstintegrations-API.
+- **Familjekalender (`/kalender`)**: Återkommande serier, enskilda undantag, relationella familjemedlemsdeltagare med äldre CSV-kompatibilitet, webbläsarlokal medlemsfiltrering, horisontell svepnavigering och Web Push-påminnelser (RFC 8291/8292).
+- **Delade Att göra-listor (`/att-gora`)**: Flera aktiva och arkiverade listor med realtidssynk.
+- **Inställningar (`/installningar`)**: Hantering av familjemedlemmar och val av tema (Ljust, Mörkt, System).
+- **Säkerhetskopiering (`/backup` & `GET /api/backup/export`)**: Portabel `.zip`-export och atomär/transaktionell återställning.
+
+---
+
+## 2. Teknologistack och Lösningsstruktur
+
+| Lager / Område | Verifierad teknologi | Roll i systemet |
+| :--- | :--- | :--- |
+| **Plattform** | .NET 10 LTS (`net10.0`), `Nullable=enable`, `ImplicitUsings=enable` | Gemensam körtid och kompilatorinställningar (`Directory.Build.props`) |
+| **Webbramverk** | ASP.NET Core Blazor Web App (Interactive Server) + Minimal API | Realtids-UI över SignalR-krets samt lätta HTTP-endpoints (`/health`, `/api/*`) |
+| **UI-komponenter** | `Microsoft.FluentUI.AspNetCore.Components` & `.Icons` (`4.13.2`) | Grundkomponenter och Fluent-ikoner |
+| **Databas & ORM** | SQLite 3 (WAL-läge) + `Microsoft.EntityFrameworkCore.Sqlite` (`10.0.0`) | Filbaserad relationsdatabas via `IDbContextFactory<AppDbContext>` |
+| **HTML-parsning** | `AngleSharp` (`1.4.0`) | HTML5-parsning vid receptimport (enbart DOM-läsning, ingen skriptexekvering) |
+| **Bildhantering** | `SixLabors.ImageSharp` (`3.1.12`) | Magic-bytes-validering, omskalning, EXIF-strippning och WebP-kodning |
+| **Testning** | `xUnit` (`2.9.3`), `bUnit` (`1.40.0`), `FluentAssertions` (`6.12.2`), `Microsoft.AspNetCore.Mvc.Testing` (`10.0.0`), Node.js | Enhets-, databas-, komponent-, fullstack- och JS-tester |
+| **Driftsättning** | Docker multi-stage (`sdk:10.0` / `aspnet:10.0`), Docker Compose | Icke-root-container (`USER app`) med persistent volym `/app/data` |
 
 ```mermaid
 graph TD
-    subgraph Klient ["Webbläsare (Mobil, Surfplatta, Desktop)"]
-        UI["Blazor Interactive Server UI<br/>(Fluent UI + Mörkt Kulinariskt Tema)"]
-        JS["JS Interop<br/>(Screen Wake Lock för Matlagningsläge)"]
+    subgraph Client ["Webbläsare / PWA"]
+        UI["Blazor Interactive Server UI"]
+        SW["Service Worker (sw.js)"]
+        JS["JS Interop (cooking-helper, swipe-gesture, reconnect-handler, calendar-push)"]
     end
 
-    subgraph AppHost ["ASP.NET Core Web Host (.NET 10 LTS)"]
-        SignalR["SignalR Circuit (Antiforgery-skyddad)"]
-        subgraph WebLayer ["Phew.Web"]
-            Pages["Blazor Pages & Components"]
-            Services["UI Services & Notifieringar"]
-        end
-        subgraph CoreLayer ["Phew.Core"]
-            Domain["Domänmodeller (Recipe, Ingredient, Step, m.fl.)"]
-            Parser["Svensk Ingredienstolk & Portionsberäknare"]
-            Aggregator["Inköpsliste-aggregering"]
-        end
-        subgraph InfraLayer ["Phew.Infrastructure"]
-            Importer["Receptimportör (AngleSharp, JSON-LD)"]
-            Ssrf["Stärkt SSRF-skydd (DNS Rebinding, IPv4-mapped IPv6)"]
-            FileStorage["Lokal Bildlagring & Validering"]
-            Backup["Transaktionell Zip Backup & Återställning (Zip Bomb-skydd)"]
-            EF["IDbContextFactory<AppDbContext> (Kortlivade contexts)"]
-        end
+    subgraph WebHost ["Phew.Web (ASP.NET Core .NET 10)"]
+        Circuit["SignalR Circuit + Antiforgery"]
+        Endpoints["Minimal API (/health, /api/backup/export, /api/voice/shopping-list/add)"]
+        BgPush["CalendarReminderBackgroundService (30s)"]
     end
 
-    subgraph Storage ["Persistenta Docker-volymer (/app/data)"]
-        DB[(phew.db<br/>SQLite WAL-läge)]
-        Images["/app/data/images/<br/>Receptbilder (.webp)"]
-        Backups["/app/data/backups/<br/>Exporterade .zip-arkiv"]
+    subgraph Infra ["Phew.Infrastructure"]
+        AppSvc["Applikationstjänster (IDbContextFactory)"]
+        Importers["WebRecipeImporter + SsrfValidator"]
+        Push["WebPushClient + CalendarReminderScheduler + VapidKeyProvider"]
+        Backup["ZipBackupService + LocalImageStorageService"]
     end
 
-    UI <-->|SignalR WebSocket| SignalR
-    SignalR --> Pages
-    Pages --> Services
-    Pages --> CoreLayer
-    Pages --> InfraLayer
-    InfraLayer --> EF
-    InfraLayer --> FileStorage
-    InfraLayer --> Backup
-    Importer --> Ssrf
-    EF --> DB
-    FileStorage --> Images
-    Backup --> Backups
-    Ssrf -.->|Säker HTTP GET (SSRF-skyddad)| ExternalWeb["Receptwebbplatser & Bildservrar<br/>(ICA, Arla, Köket, etc.)"]
+    subgraph Core ["Phew.Core"]
+        Domain["Domänmodeller & Gränssnitt"]
+        Algos["Parsers, Aggregator, Recurrence, MenuGenerator"]
+        Notifiers["5 Singleton Notifiers"]
+    end
+
+    subgraph Data ["Persistent volym (/app/data)"]
+        DB[("phew.db (SQLite WAL)")]
+        Imgs["images/recipes/*.webp"]
+        Keys["keys/ (DataProtection + vapid.json)"]
+    end
+
+    UI <-->|SignalR| Circuit
+    UI --> JS
+    SW --> Push
+    Circuit --> AppSvc
+    Endpoints --> AppSvc
+    Endpoints --> Backup
+    BgPush --> Push
+    AppSvc --> Domain
+    AppSvc --> Algos
+    AppSvc --> Notifiers
+    AppSvc --> DB
+    Importers --> DB
+    Backup --> DB
+    Backup --> Imgs
+    Push --> Keys
 ```
 
 ---
 
-## 2. Teknologistack & Motivering
+## 3. Projektberoenden och Ansvarsgränser
 
-| Komponent | Vald teknologi | Motivering & Roll |
-| :--- | :--- | :--- |
-| **Plattform** | .NET 10 LTS (`net10.0`) | Den senaste LTS-versionen av .NET. Utmärkt prestanda, C# 13/14, långsiktig support och tillförlitlig containerkörning på Linux. |
-| **Backend & Web Framework** | ASP.NET Core Blazor Web App | Typad helhetslösning i C#. Ger direkt integration mellan UI, domänlogik och databas utan behov av REST-API-overhead eller duplicerade DTO-lager för interna vyer. |
-| **Renderingsläge** | Blazor Interactive Server | Ger omedelbar tvåvägsbindning, snabb serverside-bearbetning för filuppladdning och webbskrapning, samt noll exponering av interna hemligheter mot klienten. |
-| **Databasanslutning** | `IDbContextFactory<AppDbContext>` | **Kritiskt val för Blazor Server**: Undviker delade, långlivade Scoped DbContext-instanser i SignalR-kretsar. Skapar kortlivade `DbContext`-instanser per operation för att eliminera samtidighetsproblem och minnesläckor. |
-| **Komponentbibliotek** | Microsoft Fluent UI Blazor (`v4.x`) | Robusta, tillgängliga (a11y), tangentbordsvänliga grundkomponenter för formulär, dialoger, menyer och knappar. |
-| **Visuell Design & Tema** | Skräddarsydd mörk CSS ("Dark Culinary Theme") | Ersätter standard enterprise-utseende med mörk antracitgrå bakgrund (`#121214`), varma kulinariska accenter (`#e07a5f` / `#f2a65a`), generösa bildkort och tydlig typografi. |
-| **Databas** | SQLite 3 | Självinnesluten, filbaserad databas med noll administration. Körs med Write-Ahead Logging (WAL) och Foreign Keys aktiverade. |
-| **ORM & Migreringar** | Entity Framework Core SQLite | Starkt typade entiteter, LINQ-frågor, kontrollerade schema-migreringar (`dotnet ef migrations`). **Inga onödiga generiska repository-abstraktioner**; direkta, fokuserade applikationstjänster med LINQ. |
-| **HTML- & DOM-parsning** | AngleSharp | Extremt snabb, standardföljande C# HTML5-parser utan externa beroenden (ingen WebKit/Chromium-overhead). |
-| **Strukturerad Data** | `System.Text.Json` | Högpresterande JSON-deserialisering för Schema.org Recipe JSON-LD och säkerhetskopior. |
-| **Bildhantering** | SixLabors.ImageSharp | Plattforms-oberoende C#-bildbearbetning för omskalning, EXIF-strippning och WebP-konvertering. |
-| **Testning** | xUnit, FluentAssertions, bUnit, Playwright | Omfattande enhets-, integrations- och end-to-end-tester med riktiga SQLite-databaser och lokala HTML-fixturer. |
-| **Körningsmiljö** | Docker & Docker Compose | Multi-stage Linux-container med dedikerade volymer för databas och bilder. |
+Lösningen (`Phew.sln`) består av **4 projekt**:
 
----
-
-## 3. Lösnings- och Projektstruktur
-
-För att hålla arkitekturen pragmatisk och fri från onödig abstraktion (såsom generiska repositorier över EF Core) struktureras koden i **tre kärnprojekt** och **två testprojekt**:
-
-```
+```text
 phew/
 ├── Phew.sln
+├── Directory.Build.props
 ├── Dockerfile
 ├── docker-compose.yml
-├── ARCHITECTURE.md
-├── PROJECT_PLAN.md
-├── README.md
+├── .deploy.env.example
+├── scripts/
+│   ├── deploy.ps1
+│   └── rollback.ps1
 ├── src/
-│   ├── Phew.Core/                  # Domänmodeller, enums, affärsregler, svensk tolk
-│   │   ├── Models/                         # Recipe, Ingredient, InstructionStep, Category, ShoppingListItem
-│   │   ├── Enums/                          # UnitType, ImportSource
-│   │   ├── Services/
-│   │   │   ├── SwedishIngredientParser.cs  # Regex- & token-baserad tolk för svenska mått & ingredienser
-│   │   │   ├── ServingCalculator.cs        # Proportionell portionsskalning
-│   │   │   └── ShoppingListAggregator.cs   # Sammanfogning av kompatibla ingredienser
-│   │   └── Interfaces/                     # IImageStorageService, IRecipeImporter, IBackupService
-│   │
-│   ├── Phew.Infrastructure/        # EF Core, databas, lagring, webbskrapning, backup
-│   │   ├── Data/
-│   │   │   ├── AppDbContext.cs             # EF Core DbContext med SQLite-konfiguration
-│   │   │   └── Configurations/             # EntityTypeConfigurations (fluent mapping)
-│   │   ├── Services/
-│   │   │   ├── RecipeService.cs            # Pragmatiska CRUD-operationer via IDbContextFactory
-│   │   │   ├── CategoryService.cs          # Kategorihantering via IDbContextFactory
-│   │   │   └── ShoppingListService.cs      # Inköpslistetjänst via IDbContextFactory
-│   │   ├── Migrations/                     # EF Core schema-migreringar
-│   │   ├── Storage/
-│   │   │   ├── LocalImageStorageService.cs # Sparar bilder på disk, validerar magic bytes & storlek
-│   │   │   └── PathSanitizer.cs            # Säkerhetskontroller mot Path Traversal (Zip Slip)
-│   │   ├── Importers/
-│   │   │   ├── WebRecipeImporter.cs        # Huvudorkestrator för URL-import
-│   │   │   ├── JsonLdRecipeExtractor.cs    # Extraherar Schema.org/Recipe från ld+json
-│   │   │   ├── HtmlFallbackExtractor.cs    # Reserv-extraherare för vanliga svenska sajter (ICA, Arla m.fl.)
-│   │   │   └── SsrfGuardHandler.cs         # SocketsHttpHandler med ConnectCallback & DNS-rebind-skydd
-│   │   └── Backup/
-│   │       └── ZipBackupService.cs         # Transaktionell backup med filsystemsåterställning & limits
-│   │
-│   └── Phew.Web/                   # Blazor Web App (Interactive Server), UI & Routing
-│       ├── Components/
-│       │   ├── Layout/                     # MainLayout.razor, NavMenu.razor, AppHeader.razor
-│       │   ├── Recipes/                    # RecipeCard.razor, RecipeGrid.razor, ServingAdjuster.razor,
-│       │   │                               # IngredientEditor.razor, InstructionEditor.razor
-│       │   ├── Import/                     # ImportUrlForm.razor, ImportPreviewModal.razor
-│       │   ├── Cooking/                    # CookingModeView.razor, IngredientDrawer.razor, StepTimer.razor
-│       │   ├── Shopping/                   # ShoppingListTable.razor, AddRecipeToShoppingModal.razor
-│       │   └── Common/                     # ConfirmDialog.razor, CategoryBadge.razor, ImageUpload.razor
-│       ├── Pages/                          # Dashboard (/), ReceptDetalj (/recept/{id}),
-│       │                                   # NyttRecept (/recept/ny), RedigeraRecept (/recept/{id}/redigera),
-│       │                                   # Importera (/importera), Kategorier (/kategorier),
-│       │                                   # Favoriter (/favoriter), Inkopslista (/inkopslista),
-│       │                                   # Matlagningslage (/recept/{id}/laga), Backup (/backup)
-│       ├── Services/                       # WebNotificationService.cs, BrowserWakeLockService.cs
-│       ├── wwwroot/
-│       │   ├── css/
-│       │   │   ├── app.css                 # Huvudstilmall, CSS-variabler, Dark Culinary Theme
-│       │   │   └── cooking-mode.css        # Specifik styling för matlagningsläge
-│       │   └── js/
-│       │       └── cooking-helper.js       # WakeLock API & fullskärmskontroll
-│       ├── Program.cs                      # Service-registrering (IDbContextFactory), middleware, CSRF
-│       └── appsettings.json                # Konfiguration (datasökvägar, storleksgränser)
-│
+│   ├── Phew.Core/              # Noll externa NuGet-paket, noll projektreferenser
+│   │   ├── Interfaces/         # IBackupService, IImageStorageService, ILocalDateProvider, IRandomProvider, IRecipeImporter, IWebPushClient
+│   │   ├── Models/             # Entiteter och DTO:er
+│   │   └── Services/           # Rena domänalgoritmer, parsers och 5 singleton-notifiers
+│   ├── Phew.Infrastructure/    # Refererar Phew.Core
+│   │   ├── Backup/             # ZipBackupService
+│   │   ├── Data/               # AppDbContext, DbInitializer
+│   │   ├── Importers/          # WebRecipeImporter, JsonLdRecipeExtractor, HtmlFallbackExtractor, SsrfValidator, m.fl.
+│   │   ├── Migrations/         # 12 EF Core-migreringar
+│   │   ├── Push/               # VapidKeyProvider, PushEndpointValidator, PushSubscriptionService, WebPushClient, CalendarReminderScheduler
+│   │   ├── Services/           # RecipeService, CategoryService, ShoppingListService, WeeklyMenuService, CalendarService, TodoService, FamilyMemberService, RecipeRatingService
+│   │   └── Storage/            # LocalImageStorageService
+│   └── Phew.Web/               # Refererar Phew.Core & Phew.Infrastructure
+│       ├── Components/         # Layout/, Pages/, Calendar/, Common/, Recipes/, WeeklyMenu/, App.razor, Routes.razor
+│       ├── Services/           # AppNotificationService, AppThemeService, CalendarReminderBackgroundService
+│       ├── wwwroot/            # app.css, manifest.webmanifest, ikoner, js/*
+│       └── Program.cs          # DI-registrering, middleware, Minimal API, uppstartsinitiering
 └── tests/
-    ├── Phew.Tests/                 # Enhets- och integrationstester
-    │   ├── Core/                           # Tester för SwedishIngredientParser, ServingCalculator, m.fl.
-    │   ├── Infrastructure/                 # EF Core SQLite-tester, ZipBackup transaktionstest, SSRF-tester
-    │   ├── Fixtures/                       # Sparade HTML/JSON-LD-fixturer (ICA, Arla, Köket, Tasteline)
-    │   └── Components/                     # bUnit-komponenttester för Blazor UI
-    └── Phew.E2E/                   # Playwright webbläsartester för kritiska användarflöden
+    └── Phew.Tests/             # Refererar Phew.Core, Phew.Infrastructure, Phew.Web (76 C#-testfiler + 2 JS-testfiler)
 ```
 
 ---
 
-## 4. Databasdesign & EF Core SQLite-schema
+## 4. Dependency Injection och Tjänstelivslängder
 
-Databasen är normaliserad och relationell. Alla relationer, index och kaskadbeteenden konfigureras explicit via Fluent API i `AppDbContext`.
+Konfigurerat i `src/Phew.Web/Program.cs`:
 
-### `IDbContextFactory<AppDbContext>` i Blazor Server
-För att förhindra de välkända problemen med delad tillståndshantering och samtidighet i Blazor Server registreras databaskontexten med:
-```csharp
-services.AddDbContextFactory<AppDbContext>(options =>
-    options.UseSqlite(connectionString));
-```
-Alla applikationstjänster injicerar `IDbContextFactory<AppDbContext>` och öppnar kortlivade instanser:
-```csharp
-await using var context = await _contextFactory.CreateDbContextAsync();
-return await context.Recipes
-    .AsNoTracking()
-    .Include(r => r.RecipeCategories)
-    .ThenInclude(rc => rc.Category)
-    .ToListAsync();
-```
-Detta eliminerar risken för:
-1. `InvalidOperationException: A second operation was started on this context instance before a previous operation completed.`
-2. Minnesläckor från långlivade change-trackers i SignalR-kretsen.
-3. Inaktuell cache-data när flera användare eller flikar är öppna.
+- **Databasfabrik**: `AddDbContextFactory<AppDbContext>` med `UseSqlite($"Data Source={dbPath}")`. Alla tjänster skapar och disponerar kortlivade kontexter per operation (`await using var db = await _dbFactory.CreateDbContextAsync(ct)`), vilket eliminerar samtidighetsfel och långlivade change-trackers i Blazor Server.
+- **Singletons**:
+  - `TimeProvider.System`, `IRandomProvider` (`SystemRandomProvider`), `IImageStorageService` (`LocalImageStorageService`)
+  - Domänmotorer & parsers: `ServingCalculator`, `ShoppingListAggregator`, `PantryIngredientMatcher`, `WeeklyMenuGenerationWeights`, `WeeklyMenuGenerator`, `SwedishIngredientParser`, `VoiceShoppingListParser`, `JsonLdRecipeExtractor`, `HtmlFallbackExtractor`, `HtmlRecipeTextExtractor`, `RecipeTextParser`
+  - Realtids-notifiers: `ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`
+  - Web Push-kärna: `IVapidKeyProvider` (`VapidKeyProvider`), `PushSubscriptionService`, `CalendarReminderScheduler`
+- **Scoped (per SignalR-krets eller HTTP-anrop)**:
+  - `ILocalDateProvider` (`SwedishLocalDateProvider`)
+  - Applikationstjänster: `RecipeService`, `CategoryService`, `ShoppingListService`, `WeeklyMenuService`, `CalendarService`, `TodoService`, `FamilyMemberService`, `RecipeRatingService`, `IBackupService` (`ZipBackupService`)
+  - UI-tjänster: `AppNotificationService`, `AppThemeService`
+- **Transient via `AddHttpClient`**:
+  - `IRecipeImporter` (`WebRecipeImporter`) — `10 s` timeout, `SsrfValidator.CreateSafeSocketsHttpHandler()`
+  - `IWebPushClient` (`WebPushClient`) — `10 s` timeout, `SsrfValidator.CreateSafeSocketsHttpHandler()`
+- **Bakgrundstjänst**:
+  - `CalendarReminderBackgroundService` (`AddHostedService`) — pollar `CalendarReminderScheduler` (Singleton) var 30:e sekund.
+
+---
+
+## 5. Databasarkitektur och Entitetsrelationer
+
+`AppDbContext` hanterar **22 `DbSet`-tabeller** över **12 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
+1. `context.Database.MigrateAsync()` (avbryter uppstart vid fel).
+2. `PRAGMA journal_mode = WAL;` och `PRAGMA foreign_keys = ON;`.
+3. Seedar 6 standardkategorier och 1 introduktionsrecept (*Klassiska Svenska Pannkakor*) om `Categories` är tom.
+
+### Recept, Betyg, Veckomeny och Inköpslista
 
 ```mermaid
 erDiagram
-    RECIPE ||--o{ INGREDIENT : "har (1:N)"
-    RECIPE ||--o{ INSTRUCTION_STEP : "har (1:N)"
-    RECIPE ||--o{ RECIPE_CATEGORY : "tillhör (M:N)"
-    CATEGORY ||--o{ RECIPE_CATEGORY : "innehåller (M:N)"
-    RECIPE ||--o{ SHOPPING_LIST_ITEM : "kan härstamma från (0..1:N)"
-
-    RECIPE {
-        int Id PK
-        string Title
-        string Description
-        string SourceUrl
-        string SourceHost
-        string ImagePath
-        int PrepTimeMinutes
-        int CookTimeMinutes
-        int Servings
-        string ServingsUnit
-        string Notes
-        bool IsFavorite
-        datetime CreatedAt
-        datetime UpdatedAt
-    }
-
-    INGREDIENT {
-        int Id PK
-        int RecipeId FK
-        int OrderIndex
-        string RawText
-        decimal Quantity
-        decimal QuantityMax
-        string Unit
-        string Name
-        string Preparation
-        string GroupHeader
-    }
-
-    INSTRUCTION_STEP {
-        int Id PK
-        int RecipeId FK
-        int StepNumber
-        string InstructionText
-        string GroupHeader
-    }
-
-    CATEGORY {
-        int Id PK
-        string Name
-        string ColorHex
-    }
-
-    RECIPE_CATEGORY {
-        int RecipeId PK,FK
-        int CategoryId PK,FK
-    }
-
-    SHOPPING_LIST_ITEM {
-        int Id PK
-        int RecipeId FK
-        string RawText
-        decimal Quantity
-        string Unit
-        string Name
-        bool IsChecked
-        string Department
-        datetime CreatedAt
-    }
+    Recipes ||--o{ Ingredients : "1:N (Cascade)"
+    Recipes ||--o{ InstructionSteps : "1:N (Cascade)"
+    Recipes ||--o{ RecipeCategories : "M:N (Cascade)"
+    Categories ||--o{ RecipeCategories : "M:N (Cascade)"
+    Recipes ||--o{ RecipeRatings : "1:N (Cascade)"
+    FamilyMembers ||--o{ RecipeRatings : "1:N (Cascade)"
+    Recipes ||--o{ ShoppingListItems : "0..1:N (SetNull)"
+    WeeklyMenus ||--o{ WeeklyMenuDays : "1:N (Cascade)"
+    WeeklyMenuDays ||--o{ WeeklyMenuDayCategories : "1:N (Cascade)"
+    Categories ||--o{ WeeklyMenuDayCategories : "1:N (Cascade)"
+    Recipes ||--o{ WeeklyMenuDays : "0..1:N (SetNull)"
+    WeeklyMenus ||--o{ WeeklyMenuPantryItems : "1:N (Cascade)"
+    WeeklyMenus ||--o{ WeeklyMenuShoppingContributions : "1:N (Cascade)"
 ```
 
----
-
-## 5. Receptimport & Stärkt SSRF-skydd
-
-Importen är helt **deterministisk, säker och fri från AI-beroenden**. Både HTML-inläsning och bildnedladdning passerar genom samma förstärkta säkerhetsfilter.
-
-### Förstärkt SSRF-försvar (`SsrfGuardHandler`)
-För att förhindra Server-Side Request Forgery och skydda användarens lokala nätverk implementeras följande skyddsmekanismer i anpassad `SocketsHttpHandler`:
-
-1. **DNS Rebinding & TOCTOU-skydd**:
-   - Genom att använda `ConnectCallback` valideras IP-adressen precis i det ögonblick då TCP-socketen skapas, och anslutningen görs **direkt** till den validerade IP-adressen. Detta eliminerar Time-of-Check to Time-of-Use (DNS Rebinding) helt.
-2. **IPv4-Mapped IPv6-skydd**:
-   - IPv6-adresser kontrolleras med `ip.IsIPv4MappedToIPv6`. Om så är fallet konverteras adressen via `ip.MapToIPv4()` och testas mot alla IPv4-blockregler.
-3. **Omfattande IP-blocklista**:
-   - **Loopback**: `127.0.0.0/8`, `::1`
-   - **Privata nätverk (RFC 1918)**: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
-   - **Unika lokala IPv6**: `fc00::/7`, `fd00::/8`
-   - **Länk-lokala adresser**: `169.254.0.0/16`, `fe80::/10`
-   - **Carrier-Grade NAT (RFC 6598)**: `100.64.0.0/10`
-   - **Moln-metadata**: `169.254.169.254`
-   - **Multicast / Broadcast**: `224.0.0.0/4`, `255.255.255.255`, `ff00::/8`
-   - **Odefinierade / noll-adresser**: `0.0.0.0`, `::`
-4. **Strikt Redirect-validering**:
-   - Automatisk omdirigering stängs av (`AllowAutoRedirect = false`).
-   - Varje HTTP-omdirigering (301, 302, 307, 308) hanteras i kod. Den nya URL:en granskas genom exakt samma SSRF-validering före nästa anrop. Kedjan begränsas till maximalt 5 hopp.
-5. **Skydd även för Receptbilder**:
-   - När en receptbild laddas ner från en extern URL används **samma SSRF-skyddade HttpClient**. Data-URI:er, `file://`-scheman och interna adresser avvisas.
-
----
-
-## 6. Säkerhetskopiering med Transaktionell Filsystemsåterställning & Resursgränser
-
-Säkerhetskopiering skapar ett portabelt `.zip`-arkiv innehållande `manifest.json`, `data.json` och bildkatalogen `images/`.
-
-### Resursgränser (Zip Bomb & Resursutmattning)
-För att förhindra Zip Bomb-attacker och DoS vid uppackning tillämpas strikta gränser:
-- **Maximal arkivstorlek (komprimerad)**: 100 MB.
-- **Maximal dekomprimerad totalstorlek**: 500 MB (summeras löpande under uppackning; avbryts direkt om gränsen överskrids).
-- **Maximalt antal filer**: 5 000 filer.
-- **Maximal storlek för enskild fil**: 50 MB.
-- **Zip-Slip-skydd**: Varje uppackad filväg valideras med `Path.GetFullPath` för att garantera att den inte kan skrivas utanför målmappen.
-
-### Återställningsstrategi: DB-transaktion + Filsystemsrollback
-Återställning garanterar atomicitet över både databasen och filsystemet:
-1. Extrahera arkivet till en isolerad temporär katalog (`/app/data/temp/restore_{guid}/`).
-2. Validera manifest, schemaversion och filbegränsningar.
-3. Skapa en temporär skuggkopia av befintlig `phew.db` samt befintlig `images/`-katalog (`/app/data/temp/backup_pre_restore_{guid}/`).
-4. Öppna en EF Core-databastransaktion (`await using var transaction = await context.Database.BeginTransactionAsync()`).
-5. Utför databasuppdateringarna (ersätt eller slå ihop).
-6. Vid framgångsrik databasuppdatering:
-   - Kopiera in de nya bilderna till den aktiva `/app/data/images/`-katalogen.
-   - Committa databastransaktionen (`await transaction.CommitAsync()`).
-   - Rensa de temporära arbetskatalogerna.
-7. **Vid minsta fel (databasfel eller filsystemfel)**:
-   - Rulla tillbaka databastransaktionen (`await transaction.RollbackAsync()`).
-   - Återställ filsystemets `images/` från skuggkopian om filer hann ändras.
-   - Radera temporära filer.
-   - Visa ett tydligt svenskt felmeddelande för användaren — systemet förblir i sitt ursprungliga intakta tillstånd.
-
----
-
-## 7. CSRF-skydd och Webbsäkerhet
-
-1. **CSRF i Blazor Interactive Server**:
-   - SignalR-kretsen etableras över en WebSocket med kryptografiskt signerad kretsidentifiering och ASP.NET Cores inbyggda antiforgery-skydd vid handshake.
-   - Alla HTTP POST-formulär (såsom filuppladdning och backup-återställning) skyddas med `AntiforgeryMiddleware` och validerade antiforgery-tokens.
-2. **XSS-skydd**:
-   - All användardata HTML-encodas automatiskt av Blazor vid rendering.
-   - AngleSharp används strikt som DOM-läsare för `TextContent` — skriptexekvering är helt inaktiverad.
-3. **Säker Filuppladdning**:
-   - Magic Bytes-validering (JPEG, PNG, WebP).
-   - Generering av unika UUID-filnamn (`{guid}.webp`) förhindrar manipulering av filsystemet.
-
+### Familjekalender, Web Push och Att göra-listor
 
 ```mermaid
 erDiagram
-    RECIPE ||--o{ INGREDIENT : "har (1:N)"
-    RECIPE ||--o{ INSTRUCTION_STEP : "har (1:N)"
-    RECIPE ||--o{ RECIPE_CATEGORY : "tillhör (M:N)"
-    CATEGORY ||--o{ RECIPE_CATEGORY : "innehåller (M:N)"
-    RECIPE ||--o{ SHOPPING_LIST_ITEM : "kan härstamma från (0..1:N)"
-
-    RECIPE {
-        int Id PK
-        string Title
-        string Description
-        string SourceUrl
-        string SourceHost
-        string ImagePath
-        int PrepTimeMinutes
-        int CookTimeMinutes
-        int Servings
-        string ServingsUnit
-        string Notes
-        bool IsFavorite
-        datetime CreatedAt
-        datetime UpdatedAt
-    }
-
-    INGREDIENT {
-        int Id PK
-        int RecipeId FK
-        int OrderIndex
-        string RawText
-        decimal Quantity
-        decimal QuantityMax
-        string Unit
-        string Name
-        string Preparation
-        string GroupHeader
-    }
-
-    INSTRUCTION_STEP {
-        int Id PK
-        int RecipeId FK
-        int StepNumber
-        string InstructionText
-        string GroupHeader
-    }
-
-    CATEGORY {
-        int Id PK
-        string Name
-        string ColorHex
-    }
-
-    RECIPE_CATEGORY {
-        int RecipeId PK,FK
-        int CategoryId PK,FK
-    }
-
-    SHOPPING_LIST_ITEM {
-        int Id PK
-        int RecipeId FK
-        string RawText
-        decimal Quantity
-        string Unit
-        string Name
-        bool IsChecked
-        string Department
-        datetime CreatedAt
-    }
+    CalendarEvents ||--o{ CalendarEventExceptions : "1:N (Cascade)"
+    CalendarEvents ||--o{ CalendarEventParticipants : "1:N (Cascade)"
+    FamilyMembers ||--o{ CalendarEventParticipants : "1:N (Cascade)"
+    CalendarEventExceptions ||--o{ CalendarEventExceptionParticipants : "1:N (Cascade)"
+    FamilyMembers ||--o{ CalendarEventExceptionParticipants : "1:N (Cascade)"
+    PushSubscriptions ||--o{ CalendarReminderDeliveries : "1:N (Cascade)"
+    CalendarEvents ||--o{ CalendarReminderDeliveries : "1:N (Cascade)"
+    TodoLists ||--o{ TodoItems : "1:N (Cascade)"
 ```
 
-### Detaljerad tabellspecifikation
-
-#### 1. `Recipes` (Recept)
-- `Id` (`INTEGER`, Primary Key, Autoincrement)
-- `Title` (`TEXT`, Not Null, max 200 tecken) — Indexerad för sökning.
-- `Description` (`TEXT`, Nullable) — Fritextbeskrivning.
-- `SourceUrl` (`TEXT`, Nullable, max 2000 tecken) — Ursprunglig URL vid import eller länk.
-- `SourceHost` (`TEXT`, Nullable, max 100 tecken) — T.ex. "ica.se" för snabbfiltrering/visning.
-- `ImagePath` (`TEXT`, Nullable, max 500 tecken) — Relativ sökväg till lagrad bildfil (`images/recipes/{guid}.webp`).
-- `PrepTimeMinutes` (`INTEGER`, Nullable) — Förberedelsetid i minuter.
-- `CookTimeMinutes` (`INTEGER`, Nullable) — Tillagningstid i minuter.
-- `Servings` (`INTEGER`, Not Null, Default 4) — Basantal portioner.
-- `ServingsUnit` (`TEXT`, Not Null, Default 'portioner', max 50 tecken).
-- `Notes` (`TEXT`, Nullable) — Egna kockanteckningar och tips.
-- `IsFavorite` (`INTEGER/BOOLEAN`, Not Null, Default 0) — Indexerad för omedelbar favoritfiltrering.
-- `CreatedAt` (`TEXT/DATETIME`, Not Null) — Skapad tidsstämpel (UTC).
-- `UpdatedAt` (`TEXT/DATETIME`, Not Null) — Senast uppdaterad (UTC).
-
-#### 2. `Ingredients` (Ingredienser)
-- `Id` (`INTEGER`, Primary Key, Autoincrement)
-- `RecipeId` (`INTEGER`, Foreign Key -> `Recipes.Id`, On Delete CASCADE, Not Null)
-- `OrderIndex` (`INTEGER`, Not Null) — Ordning i listan.
-- `RawText` (`TEXT`, Not Null) — Ursprunglig text (t.ex. "1,5 dl vispgrädde, lätt vispad"). Bevaras alltid oförändrad!
-- `Quantity` (`REAL/DECIMAL`, Nullable) — Tolkat decimaltal (t.ex. 1.5).
-- `QuantityMax` (`REAL/DECIMAL`, Nullable) — För intervall (t.ex. 2 i "1-2 klyftor").
-- `Unit` (`TEXT`, Nullable, max 30 tecken) — Tolkad enhet (t.ex. "dl", "msk", "g").
-- `Name` (`TEXT`, Not Null, max 200 tecken) — Tolkad råvarubenämning (t.ex. "vispgrädde").
-- `Preparation` (`TEXT`, Nullable, max 200 tecken) — T.ex. "finhackad", "smält".
-- `GroupHeader` (`TEXT`, Nullable, max 100 tecken) — Valfri rubrik för uppdelning (t.ex. "Pannkakssmet", "Sås").
-
-#### 3. `InstructionSteps` (Instruktionssteg)
-- `Id` (`INTEGER`, Primary Key, Autoincrement)
-- `RecipeId` (`INTEGER`, Foreign Key -> `Recipes.Id`, On Delete CASCADE, Not Null)
-- `StepNumber` (`INTEGER`, Not Null) — Stegnummer (1, 2, 3...).
-- `InstructionText` (`TEXT`, Not Null) — Instruktionstext.
-- `GroupHeader` (`TEXT`, Nullable, max 100 tecken) — Valfri rubrik (t.ex. "Förberedelser", "Montering").
-
-#### 4. `Categories` (Kategorier)
-- `Id` (`INTEGER`, Primary Key, Autoincrement)
-- `Name` (`TEXT`, Not Null, Unikt Index, max 100 tecken) — T.ex. "Vardagsmat", "Pasta", "Bakning".
-- `ColorHex` (`TEXT`, Nullable, max 9 tecken) — Hex-färgkod för taggvisning (t.ex. `#e07a5f`).
-
-#### 5. `RecipeCategories` (Kopplingstabell M:N)
-- `RecipeId` (`INTEGER`, Foreign Key -> `Recipes.Id`, On Delete CASCADE)
-- `CategoryId` (`INTEGER`, Foreign Key -> `Categories.Id`, On Delete CASCADE)
-- Primärnyckel: `(RecipeId, CategoryId)`
-
-#### 6. `ShoppingListItems` (Inköpslisteartiklar)
-- `Id` (`INTEGER`, Primary Key, Autoincrement)
-- `RecipeId` (`INTEGER`, Foreign Key -> `Recipes.Id`, On Delete SET NULL, Nullable)
-- `RawText` (`TEXT`, Not Null) — Artikelbeskrivning.
-- `Quantity` (`REAL/DECIMAL`, Nullable) — Kvantitet vid aggregering.
-- `Unit` (`TEXT`, Nullable, max 30 tecken) — Enhet.
-- `Name` (`TEXT`, Not Null, max 200 tecken) — Råvarunamn.
-- `IsChecked` (`INTEGER/BOOLEAN`, Not Null, Default 0) — Avbockad status i affären.
-- `Department` (`TEXT`, Nullable, max 100 tecken) — Butiksavdelning (t.ex. "Mejeri", "Frukt & Grönt").
-- `CreatedAt` (`TEXT/DATETIME`, Not Null)
+Samtliga 22 `DbSet`-tabeller i `AppDbContext`:
+1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`).
 
 ---
 
-## 5. Receptimport & Svensk Tolkningspipeline
+## 6. Recepthantering, Import, Bildlagring och Familjebetyg
 
-Importen är helt **deterministisk, säker och fri från AI-beroenden**.
-
-```mermaid
-flowchart TD
-    A["Användare anger URL i Blazor UI"] --> B["SsrfGuardHandler: Kontrollera URI & DNS"]
-    B -->|Otillåten IP / Loopback / Privat nät| ERR1["Avvisa anrop (Svenskt felmeddelande)"]
-    B -->|Validerad offentlig IP| C["Hämta HTML (Timeout 10s, Max 5MB)"]
-    C --> D["AngleSharp: Parsa HTML-DOM"]
-    D --> E{"Finns ld+json med @type=Recipe?"}
-    E -->|Ja| F["JsonLdRecipeExtractor: Extrahera fält"]
-    E -->|Nej| G["HtmlFallbackExtractor: Heuristik & vanliga svenska mönster"]
-    F --> H["SwedishIngredientParser: Strukturera mått, enhet & råvara"]
-    G --> H
-    H --> I["Ladda ner bild & Validera Magic Bytes"]
-    I --> J["Skapa förhandsgranskning (RecipeDraftDto)"]
-    J --> K["Blazor UI: Visa 'Förhandsgranska & Redigera'"]
-    K --> L{"Användare godkänner?"}
-    L -->|Nej / Avbryt| M["Kasta utkast (Ingen DB-ändring)"]
-    L -->|Ja: Klicka Spara| N["Spara till SQLite & Flytta bild till permanent lagring"]
-```
-
-### 1. SSRF-skydd (`SsrfGuardHandler`)
-För att förhindra Server-Side Request Forgery mot användarens hemnätverk (t.ex. router, NAS, smarta hem-enheter):
-- Endast `http` och `https` tillåts som protokoll.
-- Värddatorns DNS slås upp innan socket-anslutning.
-- Varje IP-adress kontrolleras mot en blocklista:
-  - `IPAddress.IsLoopback` (`127.0.0.0/8`, `::1`)
-  - Privata nätverk (RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
-  - Link-Local (`169.254.0.0/16`, `fe80::/10`)
-  - Moln-metadata IP-adresser (`169.254.169.254`)
-  - Broadcast och multicast (`224.0.0.0/4`, `255.255.255.255`)
-- HTTP-omdirigeringar (Redirects) följs inte blint: varje hopp i kedjan valideras genom samma SSRF-kontroll.
-- Max svarsstorlek begränsas till 5 MB och timeout sätts till 10 sekunder.
-
-### 2. JSON-LD Extraktion (`JsonLdRecipeExtractor`)
-De allra flesta receptsajter (inklusive ICA, Arla, Köket.se, Tasteline, BBC Good Food m.fl.) implementerar **Schema.org Recipe** för att synas i Googles sökresultat:
-- Söker igenom alla `<script type="application/ld+json">`.
-- Hanterar både direkta objekt och samlingar i `@graph`.
-- Mappar standardfält:
-  - `name` -> Titel
-  - `description` -> Beskrivning
-  - `image` -> Bild-URL (avläser strängar, arrayer eller `ImageObject`)
-  - `recipeYield` -> Portionsantal (extraherar siffror ur "4 portioner", "6 st" etc.)
-  - `cookTime`, `prepTime`, `totalTime` -> ISO 8601-durationer (t.ex. `PT25M` -> 25 min)
-  - `recipeIngredient` -> Råa ingrediensrader
-  - `recipeInstructions` -> Stegvis instruktionstext (hanterar `HowToStep`, `HowToSection` och enkla textsträngar)
-
-### 3. Svensk Fallback-extraktion (`HtmlFallbackExtractor`)
-Om JSON-LD saknas:
-- Söker efter OpenGraph-taggar (`og:title`, `og:description`, `og:image`).
-- Använder kurerade välkända selektorer för svenska matsajter (t.ex. klasser som `.recipe-ingredients`, `.recept-steg`, `ul.ingredients`).
-
-### 4. Svensk Ingredienstolk (`SwedishIngredientParser`)
-En dedikerad parser specialiserad på svenska receptformat:
-- **Talsystem & Bråk**:
-  - Decimaler med kommatecken: `1,5` -> `1.5`, `0,75` -> `0.75`
-  - Unicode-bråktal: `½` -> `0.5`, `¼` -> `0.25`, `¾` -> `0.75`
-  - Blandade bråk: `1 ½` -> `1.5`, `2 1/4` -> `2.25`
-  - Intervall: `1-2` -> `Quantity = 1, QuantityMax = 2`
-  - Cirka-angivelser: `ca 400 g` -> `Quantity = 400`
-- **Svenska Enheter**:
-  - Volym: `dl`, `msk`, `tsk`, `krm`, `l`, `cl`, `ml`
-  - Vikt: `g`, `kg`, `hg`
-  - Styck/Förpackning: `st`, `klyfta`/`klyftor`, `kruka`/`krukor`, `burk`/`burkar`, `förp`, `påse`, `paket`, `skiva`/`skivor`, `nypa`, `blad`, `kvist`/`kvistar`
-- **Separering av råvara och beredning**:
-  - `RawText`: "1,5 dl vispgrädde, lätt vispad"
-  - `Quantity`: 1.5
-  - `Unit`: "dl"
-  - `Name`: "vispgrädde"
-  - `Preparation`: "lätt vispad"
-- **Säkerhetsprincip**: Om en rad är tvetydig (t.ex. "salt och peppar efter smak") sparas hela texten i `RawText` och `Name`, utan att hitta på felaktiga mängder eller enheter.
-
-### 5. Strikt användargodkännande
-Ett importerat recept sparas **aldrig automatiskt**. Användaren presenteras alltid för en förhandsgranskningsvy där alla fält, tider, ingredienser och steg kan justeras innan ett aktivt klick på **"Spara recept"** genomför lagringen i SQLite.
+- **CRUD & Duplicering (`RecipeService`)**: Hanterar recept, ingredienser (`Quantity`, `QuantityMax`, `Unit`, `Name`, `Preparation`, `Comment`, `GroupHeader`), instruktionssteg och kategorier. *Känd begränsning (`BUG-2`):* `DuplicateRecipeAsync` kopierar `ImagePath` som delad referens, medan `UpdateRecipeAsync` och `DeleteRecipeAsync` raderar gammal bildfil utan referenskontroll mot andra recept.
+- **Deterministisk Webbimport (`WebRecipeImporter`)**:
+  - `SsrfValidator.CreateSafeSocketsHttpHandler()` validerar protokoll (`http`/`https`), DNS och IP-adress direkt i `ConnectCallback` (skydd mot DNS Rebinding/TOCTOU, loopback, RFC 1918, länk-lokala, CGNAT, multicast och IPv4-mapped IPv6) samt kontrollerar manuellt upp till 5 omdirigeringar. Max svar `5 MB`, timeout `10 s`.
+  - Extraherar via `JsonLdRecipeExtractor` (Schema.org `Recipe` / `@graph`, ISO 8601-tider, `HowToStep`/`HowToSection`) med fallback till `HtmlFallbackExtractor` och `SwedishIngredientParser`.
+  - Importerat recept sparas aldrig automatiskt; användaren granskar alltid utkastet innan lagring.
+- **Lokal Bildlagring (`LocalImageStorageService`)**: Validerar filändelse (`.jpg`, `.jpeg`, `.png`, `.webp`) och magic bytes (max `10 MB`), skalar om och sparar som `{guid}.webp` under `{DataPath}/images/recipes/` med `Path.GetFullPath`-gränskontroll. Serveras via `/images`.
+- **Familjebetyg (`RecipeRatingService`)**: 1–5 stjärnor per familjemedlem med check constraint `CK_RecipeRatings_Stars` och Bayesiansk dämpning för sortering/visning.
 
 ---
 
-## 6. UI/UX-arkitektur & Designsystem
+## 7. Veckomeny och Inköpslisteintegration
 
-Applikationen designas med ett **"Dark Culinary Theme"** inspirerat av moderna matlagningsappar och exklusiva kokböcker:
-- Mörk antracitgrå bakgrund som lyfter fram matfotografier.
-- Varm terrakotta/bärnstensfärgad accentfärg (`#e07a5f` / `#d97706`).
-- Tydlig typografi med god kontrast (WCAG AA-godkänd) och stora klickytor anpassade för fingrar med mjöl på i köket.
-- Alla texter och gränssnittselement är på **svenska**.
-
-### Delade UI-designprinciper för PHEW!
-
-Följande principer styr utformningen av gränssnittet i både ljust och mörkt tema, med sidorna **Inställningar** (`/installningar`) och **Hem** (`/`) som positiva referenser:
-
-1. En sidrubrik ska beskriva hela sidan, inte en enskild funktionell sektion.
-2. En funktionell sektion ska utgöra en sammanhållen visuell enhet.
-3. Sektionsrubriker ska i regel placeras inuti sina tillhörande kort.
-4. Relaterad information och tillhörande åtgärder ska grupperas visuellt tillsammans.
-5. Jämförbara kort ska dela gemensamma ytor, ramar, hörnradier, mellanrum och typografi.
-6. Grönt är den primära varumärkesaccenten, inte en universell dekorativ färg.
-7. Semantiska färger måste behålla sin betydelse (t.ex. orange/bärnsten för utkast, varningar och betyg; rött för destruktiva åtgärder och fel; användardefinierade kategorifärger).
-8. Undvik onödiga gradienter, nästlade kort, tunga ramar och dekorativt visuellt brus.
-9. Föredra konsekvent ikonografi inom varje funktionellt område (t.ex. Fluent UI-ikoner för sektionsrubriker och metadata).
-10. Prioritera mobilanvändbarhet först och anpassa layouten ändamålsenligt för desktop.
-11. Bevara funktionell tydlighet framför dekorativ likformighet.
-12. Tillämpa dessa principer där det är lämpligt, inte som ett stelt krav på varje sida.
-
-### Responsivt applikationsskal och navigation (`UX-NAV-1`)
-
-Applikationsskalet i `MainLayout.razor`, `NavMenu.razor`, `app.css` och `cooking-helper.js` använder en gemensam navigeringsdefinition utan duplicerade ruttlistor:
-
-- **Brytpunktsstrategi:** `@media (max-width: 1023.98px), (max-height: 500px) and (pointer: coarse)` aktiverar mobilheader + vänsterställd navigeringslåda (*drawer*). Den permanenta `260 px`-sidopanelen visas först när bredden är minst `1024 px` och enheten inte är en låg liggande pekskärm. Vanliga desktopfönster med tillfälligt låg höjd (`pointer: fine`) behåller den permanenta sidopanelen.
-- **Mobilheader:** Kompakt neutral toppanel (`.app-mobile-header`) med hamburgerknapp (`#mobile-nav-toggle-btn`, minst `44 × 44 px`, `aria-expanded`, `aria-controls="app-navigation-drawer"`) och kompakt PHEW!-logotyp.
-- **Navigeringslåda:** Samma `<NavMenu />` med full illustrerad logotyp (`148 px`, `112 px` på mycket liggande skärmar), bredd `min(280px, calc(100vw - 44px))`, skrollbar på korta liggande mobilskärmar, `180 ms` övergång som respekterar `prefers-reduced-motion`, stängningsknapp, bakgrundsdämpning, `Escape`-stängning, fokusfälla, `inert` på `.app-main` och skrollåsning utan att tappa skrollposition.
-- **PWA-systemfält:** `manifest.webmanifest`, `App.razor` och `cooking-helper.js` synkroniserar `meta[name="theme-color"]` neutralt (`#FFFFFF` i ljust läge, `#000000` i mörkt läge). Android WebAPK kan behålla tidigare `theme_color` i sitt installerade manifest tills WebAPK uppdateras eller PWA:n installeras om.
-
-### Resurssnål SignalR-återanslutning och PWA-livscykel (`PWA-RECONNECT-1`)
-
-För att ge en native-liknande mobilupplevelse utan bakgrundspolling eller onödig serverlast bygger återanslutningen i `reconnect-handler.js`, `MainLayout.razor`, `App.razor` och `app.css` på Blazors inbyggda SignalR-livscykel (`components-reconnect-state-changed` på `#components-reconnect-modal`):
-
-- **Kortare avbrott & återanslutning:** `show`/`retrying` använder en `400 ms` fördröjning innan bannern (`"Återansluter…"`) visas, så att korta nätverkshack återhämtar sig tyst. När bannern är synlig låses `.app-container` med `.phew-circuit-disconnected` för att förhindra klick på frånkopplade kontroller.
-- **Livscykelhändelser (`visibilitychange`, `pageshow`, `online`, `offline`):** En frisk anslutning (`connected`) återansluts eller laddas aldrig om bara för att appen blir synlig. När kretsen däremot är i `paused`, `failed` eller `rejected` återupptas återhämtningen först när dokumentet är synligt och online (via `Blazor.resumeCircuit()` eller `Blazor.reconnect()` med in-flight-spärr mot samtidiga anrop).
-- **Begränsade återförsök utan polling:** När Blazors inbyggda återförsök når `failed` körs en begränsad serie (`0 ms`, `2 s`, `5 s`, `10 s`) endast i förgrunden när enheten är online. Därefter stannar automatiken i `"Kunde inte återansluta."` med manuella knapparna `"Försök igen"` och `"Ladda om sidan"`. När dokumentet blir dolt eller offline avbryts väntande timers omedelbart.
-- **Utgången eller avvisad krets (`rejected`):** När servern startats om eller kretsen löpt ut kontrolleras klientsidans säkerhetsspärr och omladdningsbudget (max 2 automatiska omladdningar per URL inom `30 s` i `sessionStorage`). Om allt är säkert laddas nuvarande URL (inklusive rutt och query-parametrar) om automatiskt (`"Återställer sessionen…"`).
-- **Skydd av osparade ändringar och aktiva lägen:** Automatisk omladdning blockeras helt på klientsidan (även med död krets) om `[data-phew-unsaved="true"]` (veckomeny, importutkast, familjeredigering), `[data-phew-pending="true"]` (pågående sparning/import), `[data-phew-cooking-active="true"]` (aktivt matlagningsläge), smutsigt formulär under `[data-phew-dirty-on-input]` (receptskapande/-redigering), ifyllt `#settings-new-member-input` eller en öppen modal (`[role="dialog"][aria-modal="true"]`) finns i DOM:en. I dessa fall behålls manuell `"Ladda om sidan"`-knapp.
-
-### Medlemsfilter i kalendern (`CAL-3`)
-
-- **Filtreringsstrategi:** `CalendarPage.razor` håller veckans redan expanderade `CalendarOccurrenceDto`-samling i minnet och filtrerar lokalt via `CalendarMemberFilter.FilterOccurrences` utan att skicka nya databasfrågor vid filterklick. Startsidans kalendersammanfattning (`HomeCalendarSummarySection.razor`) filtreras inte.
-- **Effektiv deltagarmatchning:** Filtreringen utvärderar varje expanderat tillfälles effektiva `ParticipantMemberIds` (beräknade av `CalendarRecurrenceExpander`, inklusive återkommande serier, överstyrda undantag och undantag med explicit tom deltagarlista). Endast tillfällen utan både `ParticipantMemberIds` och `FamilyMembers` behandlas som gemensamma familjehändelser utan något `IsShared`-fält i databasen; olösta legacy-händelser med namn i `FamilyMembersCsv` klassificeras inte som gemensamma händelser. Flera valda medlemmar använder ELLER-matchning och varje tillfälle visas högst en gång.
-- **Webbläsarlokal preferenslagring:** Filtervalet sparas enhetslokalt i `localStorage['phew.calendar.memberFilter']` via `window.phew.getCalendarMemberFilter` / `setCalendarMemberFilter` i `cooking-helper.js` (ingen serverlagring). JSON-nyttolasten lagrar `mode` (`"all"` eller `"custom"`), stabila familjemedlems-ID:n (`selectedMemberIds`) och `showShared`. I `all`-läge inkluderas nyligen registrerade familjemedlemmar automatiskt; i `custom`-läge bevaras explicita val vid namnändring medan borttagna medlemmar rensas bort. Saknad, ogiltig eller otillgänglig `localStorage` faller tillbaka till standardläget utan att skriva vid initiering.
-
-### Färgpalett
-```css
-:root {
-  --rb-bg-base: #121214;        /* Huvudbakgrund */
-  --rb-bg-surface: #18181b;     /* Yta för kort och paneler */
-  --rb-bg-elevated: #27272a;    /* Dialoger och hovring */
-  --rb-border: #3f3f46;         /* Diskreta avgränsare */
-  --rb-text-primary: #fafafa;   /* Högkontrast rubriker och brödtext */
-  --rb-text-secondary: #a1a1aa; /* Sekundär text, metadata */
-  --rb-text-muted: #71717a;     /* Inaktiva element, platshållare */
-  --rb-accent: #e07a5f;         /* Varm terrakotta - primära knappar/ikoner */
-  --rb-accent-hover: #e76f51;   /* Hover-tillstånd */
-  --rb-accent-gold: #f2a65a;    /* Stjärnor/favoriter och tidsikoner */
-  --rb-success: #10b981;        /* Klart, avbockat, framgång */
-  --rb-danger: #ef4444;         /* Radera, felmeddelanden */
-}
-```
-
-### Huvudvyer & Navigationsstruktur
-
-```mermaid
-graph LR
-    Nav["Huvudnavigation"]
-    Nav --> V1["Receptöversikt (/)"]
-    Nav --> V2["Favoriter (/favoriter)"]
-    Nav --> V3["Kategorier (/kategorier)"]
-    Nav --> V4["Inköpslista (/inkopslista)"]
-    Nav --> V5["Importera (/importera)"]
-    Nav --> V6["Backup & Återställning (/backup)"]
-
-    V1 --> D1["Receptdetalj (/recept/{id})"]
-    V1 --> E1["Skapa nytt recept (/recept/ny)"]
-    D1 --> E2["Redigera recept (/recept/{id}/redigera)"]
-    D1 --> C1["Matlagningsläge (/recept/{id}/laga)"]
-    V5 --> P1["Förhandsgranska import (/importera/forhandsgranska)"]
-    P1 --> D1
-```
-
-1. **Receptöversikt (`/`)**:
-   - Stor responsiv rutnätsvy med bildrika kort (`RecipeCard`).
-   - Sökfält i realtid (söker över titel, beskrivning, ingredienser och kategorier).
-   - Kategori-chips för snabb filtrering (möjlighet att välja flera).
-   - Sorteringsväljare (Senast skapade, Favoriter, Snabbast tillagningstid, Bokstavsordning).
-2. **Receptdetalj (`/recept/{id}`)**:
-   - Hero-bild i toppklass, titel, ursprungslänk och metadata-brickor (tid, kategorier, källa).
-   - Dynamisk portionsväljare (`- / +`) som omedelbart skalar ingrediensmängderna i realtid.
-   - Interaktiv ingredienslista med klickbara kryssrutor (för att bocka av under förberedelse).
-   - Steg-för-steg-instruktioner.
-   - Snabba åtgärdsknappar: "Starta matlagningsläge", "Lägg till i inköpslista", "Redigera", "Favoritmarkera".
-3. **Skapa & Redigera recept (`/recept/ny`, `/recept/{id}/redigera`)**:
-   - Strukturerat formulär byggt med Fluent UI-komponenter (`FluentTextField`, `FluentTextArea`, `FluentNumberField`).
-   - Drag-och-släpp eller ordningsjustering för ingrediensrader och instruktionssteg.
-   - Möjlighet att lägga till grupprubriker (t.ex. "Pajdeg", "Fyllning").
-   - Bildväljare med lokal filuppladdning och omedelbar förhandsvisning.
-4. **Importera recept (`/importera`) & Förhandsgranskning (`/importera/forhandsgranska`)**:
-   - Klistra in receptlänk, klicka på "Hämta recept".
-   - Tydlig laddningsindikator (`FluentProgressRing`).
-   - Redigerbar förhandsgranskning där användaren kontrollerar tolkningen och väljer kategorier innan receptet sparas.
-5. **Matlagningsläge (`/recept/{id}/laga`)**:
-   - Distraktionsfritt fullskärmsgränssnitt optimerat för mobil och surfplatta på köksbänken.
-   - Visar **ett instruktionssteg i taget** med extra stor och lättläst text.
-   - Stora "Föregående" och "Nästa"-knappar.
-   - Visuell framstegsindikator (Steg X av Y).
-   - Utdragbar sidopanel (`Drawer`) för snabb åtkomst till ingredienserna utan att lämna steget.
-   - **Screen Wake Lock API**: Håller enhetens skärm tänd automatiskt så att den inte slocknar medan man har kladdiga händer.
-6. **Inköpslista (`/inkopslista`)**:
-   - Samlar råvaror från valda recept (med angivet portionsantal) och manuella tillägg.
-   - Automatisk summering av kompatibla mått (t.ex. 2 dl mjölk + 3 dl mjölk = 5 dl mjölk).
-   - Avbockning i butik med enkel sortering och knapp för "Rensa avbockade artiklar".
-7. **Säkerhetskopiering & Återställning (`/backup`)**:
-   - Generering och nedladdning av komplett zip-arkiv (databasdata + bilder).
-   - Dra-och-släpp-återställning med valideringsrapport innan databasen uppdateras.
+- **Veckomeny (`WeeklyMenuService`, `WeeklyMenuGenerator`)**: Planerar måndagsbaserade veckor (`WeeklyMenu`, `WeeklyMenuDay`) med kategorikrav per dag (`WeeklyMenuDayCategory`) och skafferivaror (`WeeklyMenuPantryItem`).
+- **Bidragsspårning (`WeeklyMenuShoppingContribution`)**: Spårar vilka råvaror och mängder som varje veckomenydag lagt till i inköpslistan. När ett recept byts ut eller tas bort från en dag räknas förhandsgranskningen (`WeeklyMenuShoppingPreview`) om så att tidigare bidrag kan justeras utan att orelaterade manuella varor raderas.
 
 ---
 
-## 7. Säkerhetsarkitektur
+## 8. Delad Inköpslista, Aggregering och Röst-API
 
-Eftersom applikationen är avsedd för hemnätverk utan traditionell inloggning implementeras strikt försvarsdjup för att skydda systemet och hemnätverket:
-
-1. **SSRF-försvar (Server-Side Request Forgery)**:
-   - Anpassad `SocketsHttpHandler` blockerar anrop till loopback (`127.0.0.1`, `::1`), RFC 1918-nät (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), länk-lokala adresser och molnmetadata.
-   - Både initial anslutning och alla omdirigeringssteg valideras strikt.
-2. **Filuppladdningsskydd**:
-   - Tillåtna filändelser: endast `.jpg`, `.jpeg`, `.png`, `.webp`.
-   - Magic Bytes-validering (filinnehållet kontrolleras för riktiga bildhuvuden, oberoende av filnamn).
-   - Max filstorlek: 10 MB per bild.
-   - Filer sparas aldrig under användarens originalnamn utan tilldelas slumpmässiga UUID:n (`{guid}.webp`) för att förhindra Path Traversal och exekveringsrisker.
-3. **Skydd mot Zip Slip (Path Traversal vid Backup-återställning)**:
-   - Vid uppackning av säkerhetskopior kontrolleras varje filväg i zip-arkivet mot målmappens kanoniska sökväg (`Path.GetFullPath`). Filer utanför målmappen avvisas omedelbart.
-4. **XSS-skydd (Cross-Site Scripting)**:
-   - Blazor encodar all text som standard vid rendering.
-   - AngleSharp används enbart för att läsa ut textinnehåll (`TextContent`) ur specifika HTML-noder — inga skript körs någonsin.
+- **Aggregering (`ShoppingListAggregator`)**:
+  - **Enhetsnormalisering & kompatibla mått**: Normaliserar enheter och summerar kompatibla viktmått (`g`, `kg`, `hg` -> `g`) och volymmått (`ml`, `cl`, `dl`, `l`, `krm`, `tsk`, `msk`), inklusive intervall (`Quantity`–`QuantityMax`). `FormatTotalForDisplay` föredrar befintlig rads enhet vid överlappning om omvandlingen är exakt inom två decimaler.
+  - **Inkompatibla enheter och förpackningsstorlekar**: Råvaror med inkompatibla mått (t.ex. `st` vs `g`) eller motstridiga förpackningsstorlekar slås **inte** samman och görs inte om till mängdfria rader, utan behålls som **separata poster**.
+  - **Mängdfria poster**: En mängdfri post kan slås samman med en kompatibel mängdangiven eller annan mängdfri post för samma kanoniska råvara (om den mängdfria posten saknar inkompatibel enhet); kommentarer bevaras.
+  - **Skydd av avbockade varor**: Poster med `IsChecked == true` ignoreras av `FindCompatibleMatch` och muteras aldrig vid nya tillägg.
+- **Importförhandsgranskning & Standardval**:
+  - Både `RecipeShoppingPreviewModal` (från `/inkopslista`) och `WeeklyMenuShoppingPreview` (från `/veckomeny`) använder `ShoppingImportQuantityModeControl`, som har **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval** med möjlighet till tillfällig växling och per-rad-överstyrning.
+  - *Känd inkonsekvens (`SHOP-IMPORT-5`):* Knappen "Lägg till i inköpslista" i `RecipeDetail.razor` anropar direkt `ShoppingListService.AddRecipeIngredientsAsync` utan förhandsgranskning och importerar med mängder.
+- **Röst-API (`POST /api/voice/shopping-list/add`)**: Tar emot `VoiceShoppingListRequest` (`items`, max `50` fraser, max `200` tecken per fras), tolkar svenska antal/enheter via `VoiceShoppingListParser`, lägger till ej befintliga oavbockade varor via `ShoppingListService.AddVoiceItemsAsync` och notifierar öppna kretsar via `ShoppingListNotifier`.
 
 ---
 
-## 8. Backup & Återställningsformat
+## 9. Familjemedlemmar och Kalenderdeltagare
 
-Säkerhetskopiering skapar ett portabelt `.zip`-arkiv som kan flyttas mellan servrar:
-
-```
-phew-backup-2026-10-25.zip
-├── manifest.json       # Metadata om exporten
-├── data.json           # Komplett relationsdata (recept, ingredienser, steg, kategorier)
-└── images/             # Alla bildfiler som refereras i databasen
-    ├── abc12345.webp
-    └── def67890.webp
-```
-
-### `manifest.json` Exempel
-```json
-{
-  "version": "1.0",
-  "exportedAt": "2026-10-25T12:00:00Z",
-  "recipeCount": 42,
-  "categoryCount": 8,
-  "imageCount": 38,
-  "appVersion": "1.0.0"
-}
-```
-
-Vid återställning körs processen inom en **databas-transaktion**:
-1. Validera zip-filens struktur och `manifest.json`.
-2. Packa upp bilder till en temporär katalog och verifiera filernas integritet.
-3. Importera kategorier och recept i databasen.
-4. Om allt lyckas: committa transaktionen och flytta bilderna till den permanenta bildkatalogen. Om något felar: rulla tillbaka transaktionen utan att påverka befintlig data.
+- **Aktiva och arkiverade medlemmar (`FamilyMemberService`)**: Unika namn (normaliserad skiftlägesokänslig kontroll), sortering (`SortOrder`) och mjuk arkivering (`IsActive = false`).
+- **Permanent radering (`DeleteAsync`)**: Tillåter permanent radering av både aktiva och arkiverade medlemmar. Raderar explicit kopplade `CalendarEventParticipants`, `CalendarEventExceptionParticipants` och `RecipeRatings` via `ExecuteDeleteAsync` inom en databastransaktion utan att radera själva kalenderhändelserna eller recepten. I `AppDbContext` har dessa främmande nycklar även `DeleteBehavior.Cascade`.
+- **Kalenderdeltagare & Arv (`CalendarRecurrenceExpander`, `CalendarService`)**:
+  - Händelser utan tilldelade deltagare (`ParticipantMemberIds` och `FamilyMembers` tomma) räknas som gemensamma familjehändelser (*Gemensam*).
+  - Enskilda undantag (`CalendarEventException`) ärver seriens deltagare om `OverrideParticipants == false`, eller överstyr dem (inklusive explicit tom deltagarlista) om `OverrideParticipants == true`.
+  - **Legacy-CSV & `CAL-3` / `CAL-3.1`**: Äldre händelser som saknar rader i `CalendarEventParticipants` men har `FamilyMembersCsv`/`OverrideFamilyMembersCsv` klassificeras inte som gemensamma händelser av `CalendarMemberFilter`; `CalendarEventFormModal` visar en upplysning och bevarar okopplade CSV-namn tills användaren aktivt väljer relationella deltagare eller klickar på `"rensa"`.
+  - **Backup/Restore (`ZipBackupService`)**: Exporterar och återställer både `ParticipantNames` (validerade mot återställda `FamilyMembers` med fel vid okänt namn) och `FamilyMembersCsv` / `OverrideFamilyMembersCsv`.
 
 ---
 
-## 9. Docker & Persistent Datalagring
+## 10. Kalenderåterkomst och Undantag
 
-Applikationen körs i en slimmad multi-stage Linux-container baserad på Microsofts officiella .NET 8 runtime-avbildningar.
-
-### Dataisolering & Volymmontering
-För att garantera att **inga användardata, recept eller bilder försvinner** vid container-uppdateringar monteras hela `/app/data` externt:
-
-```yaml
-version: '3.8'
-
-services:
-  phew:
-    image: phew:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: phew
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    environment:
-      - ASPNETCORE_ENVIRONMENT=Production
-      - ASPNETCORE_URLS=http://+:8080
-      - Storage__DataPath=/app/data
-    volumes:
-      - phew-data:/app/data
-
-volumes:
-  phew-data:
-    driver: local
-```
-
-Inom `/app/data` skapas automatiskt följande struktur:
-- `/app/data/phew.db` — SQLite-databasfilen.
-- `/app/data/images/` — Sparade receptbilder.
-- `/app/data/backups/` — Exporterade säkerhetskopior.
-
-Vid uppgradering (`docker compose pull && docker compose up -d`) ersätts enbart applikationsbinärerna. EF Core kör automatiskt eventuella nya databasmigreringar vid uppstart, och all befintlig data förblir intakt.
+`CalendarRecurrenceExpander` expanderar serier för `None`, `Daily`, `Weekly` (med `RecurrenceDaysOfWeekMask`), `Monthly` och `Yearly` med `RecurrenceInterval` (1–99) och valfritt `RecurrenceEndDate`. Enskilda ändringar eller borttagningar lagras i `CalendarEventExceptions` med unik nyckel `(CalendarEventId, OccurrenceDate)` (`IsCancelled`, ändrad tid/datum, plats, anteckningar eller deltagaröverstyrning).
 
 ---
 
-## 10. Teststrategi & Kvalitetssäkring
+## 11. Delade Att göra-listor
 
-Projektet tillämpar en pyramid av automatiserade tester som körs helt utan externa eller betalda tjänster:
-
-```mermaid
-graph TD
-    subgraph E2E ["E2E-tester (Playwright)"]
-        T1["Kritiska användarflöden i riktig webbläsare:<br/>Skapa -> Skala portioner -> Inköpslista -> Matlagningsläge"]
-    end
-    subgraph Component ["Komponenttester (bUnit)"]
-        T2["Blazor UI-tester:<br/>Portionsväljare, Ingrediensredigerare, Kategori-chips"]
-    end
-    subgraph Integration ["Integrationstester (xUnit + Real SQLite)"]
-        T3["EF Core CRUD med riktig SQLite-databas<br/>WebRecipeImporter med lokala HTML-fixturer (ICA, Arla, Köket)<br/>ZipBackup-export och återställning<br/>SSRF-blockeringstester"]
-    end
-    subgraph Unit ["Enhetstester (xUnit + FluentAssertions)"]
-        T4["SwedishIngredientParser (decimaler, bråk, enheter, råvaror)<br/>ServingCalculator (korrekt skalning)<br/>ShoppingListAggregator (sammanslagning av mått)"]
-    end
-
-    E2E --> Component
-    Component --> Integration
-    Integration --> Unit
-```
-
-- **Enhetstester**:
-  - `SwedishIngredientParserTests`: Verifierar alla tänkbara svenska mått, bråktal (`1 ½`, `½`), kommatecken (`1,5 dl`), sammansatta ingredienser och parenteser.
-  - `ServingCalculatorTests`: Verifierar skalning från t.ex. 4 till 6 portioner och säkerställer att icke-numeriska rader ("salt och peppar") inte förvanskas.
-  - `ShoppingListAggregatorTests`: Verifierar att "2 dl mjölk" + "3 dl mjölk" blir "5 dl mjölk", medan inkompatibla mått behålls som separata rader.
-- **Integrationstester med riktig SQLite**:
-  - Tester körs mot en verklig SQLite-instans (i temp-katalog eller med delad minnesanslutning) för att garantera att relationer, kaskadborttagningar och SQLite-specifik SQL fungerar identiskt med produktionsmiljön.
-- **Import-tester med lokala fixturer**:
-  - Sparade HTML- och JSON-LD-filer från svenska receptsajter sparas i testprojektet under `Fixtures/`. Inga skarpa webbanrop görs under testerna, vilket gör dem 100 % tillförlitliga och oberoende av nätverk.
-- **SSRF-säkerhetstester**:
-  - Testar att anrop mot `http://127.0.0.1`, `http://localhost`, `http://192.168.1.1` och `http://169.254.169.254` fångas upp och blockeras med ett informativt felmeddelande.
-- **bUnit-tester**:
-  - Testar isolerade Blazor-komponenter för att säkerställa korrekt tvåvägsbindning och händelsehantering.
-- **Playwright E2E-tester**:
-  - Verifierar slutanvändarflödet: Skapa recept -> Visa detaljvy -> Starta matlagningsläge.
+`TodoService` hanterar flera `TodoList`-poster (inklusive arkivering och ordning) och `TodoItem`-poster med trådsäkert skrivlås (`SemaphoreSlim`) och realtidssynk via `TodoNotifier`.
 
 ---
 
-## 11. Tekniska Risker & Åtgärdsplan
+## 12. Realtidssynkronisering och Notifier-arkitektur
 
-| Risk | Sannolikhet / Påverkan | Förebyggande åtgärd & Arkitektonisk lösning |
-| :--- | :--- | :--- |
-| **Ändrad HTML-struktur på receptsajter** | Medel / Medel | Förlita sig primärt på standardiserad Schema.org JSON-LD som webbplatser sällan ändrar eftersom deras Google-rankning beror på den. **Obligatorisk förhandsgranskning och manuell redigering** före sparning säkerställer att användaren alltid har sista ordet. |
-| **SSRF-attacker via URL-import** | Medel / Hög | Anpassad `SocketsHttpHandler` med IP-validering mot loopback, lokala subnät och moln-metadata på anslutningsnivå före varje HTTP-förfrågan och vid varje omdirigering. |
-| **Dataförlust vid container-uppdatering** | Låg / Kritisk | Dedikerad extern volymmontering för `/app/data` (`phew.db` och `images/`). Databasen ligger aldrig i containerns tillfälliga filsystem. Automatiska EF Core-migreringar vid start. |
-| **Generisk "Enterprise"-känsla i UI** | Hög / Medel | Skräddarsydd mörk CSS ("Dark Culinary Theme") med varma terrakotta- och bärnstensdetaljer, mjuka skuggor, rundade hörn, och generöst med bildutrymme som döljer Fluent UI:s typiska kontorsestetik. |
-| **Skärmen slocknar under matlagning** | Hög / Medel | Implementering av Screen Wake Lock API via Blazor JS Interop i matlagningsläget, så att surfplattan eller telefonen hålls vaken automatiskt. |
-| **Komplexa eller ostandardiserade mått** | Medel / Låg | Konservativ ingredienstolkning. Om mått eller enhet inte med säkerhet kan identifieras sparas hela texten som råsträng utan att hitta på felaktiga värden. |
+Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`) håller prenumeranter i minnet skyddade av `lock`. Vid sändning tas en ögonblicksbild av prenumeranterna, eventuella `ObjectDisposedException` från avslutade kretsar fångas, och anropande Razor-komponenter (t.ex. `ShoppingPlaceholder`, `CalendarPage`, `TodoPage`, `Home`, `SettingsPage`, `RecipeListPage`, `RecipeDetail`, `WeeklyMenuPage`, `RecipeRatingModal`) laddar om data via `InvokeAsync` och avregistrerar sig alltid i `Dispose` / `DisposeAsync`.
 
 ---
 
-## 12. Återanvändbar JS Interop för Pekgester (`swipe-gesture.js`)
+## 13. Notifikationer och Web Push
 
-För horisontell svepnavigering i Blazor Interactive Server (`CAL-UX-1.2`) används en fristående, återanvändbar klientsidesmodul (`src/Phew.Web/wwwroot/js/swipe-gesture.js`, exponerad som `window.phewSwipe` och testbar i Node via `createSwipeController`):
+- **VAPID & Kryptering**: `VapidKeyProvider` genererar/laddar P-256 ECDSA-nycklar i `{DataPath}/keys/vapid.json`. `WebPushClient` implementerar **RFC 8291** (`aes128gcm` ECDH P-256 + HKDF-SHA256 + AES-128-GCM) och **RFC 8292** (`vapid` ES256 JWT) direkt med .NET:s inbyggda kryptografi.
+- **Validering & Leverans**: `PushEndpointValidator` kräver HTTPS, godkänd push-leverantör (FCM, Mozilla, Apple, WNS) och publik IP. `CalendarReminderBackgroundService` kör `CalendarReminderScheduler.RunOnceAsync` var 30:e sekund med 2-minuters lease (`CalendarReminderDeliveries`), avaktiverar prenumerationer vid HTTP 404/410 och undertrycker utskick för händelser som inte ändrats efter `CalendarReminderSystemState.LastContentRestoredAtUtc` (förhindrar notisstorm efter backup-återställning).
 
-- **Klientsidesigenkänning utan SignalR-brus:** Passiva `touchstart`/`touchmove`/`touchend`/`touchcancel`-lyssnare körs helt i webbläsaren och skickar ett enda `DotNetObjectReference`-anrop (`OnSwipeWeekAsync`) först när ett giltigt horisontellt svep fullbordats.
-- **Gränser och skydd:** Respekterar kantmarginal (`24 px`) för OS-gester, exkluderar interaktiva knappar/formulärfält/öppna dialoger, blockerar köbildning vid frånkopplad SignalR-krets (`phew-circuit-disconnected` / `#components-reconnect-modal`), dämpar syntetiska `click`-händelser efter godkänt svep och förhindrar dubbla lyssnare via handtagsbaserad `attach`/`detach` i `DisposeAsync`.
+---
 
+## 14. Blazor Interactive Server-livscykel
+
+`App.razor` renderar `<Routes @rendermode="InteractiveServer" />` med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`). SignalR-hubben konfigureras med `MaximumReceiveMessageSize = 1 MB` för stora inklistrade JSON-LD-recept. `Home.razor` och `CalendarPage.razor` använder en 30-sekunders `PeriodicTimer` mot `ILocalDateProvider` (`SwedishLocalDateProvider`) för att upptäcka datumskifte (*känd bugg `BUG-1`: `SetClientLocalDate` låser `_clientOverrideDate` statiskt efter första renderingen*).
+
+---
+
+## 15. PWA-livscykel och Kretsåteranslutning
+
+- **Service Worker (`wwwroot/js/pwa.js`, `wwwroot/sw.js`)**: Minimal worker för PWA-installerbarhet samt `push`- och `notificationclick`-hantering utan `fetch`-avlyssning eller Cache API-intercept, vilket undviker inaktuella resurser mot Blazor Server.
+- **Återanslutning (`MainLayout.razor`, `wwwroot/js/reconnect-handler.js`)**:
+  - Använder `#components-reconnect-modal` placerad i `.app-top-chrome` överst i `.app-main` (tar noll utrymme när ansluten; låser `.app-container` med `.phew-circuit-disconnected` när synlig).
+  - Lyssnar på Blazors `components-reconnect-state-changed` samt `visibilitychange`, `pageshow` (`persisted`), `online` och `offline` (inga `focus`- eller tangent-/trycklyssnare).
+  - Väntar `400 ms` (`BANNER_GRACE_MS`) innan `"Återansluter…"` visas; återupptar `paused` krets via `Blazor.resumeCircuit()` och `failed` via `Blazor.reconnect()` med begränsat förgrundsschema `[0, 2000, 5000, 10000] ms` (timers rensas omedelbart när sidan blir dold eller offline).
+  - Vid `rejected`: laddar om aktuell URL automatiskt endast om omladdningsbudgeten (`max 2` omladdningar per URL inom `30 s` i `sessionStorage['phew.reconnect.reloadHistory']`, rensad efter `5 s` stabil anslutning) tillåter och inga spärrar finns (`[data-phew-unsaved="true"]`, `[data-phew-pending="true"]`, `[data-phew-cooking-active="true"]`, smutsiga `[data-phew-dirty-on-input]`-formulär, ifyllt `#settings-new-member-input` eller öppen modal `[role="dialog"][aria-modal="true"]`).
+
+---
+
+## 16. JavaScript Interop och Återanvändbara Pekgester
+
+- **Horisontell svepnavigering (`wwwroot/js/swipe-gesture.js`, `window.phewSwipe`)**:
+  - Används av `CalendarPage.razor` på `.calendar-days-list` via `phewSwipe.attach` och städas upp via `phewSwipe.detach` i `DisposeAsync`.
+  - Registrerar passiva `touchstart`, `touchmove`, `touchend`, `touchcancel` samt en capturing `click`-lyssnare per handtag i `Map`.
+  - Standardparametrar: `minHorizontalPx: 60`, `horizontalToVerticalRatio: 1.5`, `edgeGuardPx: 24`, `clickSuppressMs: 400`.
+  - Blockerar vid frånkopplad krets (`phew-circuit-disconnected` / `#components-reconnect-modal`), öppen modal och exkluderade kontroller (formulärfält, kalenderknappar, filterbar, dialoger). Skickar ett enda `OnSwipeWeekAsync`-anrop per giltigt svep.
+- **Övriga JS-moduler**: `cooking-helper.js` (Screen Wake Lock, tema-synk, navigeringslåda, kalenderfilter i `localStorage`, drag-och-släpp för inköp/veckomeny/ingredienser), `calendar-push.js` (PushManager-prenumeration) och `recipe-picker.js`.
+
+---
+
+## 17. Autentisering, Auktorisering och Nätverkstillit
+
+- **Ingen inbyggd användarautentisering**: Applikationen har inga användarkonton, inga inloggningsformulär och ingen token-/nyckelvalidering på HTTP- eller SignalR-anrop.
+- **Nätverkskrav**: Utformad enbart för ett betrott lokalt hemnätverk (LAN/VLAN) eller bakom en autentiserande omvänd proxy. **LAN-isolering är inte detsamma som applikationsautentisering** — alla klienter som når porten har full läs- och skrivrättighet, inklusive `GET /api/backup/export` och `POST /api/voice/shopping-list/add`.
+- **Reverse proxy & HTTPS**: `Program.cs` konfigurerar **inte** `UseForwardedHeaders`. `Security:EnableHttpsRedirection` är `false` i `docker-compose.yml` (TLS termineras i förekommande fall i extern omvänd proxy). `UseAntiforgery()` skyddar Blazor-komponenter och formulär.
+
+---
+
+## 18. Säkerhetskopiering och Återställning
+
+`ZipBackupService` exporterar ett `.zip`-arkiv (strömmas via `MemoryStream` från `GET /api/backup/export` eller `/backup`) med:
+- `manifest.json`: `formatVersion: 1`, `application: "Phew"`, `exportedAtUtc` samt antal poster (notera att `RecipeRatings` exporteras och återställs i `data.json`, men `BackupManifest` och `BackupRestoreResult` saknar räknare för betyg).
+- `data.json`: Fullständig JSON-representation av samtliga domänentiteter.
+- `images/recipes/*`: Alla refererade receptbilder.
+
+Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`) och Zip-Slip (`Path.GetFullPath`). Datan packas upp i temporär katalog (`phew_stage_{guid}`), referenser förvalideras, befintliga bilder skuggas till `phew_shadow_{guid}` och databasen uppdateras inom en atomär SQLite-transaktion med full rollback vid fel. Efter lyckad återställning uppdateras `LastContentRestoredAtUtc` och samtliga notifiers triggas.
+
+---
+
+## 19. Docker-driftsättning, Persistens och Rollback
+
+- **`Dockerfile`**: Multi-stage (`mcr.microsoft.com/dotnet/sdk:10.0` -> `aspnet:10.0`), kör som icke-root `USER app`, exponerar port `8080`, `VOLUME ["/app/data"]` och `HEALTHCHECK` via `dotnet Phew.Web.dll --healthcheck` (anropar `GET /health` som kör `SELECT 1;`).
+- **`docker-compose.yml`**: Namngiven volym `phew-data:/app/data` (innehåller `phew.db`, `images/recipes/`, `keys/` med DataProtection-nycklar och `vapid.json`), `TZ=Europe/Stockholm`, `Security__EnableHttpsRedirection=false`, `Push__Vapid__Subject` och `stop_grace_period: 15s`.
+- **`scripts/deploy.ps1`**: Kör `dotnet build -c Release` och `dotnet test -c Release` på Windows, packar källkod (`.tar.gz`), för över till Ubuntu (`/opt/phew/builds/<version>/`), bygger ny image medan gammal container kör, stoppar gammal container, skapar rå volymbackup (`volume-<version>.tar.gz` + `.sha256`) och applikationsbackup (`app-<version>.zip`), startar ny version, verifierar `/health` och behåller som standard 10 backuper (`BACKUP_RETENTION_COUNT`) och 5 images (`IMAGE_RETENTION_COUNT`). Kräver `-FirstInstall` vid nyinstallation.
+- **`scripts/rollback.ps1`**: Återställer föregående Docker-image (lämnar `phew-data` orörd som standard). Med `-RestoreData` krävs bekräftelsen `RESTORE` och en extra säkerhetsbackup (`pre-rollback-<timestamp>.tar.gz` + `.sha256`) skapas före volymåterställning.
+
+---
+
+## 20. Automatiserad Testning och Verifiering
+
+Testprojektet `tests/Phew.Tests` omfattar **76 C#-testfiler** och **2 Node.js-testfiler**:
+
+- **Domänenhetstester (`Core/`)**: `SwedishIngredientParser`, `VoiceShoppingListParser`, `ServingCalculator`, `ShoppingListAggregator`, `WeeklyMenuGenerator`, `CalendarRecurrenceExpander`, `CalendarMemberFilter`, `SwedishLocalDateProvider`, m.fl.
+- **Integrationstester (`Infrastructure/`, `Integration/`)**: Riktig SQLite i minnet/temp, `ZipBackupService`-transaktioner och Zip-Slip/Zip-Bomb, SSRF-blockering, Web Push-kryptering och `WebApplicationFactory<Program>`-tester (inklusive `/api/voice/shopping-list/add`, `/health` och `deploy.ps1 -DryRun -SkipTests`).
+- **UI-komponenttester (`Components/`)**: `bUnit`-tester för Blazor-sidor, kalender, inköpsimport, matlagningsläge och återanslutningsbanner.
+- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js` och `swipe-gesture.test.js` körs direkt med `node`.

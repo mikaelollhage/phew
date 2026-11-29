@@ -65,18 +65,43 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Åtgärder:** `CalendarMemberFilter` klassificerar endast tillfällen utan både `ParticipantMemberIds` och `FamilyMembers` som gemensamma händelser. `CalendarEventFormModal` och `CalendarService` bevarar okopplade legacy-deltagare med tydlig upplysning och explicit `"rensa"`-val i stället för tyst bortfall, och rensar `FamilyMembersCsv` när relationella deltagare sparas eller uttryckligen rensas. `CalendarDayCard` visar `"Ingen övrig information."` i sekundär stil när expanderade detaljer saknar plats, anteckningar och flerdags-/flerdeltagarinnehåll.
 -   **Verifiering:** `5` nya riktade regressionstester i `CalendarMemberFilterTests`, `CalendarServiceTests` och `CalendarPageAndHomeTests`; full Release-testsvit `1 055` godkända tester (`0` misslyckade, `0` hoppade, `0` byggvarningar).
 
-### ARCH-1A --- Arkitekturdokumentation (kärna & granskning)
+### ARCH-1A --- Arkitekturdokumentation & Kodgranskning
 
--   [ ] Planerad före `TODO-1C`: uppdatera `ARCHITECTURE.md` så att den återspeglar aktuell kodbas efter `PHEW-RENAME-2` och senaste funktionella faser.
+-   [x] Levererad och granskad av ägaren: genomlysning av kodbas, databas, PWA, kalender, säkerhet och dokumentation genomförd som underlag för `ARCH-1B`.
 
-### ARCH-1B --- Arkitekturdokumentation (UI, kalender & PWA)
+### ARCH-1B --- Arkitektur- och dokumentationsavstämning
 
--   [ ] Planerad före `TODO-1C`: dokumentera uppdaterade UI-komponenter, kalenderflöden och PWA-mönster i `ARCHITECTURE.md`.
+-   [x] Påbörjad och slutförd: fullständig källkodsverifierad avstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md` (endast dokumentation; inga kod- eller teständringar).
 
-### TODO-1C --- Jarvis REST
+## Godkänd funktionell arbetsordning
 
--   [ ] Planera REST-integration för att-göra-listor med Jarvis.
--   API-kontrakt, autentisering och omfattning behöver fastställas innan implementation.
+Följande prioritetsordning gäller för kommande funktionella uppgifter (separata implementationsuppdrag):
+
+1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd)*.
+2.  `BUG-2` --- Delad receptbildsintegritet *(Medium; prioriteras först bland nya kodfixar p.g.a. risk för permanent bildförlust)*.
+3.  `BUG-1` --- Midnattsomslag *(Medium)*.
+4.  `TODO-1C` --- Jarvis REST-API.
+5.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
+
+### BUG-2 --- Delad receptbildsintegritet (Medium)
+
+-   [ ] Utred och åtgärda bekräftad risk (från `ARCH-1A` F-03): `RecipeService.DuplicateRecipeAsync` kopierar `ImagePath` som delad referens, medan `UpdateRecipeAsync` och `DeleteRecipeAsync` raderar bildfilen från disk utan att kontrollera om ett annat recept refererar till samma sökväg.
+-   Frida/framtida implementation måste beakta: delade bildreferenser, receptduplicering, bildbyte, receptradering, misslyckade databasoperationer, samtidiga operationer, backup-/restore-kompatibilitet samt regressionstester.
+
+### BUG-1 --- Midnattsomslag (Medium)
+
+-   [ ] Utred och åtgärda bekräftat fel (från `ARCH-1A` F-02): `SwedishLocalDateProvider.SetClientLocalDate` låser `_clientOverrideDate` statiskt efter första renderingen, vilket gör att 30-sekunders `PeriodicTimer` i `Home.razor` och `CalendarPage.razor` inte upptäcker datumskifte vid långlivade Blazor-kretsar över midnatt.
+-   Framtida implementation måste bevara korrekt lokal datumsemantik utan onödig polling, bakgrundsarbete eller servertrafik, och inkludera regressionstester för långlivade kretsar och datumgränser.
+
+### TODO-1C --- Jarvis REST-API
+
+-   [ ] Planera och implementera REST-integration för att-göra-listor med Jarvis.
+-   **Arkitektonisk inriktning:** Återanvänd `TodoService` och `TodoNotifier` (ingen duplicerad affärslogik), använd dedikerade request/response-DTO:er (undvik EF-navigeringscykler), bevara befintlig realtidssynkronisering, kräv explicit autentiserings- och auktoriseringsdesign före implementation (autentiserad åtkomst föredras även på betrott lokalt nätverk), samt fastställ listadressering, hantering av arkiverade listor, dubblett-/idempotenspolicy, validering, felmappning och samtidighet mot backup-återställning före implementation.
+
+### SHOP-IMPORT-5 --- Enhetlig receptimport
+
+-   [ ] Verifiera och åtgärda rapporterad inkonsekvens (från `ARCH-1A` F-06) där `RecipeDetail.razor` anropar `ShoppingListService.AddRecipeIngredientsAsync` direkt och därmed kringgår `RecipeShoppingPreviewModal` och familjens mängdfria standardval.
+-   Målet är konsekvent importbeteende oavsett ingångspunkt med återanvändning av befintlig förhandsgranskning och aggregering samt bibehållna regler från `SHOP-IMPORT-3`, `SHOP-IMPORT-3.1` och `SHOP-IMPORT-4`.
 
 ### PWA-RECONNECT-1 --- Resurssnål automatisk återanslutning
 
@@ -95,31 +120,39 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 -   **Tillstånd & tillgänglighet:** Tunn 2 px statuslinje, diskret laddningsindikator/Fluent-ikon (`CloudOff`, `Warning`), svensk primär- och valfri sekundärtext för `Återansluter…`, `Ingen nätverksanslutning`, `Återställer sessionen…`, `Kunde inte återansluta` samt blockerad automatisk omladdning (inklusive tydlig varning vid osparade ändringar). Bevarar `400 ms` fördröjning, all återhämtnings- och säkerhetslogik från `PWA-RECONNECT-1`, `role="status"`/`aria-live="polite"` utan upprepade skärmläsarutrop, `>= 44 × 44 px` tryckyta på mobil och `prefers-reduced-motion`.
 -   **Verifiering:** Release-bygge (`0` varningar), `1 055` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), simulerad webbläsarverifiering i headless Edge över `28` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) samt ägarens manuella verifiering. Separat iOS-verifiering återstår/ej bekräftad.
 
-### Minimalist UI Refresh (appövergripande)
+### Minimalist UI Refresh — Parallellt designspår (Mobile First, Desktop Refined)
 
--   [ ] Planerad appövergripande minimalistisk UI-översyn enligt `DESIGN.md` (*Prototype First*, lugnare hierarki, mindre visuellt brus, bibehållen funktionalitet i ljust och mörkt tema).
+Godkänd trestegsstrategi och parallellt designspår enligt `DESIGN.md` (designgodkännande innebär inte automatiskt godkännande för implementation):
+
+1.  **Kalenderns mobila omdesign godkänd** (`CAL-UX-1`, `CAL-UX-1.1` Hybrid i ljust och mörkt tema samt `CAL-UX-1.2` svepnavigering verifierade och godkända på fysisk Android; fysisk iOS-verifiering ej bekräftad).
+2.  **Prototypförfining av `HOME-UX-2` och `HOME-NAV-1`** (adaptiva genvägar `"Dina vanligaste sidor"` lokalt i webbläsaren).
+3.  **Återstående mobila sidomdesigner** enligt *Prototype First* (bevara desktopkompatibilitet och tillgänglighet genom hela Fas 1).
+4.  **`TODO-UX-1`** sist bland aktiva mobila UI-omdesignprojekt.
+5.  **Desktop Refinement (Fas 2)** efter godkänd mobil design (inklusive desktopspecifik kalenderoptimering).
+6.  **Final Design Consistency Audit (Fas 3)**.
 
 ### CAL-UX-1 --- Minimalistisk omdesign av kalendern
 
--   [x] **Implementerad och verifierad lokalt** enligt ägarens godkända interaktiva minimalistiska kalenderprototyp v0.1 (*Prototype First*, `DESIGN.md`; `CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `app.css`, `CalendarPageAndHomeTests.cs`).
+-   [x] **Implementerad, verifierad och godkänd av ägaren** för mobil användning enligt interaktiv minimalistisk kalenderprototyp v0.1 (*Prototype First*, `DESIGN.md`; `CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `app.css`, `CalendarPageAndHomeTests.cs`). Desktopspecifik optimering skjuts upp till Fas 2 (*Desktop Refinement*).
 -   **Presentation & struktur:** Kompakt sidhuvud (`"Kalender"` + primärknappen `"+ Ny händelse"`), kompakt tredelad veckonavigering (`Vecka 48, 2026` / `23–29 november` med `44 × 44 px` ikonknappar och diskret `"Denna vecka"`), kortlös `CAL-3`-filtersektion med subtil avdelare, platta dagsektioner med rubriker i normal skrivstil (`Torsdag 26 november`), diskret `"Idag"`-markering, kompakt `+`-knapp till höger samt lätta expanderbara händelserader med tabelljusterad tid, naturlig radbrytning, sekundär deltagar-/ikonpresentation (Fluent UI-ikoner i stället för emoji) och neutral detaljyta (`"Ingen övrig information."`).
 -   **Bevarad funktionalitet & avgränsning:** All befintlig kalender-, återkommande-, deltagar-, legacy- och filterlogik är oförändrad; startsidans kalendersammanfattning och befintliga modaler/bekräftelsedialoger är oförändrade. Inga avvikelser från den godkända prototypen.
 -   **Verifiering:** Release-bygge (`0` varningar), `1 056` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge över `21` vyport-/temakombinationer (`320 px`, `360 px`, `390 px`, `430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) utan horisontell overflow och med `>= 44 × 44 px` tryckytor på mobil/surfplatta.
--   **Ägarens fysiska Android-granskning:** Granskad på fysisk Android-enhet i både ljust och mörkt tema. Ägaren uppskattade den minimalistiska riktningen men påpekade att den helt platta layouten gjorde det onödigt svårt att visuellt koppla händelser till rätt dag, vilket ledde till förfiningen `CAL-UX-1.1`.
+-   **Ägarens fysiska Android-granskning:** Granskad på fysisk Android-enhet i både ljust och mörkt tema. Ägaren godkände den minimalistiska riktningen och efterfrågade tydligare dagskoppling, vilket ledde till `CAL-UX-1.1`.
 
 ### CAL-UX-1.1 --- Visuell gruppering i kalendern (Hybrid)
 
--   [x] **Implementerad och verifierad lokalt** enligt ägarens godkända Hybrid-prototyp v0.2 (*Prototype First*, `DESIGN.md`; `app.css`, `DESIGN.md`, `BACKLOG.md`).
+-   [x] **Implementerad, verifierad och godkänd av ägaren på fysisk Android (ljust och mörkt tema)** enligt Hybrid-prototyp v0.2 (*Prototype First*, `DESIGN.md`; `app.css`, `DESIGN.md`, `BACKLOG.md`). Fysisk iOS-verifiering ej bekräftad; desktopoptimering skjuts upp till Fas 2.
 -   **Visuell gruppering & avstånd:** Fullbredds tonade dagrubriker med diskret rundning (`8 px`) och kompakt höjd, lätt tonade händelserader med `3 px` dämpad grön vänsterrand, sammanhållen expanderad detaljyta inom samma händelseenhet samt tydligare avstånd mellan dagar (`14 px`) än mellan händelser (`5 px`) och kompaktare tomma dagsektioner.
--   **Verifiering:** Release-bygge (`0` varningar), `1 056` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge med realistisk händelsetäthet över `21` vyport-/temakombinationer (`320–430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) utan horisontell overflow och med `>= 44 × 44 px` tryckytor på mobil/surfplatta. Återstår: ägarens slutliga visuella godkännande på fysisk enhet.
--   **Ägarens fysiska Android-granskning:** Granskad på fysisk Android-enhet i ljust och mörkt tema. Hybrid-layouten godkändes visuellt, och ägaren efterfrågade horisontell svepnavigering mellan kalenderveckor (`CAL-UX-1.2`).
+-   **Verifiering:** Release-bygge (`0` varningar), `1 056` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända JS-enhetstester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad webbläsarverifiering i headless Edge med realistisk händelsetäthet över `21` vyport-/temakombinationer (`320–430 px`, liggande mobil, surfplatta, desktop; Dark, Light, System) utan horisontell overflow och med `>= 44 × 44 px` tryckytor på mobil/surfplatta.
+-   **Ägarens fysiska Android-granskning:** Hybrid-layouten godkändes i ljust och mörkt tema på fysisk Android, och ägaren efterfrågade horisontell svepnavigering mellan kalenderveckor (`CAL-UX-1.2`).
 
 ### CAL-UX-1.2 --- Horisontell svepnavigering i kalendern
 
--   [x] **Implementerad och verifierad lokalt** (`swipe-gesture.js`, `CalendarPage.razor`, `App.razor`, `swipe-gesture.test.js`, `CalendarPageAndHomeTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`) efter ägarens fysiska Android-granskning av `CAL-UX-1.1` (ljust och mörkt tema) och önskemål om horisontell svepnavigering.
+-   [x] **Implementerad, verifierad och godkänd av ägaren på fysisk Android** (`swipe-gesture.js`, `CalendarPage.razor`, `App.razor`, `swipe-gesture.test.js`, `CalendarPageAndHomeTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`). Fysisk iOS-verifiering ej bekräftad.
 -   **Beteende & gränser:** Passiva `touchstart`/`touchmove`/`touchend`/`touchcancel`-lyssnare enbart på `.calendar-days-list` (minst `60 px` horisontell förflyttning, `|dx| >= 1,5 * |dy|`, `24 px` kantmarginal mot OS-gester, exkluderade `+`/redigera/radera-kontroller, formulärfält och öppna dialoger, samt syntetisk `click`-dämpning på `400 ms` efter godkänt svep så att händelserader inte oavsiktligt öppnas).
--   **Blazor-livscykel & återanslutning:** All gestigenkänning sker lokalt i webbläsaren med ett enda `OnSwipeWeekAsync`-anrop vid slutfört svep, återanvänder befintliga `LoadNextWeekAsync`/`LoadPreviousWeekAsync` och scrollbeteende, bevarar medlemsfilter och lokal lagring, blockerar köbildning vid frånkopplad SignalR-krets och rensar lyssnare i `DisposeAsync`.
--   **Verifiering:** Release-bygge (`0` varningar), `1 059` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända gest-JS-tester (`node tests/Phew.Tests/js/swipe-gesture.test.js`), `10` godkända återanslutnings-JS-tester (`node tests/Phew.Tests/js/reconnect-handler.test.js`) samt simulerad mobilverifiering i headless Edge (`390 × 844`, `touch`-emulering, ljust och mörkt tema, `Vecka 48 -> Vecka 49 -> Vecka 48` utan horisontell overflow). Återstår: fysisk Android/iOS-verifiering (gestkänsla, scrollning och OS-kantgester på riktig enhet).
+-   **Blazor-livscykel & återanslutning:** All gestigenkänning sker lokalt i webbläsaren med ett enda `OnSwipeWeekAsync`-anrop vid slutfört svep, återanvänder befintliga `LoadNextWeekAsync`/`LoadPreviousWeekAsync` och scrollbeteende, bevarar medlemsfilter och lokal lagring, blockerar köbildning vid frånkopplad SignalR-krets och rensar lyssnare via `phewSwipe.detach` i `DisposeAsync`.
+-   **Verifiering:** Release-bygge (`0` varningar), `1 059` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända gest-JS-tester (`node tests/Phew.Tests/js/swipe-gesture.test.js`), `10` godkända återanslutnings-JS-tester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), simulerad mobilverifiering i headless Edge (`390 × 844`, `touch`-emulering, ljust och mörkt tema, `Vecka 48 -> Vecka 49 -> Vecka 48` utan horisontell overflow) samt ägarens fysiska Android-test.
+-   **Valfri framtida förbättring (ej krav):** Tillfällig veckobytesåterkoppling när användaren sveper medan veckorubriken är skrollad utanför vyporten.
 
 ### UX-ING-1 --- Ingrediensradens markering
 
@@ -159,6 +192,18 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [ ] Inkonsekventa ikoner och stilar.
 -   [ ] Odefinierade CSS-variabler.
 
+## Övriga verifierade observationer och risker (från ARCH-1A / ARCH-1B)
+
+-   **Bekräftat UI-fel (`UX-1B`):** `RecipeDetail.razor` renderar receptbeskrivningen i ljust tema med låg kontrast mot den mörka hero-bakgrunden.
+-   **Verifierade tillgänglighetsbegränsningar (`UX-1B`):** Anpassade modaler (`ConfirmDialog`, `CalendarEventFormModal`, `CalendarRecurringScopeDialog`, `RecipeShoppingPreviewModal`, `WeeklyMenuShoppingPreview`) saknar `Escape`-stängning och fokusfälla.
+-   **Verifierad begränsning (Backup-metadata):** `ZipBackupService` exporterar och återställer `RecipeRatings` i `data.json`, men `BackupManifest`, `BackupRestoreResult` och `BackupPlaceholder.razor` saknar betygsräknare.
+-   **Verifierad begränsning (JS-hjälpare):** `cooking-helper.js` lagrar enstaka globala lyssnarreferenser på `window.phew` för inköp/veckomeny/ingrediensdragning (säkert så länge högst en instans monteras åt gången).
+-   **Potentiell risk (Tangentbord under frånkoppling):** CSS-låset `.phew-circuit-disconnected` blockerar pekhändelser, men tangentbordsinteraktion mot bakomliggande kontroller kan behöva ses över vid behov.
+-   **Potentiell risk (Samtidighet vid backup-återställning):** `SemaphoreSlim`-skrivlås är per tjänst och hålls inte över hela `ZipBackupService`-återställningen; förlitar sig på SQLite WAL-låsning.
+-   **Potentiell risk / Designkrav (API-autentisering & nätverkstillit):** Befintliga endpoints (`/api/voice/shopping-list/add`, `/api/backup/export`) saknar applikationsautentisering och förutsätter betrott LAN eller extern autentiserande proxy.
+-   **Valfri förbättring (Kalendersvep):** Tillfällig veckobytesåterkoppling när användaren sveper medan veckorubriken är skrollad utanför vyporten.
+-   **Valfri städning (Ej under `ARCH-1B`):** Oanvända Bootstrap-resurser (`wwwroot/lib/bootstrap/`) och kvarvarande `Receptbanken.*` IDE-filer / skräpfiler i arbetskatalogen.
+
 ## Fas 4 --- TODO-UX-1 (sist bland aktiva UI-projekt)
 
 -   [ ] Samlad UX-översyn av att-göra-listorna.
@@ -195,6 +240,8 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   Direkt migrering eller namnbyte av gamla produktionsvolymen. Ny installation och ZIP-restore valdes istället.
 
 ## Ändringslogg
+
+-   2026-11-29: `ARCH-1B` påbörjad och slutförd: fullständig källkodsverifierad dokumentationsavstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md`; `ARCH-1A` markerad som levererad och granskad; godkänd funktionell arbetsordning (`BUG-2`, `BUG-1`, `TODO-1C`, `SHOP-IMPORT-5`), trestegsstrategin *Mobile First, Desktop Refined*, godkänd kalenderstatus (`CAL-UX-1`, `CAL-UX-1.1`, `CAL-UX-1.2` på fysisk Android) samt planerad `HOME-UX-2`/`HOME-NAV-1` dokumenterade.
 
 -   2026-11-29: `CAL-UX-1.2` implementerad och verifierad (`swipe-gesture.js`, `CalendarPage.razor`, `App.razor`, `swipe-gesture.test.js`, `CalendarPageAndHomeTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`) efter ägarens fysiska Android-granskning av `CAL-UX-1.1` i ljust och mörkt tema och önskemål om horisontell svepnavigering. Verifierad med Release-bygge (`0` varningar), `1 059` .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester och simulerad mobilverifiering i headless Edge (ljust och mörkt tema); fysisk Android/iOS-verifiering återstår.
 -   2026-11-29: `CAL-UX-1.1` implementerad och verifierad (`app.css`, `DESIGN.md`, `BACKLOG.md`) efter ägarens fysiska Android-granskning av `CAL-UX-1` och godkännande av Hybrid-prototyp v0.2; `ARCH-1A` och `ARCH-1B` dokumenterade före `TODO-1C`. Verifierad med Release-bygge (`0` varningar), `1 056` .NET-tester, `10` JS-tester och `21` simulerade headless Edge-kontroller med realistisk händelsetäthet; ägarens slutliga visuella godkännande återstår.

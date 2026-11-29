@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Historiskt arkivdokument:** Detta dokument beskriver det ursprungliga uppstartsprojektet **Receptbanken** (Fas 1–5) och återspeglar **inte** den aktuella arkitekturen för **PHEW!** eller den aktiva utvecklingsplanen. Se [`ARCHITECTURE.md`](ARCHITECTURE.md) för aktuell teknisk arkitektur och [`BACKLOG.md`](BACKLOG.md) för aktiv utvecklingsplan och prioriteringar.
+
 # Receptbanken — Projektplan & Genomförandestrategi
 
 Denna projektplan beskriver implementationen av **Receptbanken**, en modern självhostad recepthanterare i **C# / .NET 10 LTS**, **Blazor Web App (Interactive Server)** med `IDbContextFactory`, **Fluent UI Blazor** och **SQLite**.

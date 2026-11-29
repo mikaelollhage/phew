@@ -26,6 +26,7 @@ This document defines the design direction for PHEW!. It complements `ARCHITECTU
 - **Spacing should communicate relationships between elements:** Use tighter spacing within a group and noticeably larger spacing between separate groups.
 - **Compactness must not compromise accessibility:** Reduce unnecessary vertical whitespace while preserving comfortable touch targets (`>= 44 × 44 px` on mobile) and text contrast.
 - **Validate designs using realistic content density:** Test layouts with dense, overlapping, multi-participant, and expanded items — not only sparse demonstration data.
+- **Adaptive, but predictable:** Personalization should reduce friction without introducing uncertainty. Adaptive interface elements should be transparent, stable and change gradually in response to sustained user behavior. Adaptive navigation must complement predictable primary navigation, not replace it.
 
 ## 3. Brand and color
 
@@ -106,11 +107,19 @@ Minor bug fixes and narrowly scoped accessibility or consistency corrections do 
 
 ## 8. Approved design decisions
 
-### Calendar — CAL-3, CAL-UX-1 and CAL-UX-1.1 (Hybrid)
+### Calendar — CAL-3, CAL-UX-1, CAL-UX-1.1 (Hybrid) and CAL-UX-1.2
 
 The owner has approved a compact, minimalist family member filter (`CAL-3`) with multi-selection, an All/reset action and independent visibility of shared events. Events without assigned participants are treated as shared. Matching uses effective occurrence participants, including recurrence exceptions. Filter preferences are browser-local, with all members and shared events visible by default.
 
 Building on `CAL-3`, `CAL-3.1` and `CAL-UX-1`, physical Android review showed that a completely flat calendar layout made it too hard to associate events with their corresponding days. The owner therefore approved the **Hybrid** calendar pattern (`CAL-UX-1.1`, prototype v0.2), implemented in `CalendarPage.razor`, `CalendarMemberFilterBar.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs` and `app.css`.
+
+**Approval & verification status:**
+- `CAL-UX-1` mobile redesign is approved by the owner.
+- `CAL-UX-1.1` Hybrid grouping is approved in Light and Dark themes on physical Android.
+- `CAL-UX-1.2` horizontal swipe navigation (`swipe-gesture.js`, `CalendarPage.razor`) is successfully tested and approved on physical Android.
+- Physical iOS verification remains unconfirmed.
+- Desktop-specific calendar optimization is intentionally deferred to **Phase 2 — Desktop Refinement**.
+- **Optional future improvement:** Temporary week-change feedback when the user swipes while the week heading is scrolled outside the viewport (not a current implementation requirement).
 
 The following evolving design patterns were established by `CAL-UX-1` and `CAL-UX-1.1` (intended as reusable references rather than rigid universal requirements for every future page):
 
@@ -136,11 +145,48 @@ The owner has approved a minimalist reconnection and recovery status pattern (`P
 
 **Implementation & verification status:** Implemented in `MainLayout.razor`, `app.css` and `reconnect-handler.js`; verified with Release build (`0` warnings), `1 055` .NET tests, `10` JS unit tests and simulated headless Edge verification across `28` viewport/theme combinations (`320–430 px`, mobile landscape, tablet, desktop; Light, Dark and System). Physical-device PWA verification remains pending.
 
-## 9. Design review roadmap
+## 9. Planned design directions (not yet implemented)
+
+### Upcoming Home redesign — HOME-UX-2
+
+`HOME-UX-2` is an approved design direction currently undergoing prototype refinement, not an implemented or fully approved final design.
+
+Current design direction:
+- Clear date heading.
+- Compact presentation of today's dinner.
+- Secondary presentation of tomorrow's dinner.
+- Hybrid-inspired calendar summary.
+- Consistent Fluent UI icons.
+- Removal of large static quick-navigation cards.
+- Equal consideration of Light and Dark themes.
+
+Alternative Home states still require prototype review before implementation.
+
+### Adaptive Quick Navigation — HOME-NAV-1
+
+`HOME-NAV-1` is an owner-approved feature concept recorded as planned functionality (not implemented):
+- Four adaptive quick-navigation destinations near the top of Home, immediately below the date, in a compact icon-and-label presentation.
+- Heading: `"Dina vanligaste sidor"`, accompanied by a discreet, accessible information control explaining the adaptive behavior.
+- **Privacy & storage:** Browser-local usage history only; no database changes, no external analytics or tracking, and no additional server requests solely for usage tracking.
+- **Stability & scope:** Stable ordering while Home is displayed; gradual adaptation to sustained changes in usage; preservation of the complete hamburger navigation; administrative destinations excluded from adaptive ranking.
+- **Default destinations:** `Inköpslista`, `Kalender`, `Veckomeny`, `Att göra`.
+- **Proposed information text:** `"Här visas de fyra sidor du använder mest. Genvägarna anpassas automatiskt efter dina vanor. Informationen sparas endast i din webbläsare."`
+
+The detailed ranking algorithm, decay policy, stability thresholds, route classification and implementation contract will be finalized in a separate task.
+
+## 10. Phased UI strategy & design review roadmap
+
+### Mobile First, Desktop Refined (Approved 3-phase strategy)
+
+1. **Phase 1 — Mobile First Design:** Redesign and approve all application pages for mobile use. Preserve desktop functionality, accessibility and responsive compatibility throughout this phase. Desktop-specific visual optimization is intentionally deferred. `TODO-UX-1` remains last among active mobile UI redesign projects.
+2. **Phase 2 — Desktop Refinement:** After mobile design approval, review and optimize each page for larger screens, including desktop-specific calendar layout improvements.
+3. **Phase 3 — Final Design Consistency Audit:** Review the entire application for consistency, accessibility, interaction quality and reusable design patterns.
+
+### Page-by-page design inventory
 
 The proposed Minimalist UI Refresh will review the following areas. This is a design inventory, not a committed implementation order or a replacement for `BACKLOG.md`.
 
-- [ ] Home
+- [ ] Home (`HOME-UX-2` and `HOME-NAV-1` undergoing prototype refinement)
 - [ ] Recipe overview
 - [ ] Recipe details
 - [ ] Recipe creation and editing
@@ -148,16 +194,16 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 - [ ] Favorites
 - [ ] Weekly menu
 - [ ] Shopping list
-- [x] Calendar (full visual refresh; CAL-3 filter concept and CAL-UX-1 minimalist redesign approved and implemented; physical-device verification pending)
-- [ ] To-do lists
+- [x] Calendar (`CAL-3`, `CAL-UX-1`, `CAL-UX-1.1` Hybrid and `CAL-UX-1.2` swipe navigation approved on physical Android; physical iOS verification unconfirmed; desktop optimization deferred to Phase 2)
+- [ ] To-do lists (`TODO-UX-1` — last among active mobile UI redesign projects)
 - [ ] Notifications
 - [ ] Settings
 - [ ] Backup and restore
 - [ ] Shared navigation, menus, dialogs and feedback states
 
-Coordinate implementation with the existing backlog. Preserve TODO-UX-1 as the last active UI project unless the owner changes that priority. Design exploration may proceed independently of implementation order.
+Coordinate implementation with the existing backlog. Preserve `TODO-UX-1` as the last active UI project unless the owner changes that priority. Design exploration may proceed independently of implementation order.
 
-## 10. Responsibilities and governance
+## 11. Responsibilities and governance
 
 - **Owner:** Approves design direction, prototypes and production acceptance.
 - **Design collaboration:** Develops prototypes, design rationale and reusable patterns with the owner.
@@ -166,7 +212,7 @@ Coordinate implementation with the existing backlog. Preserve TODO-UX-1 as the l
 
 Hydrogen and Argon should consult this document before UI-related work. Do not introduce broad visual changes during unrelated functional tasks. Update this document when the owner approves a new reusable design decision. Record implementation and verification status in `BACKLOG.md`; record technical architecture decisions in `ARCHITECTURE.md`.
 
-## 11. Evolution
+## 12. Evolution
 
 - **0.1:** Design foundations and Prototype First workflow.
 - **0.2 (proposed):** Visual language, typography, spacing and semantic tokens.
@@ -182,3 +228,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29:** Documented the approved `CAL-UX-1` Minimalist Calendar redesign and its evolving reusable patterns.
 - **2026-11-29:** Documented `CAL-UX-1.1` Hybrid calendar visual grouping refinement and updated design principles (hierarchy, visual grouping, spacing, realistic density validation).
 - **2026-11-29:** Added the reusable touch gesture principle (`CAL-UX-1.2`): gestures enhance existing navigation without replacing accessible visible controls or interfering with normal scrolling.
+- **2026-11-29 (`ARCH-1B`):** Recorded owner approval of `CAL-UX-1`, `CAL-UX-1.1` (Hybrid) and `CAL-UX-1.2` on physical Android (with iOS unconfirmed and desktop optimization deferred to Phase 2), added the 3-phase *Mobile First, Desktop Refined* strategy, added the *Adaptive, but predictable* principle, and recorded `HOME-UX-2` and `HOME-NAV-1` as planned design directions.

@@ -14,21 +14,16 @@ Den är utformad för att köras på en personlig Ubuntu Linux-hemserver (eller 
 
 ## Egenskaper och Funktioner
 
-- 🍲 **Komplett recepthantering**: Skapa, visa, redigera, duplicera och radera recept med bild, tider, beskrivning, strukturerade ingredienser och steg-för-steg-instruktioner.
-- 🔗 **Smart receptimport från webbplatser**: Klistra in en länk från svenska och internationella matsajter (t.ex. ICA, Arla, Köket.se, Tasteline m.fl.). Systemet extraherar Schema.org JSON-LD-data eller tillämpar svenska HTML-heuristiker.
-- 🛡️ **Stärkt SSRF-skydd**: Skyddar hemnätverket mot DNS Rebinding (via socket `ConnectCallback`), IPv4-mapped IPv6, RFC 1918-adresser, loopback och molnmetadata. Samma skydd gäller för externa bildnedladdningar.
-- 👁️ **Obligatorisk förhandsgranskning**: Inget recept sparas automatiskt i databasen — användaren granskar, redigerar och godkänner alltid innan lagring sker.
-- 🇸🇪 **Svensk ingredienstolk**: Förstår svenska mått och format som `1,5 dl`, `2 msk`, `½ tsk`, `200 g`, `1-2 klyftor vitlök` och `1 burk krossade tomater`.
-- 🖼️ **Lokal bildlagring**: Bilder laddas upp eller importeras till serverns disk (konverteras till optimerat WebP-format) — inga beroenden av externa bildlänkar.
-- 🏷️ **Kategorier & M:N-relationer**: Skapa egna färgkodade kategorier och tilldela flera kategorier per recept.
-- 🔍 **Realtidssökning & Filtrering**: Sök blixtsnabbt över receptnamn, beskrivningar, ingredienser och kategorier.
-- ⭐ **Favoriter**: Markera dina favoritrecept och filtrera fram dem med ett klick.
-- ⚖️ **Dynamisk portionsskalning**: Ändra portionsantalet (+ / -) i detaljvyn för att direkt omräkna alla ingrediensmängder proportionellt.
-- 🛒 **Inköpslista med aggregering**: Lägg till ingredienser från valda recept. Kompatibla mått och råvaror slås samman automatiskt. Avbockningsstöd i butiken.
-- 👨‍🍳 **Matlagningsläge (Cooking Mode)**: Fullskärmsvy för mobil/surfplatta med **ett steg i taget**, stor läsbar text, utdragbar ingredienspanel och **Screen Wake Lock** (håller skärmen tänd under matlagningen).
-- 💾 **Transaktionell Säkerhetskopiering**: Exportera hela din receptbank till ett portabelt `.zip`-arkiv. Återställning med skydd mot Zip Bomb (dekomprimeringsgräns 500 MB, max 5 000 filer), Zip Slip, och atomär återställning som rullar tillbaka både SQLite-transaktionen och filsystemet vid minsta fel.
-- ⚡ **Högpresterande DbContext-hantering**: Byggt med `IDbContextFactory<AppDbContext>` för kortlivade databaskontexter i Blazor Server utan samtidighetsproblem eller minnesläckor.
-- 🐳 **Docker & Persistent lagring**: Databasen (`phew.db`), bildkatalogen och backuper lagras i externa volymer så att container-uppdateringar aldrig raderar användardata.
+- 🍲 **Komplett recepthantering & familjebetyg**: Skapa, visa, redigera, duplicera, betygsätt per familjemedlem (1–5 stjärnor med Bayesiansk dämpning) och radera recept med bild, tider, ingredienser och steg-för-steg-instruktioner.
+- 🔗 **Smart receptimport från webbplatser**: Klistra in en länk från svenska och internationella matsajter (t.ex. ICA, Arla, Köket.se, Tasteline m.fl.). Systemet extraherar Schema.org JSON-LD-data eller tillämpar svenska HTML-heuristiker — alltid med förhandsgranskning före sparning.
+- 🛡️ **Stärkt SSRF-skydd**: Skyddar hemnätverket mot DNS Rebinding (via socket `ConnectCallback`), IPv4-mapped IPv6, RFC 1918-adresser, loopback och molnmetadata. Samma skydd gäller för externa bildnedladdningar och Web Push-endpoints.
+- 📅 **Familjekalender & Web Push**: Återkommande händelser, enskilda undantag, relationella familjemedlemsdeltagare, webbläsarlokal medlemsfiltrering, horisontell svepnavigering på mobil samt Web Push-påminnelser (RFC 8291/8292).
+- 🗓️ **Veckomenyplanering**: Planera middagar för hela veckan med automatisk menygenerator, skafferiminne och integrerad överföring till inköpslistan med bidragsspårning.
+- 🛒 **Delad inköpslista & röst-API**: Realtidssynkroniserad inköpslista med enhetsnormalisering, sammanslagning av kompatibla mått, mängdfri importstandard i förhandsgranskning samt REST-endpoint (`POST /api/voice/shopping-list/add`).
+- ✅ **Delade att göra-listor**: Flera aktiva och arkiverade listor med realtidssynk mellan enheter.
+- 👨‍🍳 **Matlagningsläge (Cooking Mode)**: Fullskärmsvy för mobil/surfplatta med ett steg i taget, utdragbar ingredienspanel, portionsskalning och **Screen Wake Lock**.
+- 🎨 **Ljust, mörkt och systemtema + PWA**: Flimmerfri temahantering, installerbar PWA och resurssnål automatisk återanslutning av SignalR-kretsen.
+- 💾 **Transaktionell säkerhetskopiering**: Exportera hela databasen och receptbilderna till ett portabelt `.zip`-arkiv (`/backup`, `GET /api/backup/export`). Atomär återställning med skydd mot Zip Bomb (500 MB dekomprimerat, max 5 000 filer) och Zip Slip.
 
 ---
 
@@ -39,14 +34,14 @@ Den är utformad för att köras på en personlig Ubuntu Linux-hemserver (eller 
 | **Plattform** | .NET 10 LTS (`net10.0`), C# 13/14 |
 | **Webbramverk** | ASP.NET Core Blazor Web App (Interactive Server) |
 | **Databasarkitektur** | `IDbContextFactory<AppDbContext>` & pragmatiska applikationstjänster |
-| **UI-komponenter** | Microsoft Fluent UI Blazor (`v4.x`) |
-| **Visuellt tema** | Mörkt familje- och organisationstema med gröna PHEW!-accenter (`#397B4D` / `#8BCB91` / `#174638`) |
+| **UI-komponenter** | Microsoft Fluent UI Blazor (`4.13.2`) |
+| **Visuellt tema** | Ljust, mörkt och systemtema med gröna PHEW!-accenter (`#397B4D` / `#8BCB91` / `#174638`) |
 | **Databas** | SQLite med Write-Ahead Logging (WAL) |
-| **ORM & Migreringar** | Entity Framework Core SQLite |
-| **HTML-parsning** | AngleSharp |
+| **ORM & Migreringar** | Entity Framework Core SQLite (`10.0.0`) |
+| **HTML-parsning** | AngleSharp (`1.4.0`) |
 | **JSON & Data** | System.Text.Json |
-| **Bildoptimering** | SixLabors.ImageSharp |
-| **Testning** | xUnit, FluentAssertions, bUnit, Playwright |
+| **Bildoptimering** | SixLabors.ImageSharp (`3.1.12`) |
+| **Testning** | xUnit, FluentAssertions, bUnit, `WebApplicationFactory`, Node.js |
 | **Driftsättning** | Docker, Docker Compose, Linux multi-stage container |
 
 ---
@@ -99,8 +94,12 @@ dotnet run --project src/Phew.Web
 
 ### Köra tester
 ```bash
-# Kör alla enhets- och integrationstester
-dotnet test tests/Phew.Tests
+# Kör alla .NET enhets-, komponent- och integrationstester
+dotnet test Phew.sln
+
+# Kör JavaScript-enhetstester (kräver Node.js)
+node tests/Phew.Tests/js/reconnect-handler.test.js
+node tests/Phew.Tests/js/swipe-gesture.test.js
 ```
 
 ---
@@ -120,8 +119,11 @@ SERVER_HOST=home-server
 SERVER_USER=mikaelollhage
 SERVER_PORT=22
 DEPLOY_PATH=/opt/phew
-APP_PORT=8080
+APP_PORT=8081
 VOLUME_NAME=phew-data
+BACKUP_RETENTION_COUNT=10
+IMAGE_RETENTION_COUNT=5
+VAPID_SUBJECT=mailto:admin@example.com
 ```
 
 ### 2. Första installation (`-FirstInstall`) & Migrering från Receptbanken
@@ -160,7 +162,7 @@ Du kan när som helst förhandsgranska flödet och testa arkivskapandet utan att
 Den namngivna volymen `phew-data` monteras till `/app/data` och bevarar:
 - `phew.db` (samt WAL/SHM-filer vid drift)
 - `images/recipes/` (uppladdade och importerade receptbilder i WebP-format)
-- `keys/` (ASP.NET Core DataProtection-nycklar)
+- `keys/` (ASP.NET Core DataProtection-nycklar samt `vapid.json` för Web Push)
 
 Vid varje uppdatering sparas verifierade backuper i `/opt/phew/backups/` på Ubuntu-servern:
 - `volume-<version>.tar.gz` + `volume-<version>.tar.gz.sha256` (komplett råkopia av `phew-data` efter kontrollerat containerstopp)
@@ -208,7 +210,9 @@ Rollback påverkar **endast** PHEW!-installationen (`phew`, `phew-data`, `/opt/p
 
 ## Arkitektur och Dokumentation
 
-För djupgående tekniska detaljer, se:
-- [`ARCHITECTURE.md`](file:///c:/Users/mikae/Documents/git/Receptbanken/ARCHITECTURE.md) — Fullständig arkitekturspecifikation, ER-diagram, SSRF-pipeline, UI-principer och teststrategi.
-- [`PROJECT_PLAN.md`](file:///c:/Users/mikae/Documents/git/Receptbanken/PROJECT_PLAN.md) — Detaljerad fasindelad genomförandeplan med checklistor.
+För djupgående tekniska detaljer, designriktlinjer och utvecklingsstatus, se:
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Verifierad teknisk arkitektur, databasmodell, SSRF-skydd, PWA/SignalR och driftsättning.
+- [`DESIGN.md`](DESIGN.md) — Visuella principer, godkända designmönster, *Mobile First, Desktop Refined*-strategi och *Prototype First*.
+- [`BACKLOG.md`](BACKLOG.md) — Aktiv utvecklingsbacklogg, prioriteringar och verifieringsstatus.
+- [`PROJECT_PLAN.md`](PROJECT_PLAN.md) — Historiskt arkivdokument från det ursprungliga *Receptbanken*-uppstartsprojektet.
 
