@@ -160,6 +160,27 @@ public class LocalImageStorageServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DeleteImageAsync_OutsideManagedImageFolder_ShouldSafelyBlockDeletion()
+    {
+        var dbFile = Path.Combine(_testTempDir, "phew.db");
+        await File.WriteAllTextAsync(dbFile, "sqlite-data");
+
+        var siblingDir = Path.Combine(_testTempDir, "images", "recipes_extra");
+        Directory.CreateDirectory(siblingDir);
+        var siblingFile = Path.Combine(siblingDir, "keep.webp");
+        await File.WriteAllTextAsync(siblingFile, "keep-me");
+
+        await _service.DeleteImageAsync("phew.db");
+        await _service.DeleteImageAsync("images/recipes_extra/keep.webp");
+        await _service.DeleteImageAsync(dbFile);
+        await _service.DeleteImageAsync(null);
+        await _service.DeleteImageAsync("   ");
+
+        File.Exists(dbFile).Should().BeTrue();
+        File.Exists(siblingFile).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SaveImageAsync_InvalidFileExtension_ShouldThrowArgumentException()
     {
         using var stream = new MemoryStream(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01 });

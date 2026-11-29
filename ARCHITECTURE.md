@@ -131,7 +131,7 @@ Konfigurerat i `src/Phew.Web/Program.cs`:
 
 - **Databasfabrik**: `AddDbContextFactory<AppDbContext>` med `UseSqlite($"Data Source={dbPath}")`. Alla tjänster skapar och disponerar kortlivade kontexter per operation (`await using var db = await _dbFactory.CreateDbContextAsync(ct)`), vilket eliminerar samtidighetsfel och långlivade change-trackers i Blazor Server.
 - **Singletons**:
-  - `TimeProvider.System`, `IRandomProvider` (`SystemRandomProvider`), `IImageStorageService` (`LocalImageStorageService`)
+  - `TimeProvider.System`, `IRandomProvider` (`SystemRandomProvider`), `IImageStorageService` (`LocalImageStorageService`), `RecipeImageLock`
   - Domänmotorer & parsers: `ServingCalculator`, `ShoppingListAggregator`, `PantryIngredientMatcher`, `WeeklyMenuGenerationWeights`, `WeeklyMenuGenerator`, `SwedishIngredientParser`, `VoiceShoppingListParser`, `JsonLdRecipeExtractor`, `HtmlFallbackExtractor`, `HtmlRecipeTextExtractor`, `RecipeTextParser`
   - Realtids-notifiers: `ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`
   - Web Push-kärna: `IVapidKeyProvider` (`VapidKeyProvider`), `PushSubscriptionService`, `CalendarReminderScheduler`
@@ -194,12 +194,15 @@ Samtliga 22 `DbSet`-tabeller i `AppDbContext`:
 
 ## 6. Recepthantering, Import, Bildlagring och Familjebetyg
 
-- **CRUD & Duplicering (`RecipeService`)**: Hanterar recept, ingredienser (`Quantity`, `QuantityMax`, `Unit`, `Name`, `Preparation`, `Comment`, `GroupHeader`), instruktionssteg och kategorier. *Känd begränsning (`BUG-2`):* `DuplicateRecipeAsync` kopierar `ImagePath` som delad referens, medan `UpdateRecipeAsync` och `DeleteRecipeAsync` raderar gammal bildfil utan referenskontroll mot andra recept.
+- **CRUD, Duplicering och Delad Bildintegritet (`RecipeService`, `RecipeImageLock`)**: Hanterar recept, ingredienser (`Quantity`, `QuantityMax`, `Unit`, `Name`, `Preparation`, `Comment`, `GroupHeader`), instruktionssteg och kategorier.
+  - **Delad referenssemantik (`BUG-2` åtgärdad)**: `DuplicateRecipeAsync` delar oföränderliga bildfiler (`ImagePath`) utan filkopiering eller schemaändring, vilket även skyddar befintliga recept med delad `ImagePath` och bevarar full ZIP-backupkompatibilitet.
+  - **Commit-ordning och referenskontroll**: `UpdateRecipeAsync` och `DeleteRecipeAsync` sparar alltid databasändringen först (`SaveChangesAsync`) och raderar den gamla bildfilen först efter lyckad commit och kontroll av att inga andra recept (inklusive normaliserade sökvägsvarianter) refererar till filen.
+  - **Felhantering och samtidighet**: Misslyckade eller avbrutna databasoperationer lämnar befintliga bildfiler intakta, och fysiska städ­fel efter lyckad databascommit loggas som varning utan att ge sken av databas-rollback. `RecipeImageLock` (Singleton) serialiserar bildmuteringar per normaliserad `ImagePath` över samtliga scopade `RecipeService`-instanser och Blazor-kretsar i deterministisk låsordning.
 - **Deterministisk Webbimport (`WebRecipeImporter`)**:
   - `SsrfValidator.CreateSafeSocketsHttpHandler()` validerar protokoll (`http`/`https`), DNS och IP-adress direkt i `ConnectCallback` (skydd mot DNS Rebinding/TOCTOU, loopback, RFC 1918, länk-lokala, CGNAT, multicast och IPv4-mapped IPv6) samt kontrollerar manuellt upp till 5 omdirigeringar. Max svar `5 MB`, timeout `10 s`.
   - Extraherar via `JsonLdRecipeExtractor` (Schema.org `Recipe` / `@graph`, ISO 8601-tider, `HowToStep`/`HowToSection`) med fallback till `HtmlFallbackExtractor` och `SwedishIngredientParser`.
   - Importerat recept sparas aldrig automatiskt; användaren granskar alltid utkastet innan lagring.
-- **Lokal Bildlagring (`LocalImageStorageService`)**: Validerar filändelse (`.jpg`, `.jpeg`, `.png`, `.webp`) och magic bytes (max `10 MB`), skalar om och sparar som `{guid}.webp` under `{DataPath}/images/recipes/` med `Path.GetFullPath`-gränskontroll. Serveras via `/images`.
+- **Lokal Bildlagring (`LocalImageStorageService`)**: Validerar filändelse (`.jpg`, `.jpeg`, `.png`, `.webp`) och magic bytes (max `10 MB`), skalar om och sparar som `{guid}.webp` under `{DataPath}/images/recipes/` med `Path.GetFullPath`-gränskontroll begränsad strikt till den hanterade receptbildkatalogen vid borttagning. Serveras via `/images`.
 - **Familjebetyg (`RecipeRatingService`)**: 1–5 stjärnor per familjemedlem med check constraint `CK_RecipeRatings_Stars` och Bayesiansk dämpning för sortering/visning.
 
 ---

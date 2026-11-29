@@ -142,13 +142,28 @@ public class LocalImageStorageService : IImageStorageService
 
         try
         {
-            var baseFullPath = Path.GetFullPath(_options.BaseDataPath);
-            var fullPath = Path.GetFullPath(Path.Combine(_options.BaseDataPath, imagePath));
-
-            // Prevent path traversal outside base data directory
-            if (!fullPath.StartsWith(baseFullPath, StringComparison.OrdinalIgnoreCase))
+            var trimmed = imagePath.Trim();
+            if (Path.IsPathRooted(trimmed) && !trimmed.StartsWith('/') && !trimmed.StartsWith('\\'))
             {
-                _logger.LogWarning("Avvisade otillåten filsökväg (path traversal) vid bildborttagning: {Path}", imagePath);
+                _logger.LogWarning("Avvisade rotad filsökväg vid bildborttagning: {Path}", imagePath);
+                return Task.CompletedTask;
+            }
+
+            var normalizedRelative = trimmed.Replace('\\', '/').TrimStart('/');
+            if (string.IsNullOrWhiteSpace(normalizedRelative))
+            {
+                return Task.CompletedTask;
+            }
+
+            var imagesRoot = Path.GetFullPath(Path.Combine(_options.BaseDataPath, _options.ImageFolderName));
+            var imagesRootWithSep = imagesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            var fullPath = Path.GetFullPath(Path.Combine(_options.BaseDataPath, normalizedRelative));
+
+            // Prevent path traversal and restrict deletion strictly to the managed recipe image directory
+            if (!fullPath.StartsWith(imagesRootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("Avvisade otillåten filsökväg (utanför bildkatalog) vid bildborttagning: {Path}", imagePath);
                 return Task.CompletedTask;
             }
 

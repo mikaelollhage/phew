@@ -71,22 +71,24 @@ Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på
 
 ### ARCH-1B --- Arkitektur- och dokumentationsavstämning
 
--   [x] Påbörjad och slutförd: fullständig källkodsverifierad avstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md` (endast dokumentation; inga kod- eller teständringar).
+-   [x] Påbörjad, slutförd och **godkänd av ägaren**: fullständig källkodsverifierad avstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md` (endast dokumentation; inga kod- eller teständringar).
 
 ## Godkänd funktionell arbetsordning
 
 Följande prioritetsordning gäller för kommande funktionella uppgifter (separata implementationsuppdrag):
 
-1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd)*.
-2.  `BUG-2` --- Delad receptbildsintegritet *(Medium; prioriteras först bland nya kodfixar p.g.a. risk för permanent bildförlust)*.
-3.  `BUG-1` --- Midnattsomslag *(Medium)*.
+1.  `ARCH-1B` --- Arkitektur- och dokumentationsavstämning *(slutförd och godkänd av ägaren)*.
+2.  `BUG-2` --- Delad receptbildsintegritet *(implementerad och verifierad lokalt; inväntar ägarens verifiering och separat produktionsdeploy)*.
+3.  `BUG-1` --- Midnattsomslag *(Medium; nästa planerade funktionella uppgift)*.
 4.  `TODO-1C` --- Jarvis REST-API.
 5.  `SHOP-IMPORT-5` --- Enhetlig receptimport till inköpslista.
 
 ### BUG-2 --- Delad receptbildsintegritet (Medium)
 
--   [ ] Utred och åtgärda bekräftad risk (från `ARCH-1A` F-03): `RecipeService.DuplicateRecipeAsync` kopierar `ImagePath` som delad referens, medan `UpdateRecipeAsync` och `DeleteRecipeAsync` raderar bildfilen från disk utan att kontrollera om ett annat recept refererar till samma sökväg.
--   Frida/framtida implementation måste beakta: delade bildreferenser, receptduplicering, bildbyte, receptradering, misslyckade databasoperationer, samtidiga operationer, backup-/restore-kompatibilitet samt regressionstester.
+-   [x] Påbörjad och implementerad i kod och automatiserade tester (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`); fysisk produktionsdeploy och ägarens manuella verifiering återstår.
+-   **Bekräftad grundorsak:** `RecipeService.DuplicateRecipeAsync` delade originalets `ImagePath`, medan `UpdateRecipeAsync` raderade den gamla bildfilen *före* `SaveChangesAsync()` utan referenskontroll och `DeleteRecipeAsync` raderade bildfilen efter `SaveChangesAsync()` utan att kontrollera om andra recept fortfarande refererade till samma `ImagePath`. Dessutom tillät `LocalImageStorageService.DeleteImageAsync` gränskontroll mot `BaseDataPath` i stället för strikt mot den hanterade bildkatalogen `images/recipes/`.
+-   **Vald lösning:** Oföränderliga unika bildfiler (`{guid}.webp`) med delade referenser och referensmedveten efter-commit-städning (`IsImageReferencedAsync` med normaliserad sökvägsjämförelse), kombinerat med `RecipeImageLock` (Singleton per normaliserad `ImagePath` över alla scopade `RecipeService`-instanser och Blazor-kretsar) samt striktare `images/recipes/`-gränskontroll i `LocalImageStorageService.DeleteImageAsync`. Ingen databasmigrering eller ändring av ZIP-backupformatet krävdes; befintliga recept med delad `ImagePath` skyddas automatiskt.
+-   **Verifiering:** `18` nya regressionstester (`17` i `RecipeImageIntegrityTests` och `1` i `LocalImageStorageServiceTests`; delade referenser, 3+ recept, befintliga delade sökvägar, databas-/bild-/städfel, deterministisk samtidighet, bildlösa recept och ZIP-backup/-restore), full Release-testsvit `1 077` godkända .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester samt rent Release-bygge (`0` varningar).
 
 ### BUG-1 --- Midnattsomslag (Medium)
 
@@ -229,9 +231,9 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [x] Förbättringar av hem- och veckomeny-UI.
 -   [x] Kalender: större redigerings- och raderingsknappar på mobil.
 
-**Nuvarande verifieringsbaslinje (efter CAL-UX-1.2):** `1 059` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända gest-JS-tester, `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
+**Nuvarande verifieringsbaslinje (efter BUG-2):** `1 077` godkända .NET-tester (`0` misslyckade, `0` hoppade), `10` godkända gest-JS-tester, `10` godkända JS-återanslutningstester, `0` byggvarningar i Release-konfiguration (`dotnet test Phew.sln -c Release`).
 
-**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android) och `CAL-UX-1.2` är slutförd i kod och automatiserade tester, men slutlig visuell/interaktiv granskning på fysisk Android/iOS-enhet (bl.a. svepnavigering `CAL-UX-1.2`, full desktop-logotyp i B08, "Om PHEW!" i B12, `CAL-3`, `CAL-3.1` samt fysisk PWA-verifiering) och produktionsdeploy återstår.
+**Kvarstår före produktion:** Implementation av `BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`, `CAL-3`, `CAL-3.1`, `PWA-UX-1` (godkänd av ägaren manuellt), `CAL-UX-1`, `CAL-UX-1.1` (visuellt godkänd på fysisk Android), `CAL-UX-1.2` och `BUG-2` är slutförd i kod och automatiserade tester, men slutlig visuell/interaktiv granskning på fysisk Android/iOS-enhet, ägarverifiering av `BUG-2` samt produktionsdeploy återstår.
 
 ## Avsiktligt bortvalda uppgifter
 
@@ -241,6 +243,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 
 ## Ändringslogg
 
+-   2026-11-29: `BUG-2` påbörjad, implementerad och verifierad lokalt (`RecipeImageLock.cs`, `RecipeService.cs`, `LocalImageStorageService.cs`, `Program.cs`, `RecipeImageIntegrityTests.cs`, `LocalImageStorageServiceTests.cs`, `ARCHITECTURE.md`, `BACKLOG.md`); `ARCH-1B` markerad som godkänd av ägaren. Verifierad med rent Release-bygge (`0` varningar), `1 077` .NET-tester, `10` gest-JS-tester och `10` återanslutnings-JS-tester; produktionsdeploy och ägarverifiering återstår.
 -   2026-11-29: `ARCH-1B` påbörjad och slutförd: fullständig källkodsverifierad dokumentationsavstämning av `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`, `README.md` och `PROJECT_PLAN.md`; `ARCH-1A` markerad som levererad och granskad; godkänd funktionell arbetsordning (`BUG-2`, `BUG-1`, `TODO-1C`, `SHOP-IMPORT-5`), trestegsstrategin *Mobile First, Desktop Refined*, godkänd kalenderstatus (`CAL-UX-1`, `CAL-UX-1.1`, `CAL-UX-1.2` på fysisk Android) samt planerad `HOME-UX-2`/`HOME-NAV-1` dokumenterade.
 
 -   2026-11-29: `CAL-UX-1.2` implementerad och verifierad (`swipe-gesture.js`, `CalendarPage.razor`, `App.razor`, `swipe-gesture.test.js`, `CalendarPageAndHomeTests.cs`, `DESIGN.md`, `ARCHITECTURE.md`, `BACKLOG.md`) efter ägarens fysiska Android-granskning av `CAL-UX-1.1` i ljust och mörkt tema och önskemål om horisontell svepnavigering. Verifierad med Release-bygge (`0` varningar), `1 059` .NET-tester, `10` gest-JS-tester, `10` återanslutnings-JS-tester och simulerad mobilverifiering i headless Edge (ljust och mörkt tema); fysisk Android/iOS-verifiering återstår.

@@ -71,6 +71,7 @@ builder.Services.Configure<ImageStorageOptions>(options =>
     options.ImageFolderName = "images/recipes";
 });
 builder.Services.AddSingleton<IImageStorageService, LocalImageStorageService>();
+builder.Services.AddSingleton<RecipeImageLock>();
 
 // Pragmatic Application Services
 builder.Services.AddSingleton<ServingCalculator>();
