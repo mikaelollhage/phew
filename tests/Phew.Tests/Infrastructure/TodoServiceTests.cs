@@ -513,6 +513,33 @@ public class TodoServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ArchiveEpochCache_AfterFifoEviction_ShouldNeverRevalidateObsoleteUndoSnapshot_AndSnapshotShouldNotBeCloneable()
+    {
+        var list = await _service.CreateListAsync("Mållista");
+        var item = await _service.AddItemAsync(list.Id, "Uppgift");
+        var snapshot = await _service.DeleteItemWithSnapshotAsync(item.Id);
+        snapshot.Should().NotBeNull();
+
+        // Archive and restore target list
+        await _service.ArchiveListAsync(list.Id);
+        await _service.RestoreListAsync(list.Id);
+
+        // Evict target list's archive epoch entry via > MaxTrackedArchiveEpochs other archive transitions
+        for (var i = 1; i <= TodoNotifier.MaxTrackedArchiveEpochs + 5; i++)
+        {
+            _notifier.IncrementListArchiveEpoch(list.Id + i);
+        }
+
+        // Obsolete snapshot must remain invalid after eviction
+        var restored = await _service.RestoreDeletedItemAsync(snapshot!);
+        restored.Should().BeNull();
+
+        // Snapshot is a sealed class (no compiler-generated record <Clone>$ / `with` cloning)
+        typeof(DeletedTodoItemSnapshot).IsSealed.Should().BeTrue();
+        typeof(DeletedTodoItemSnapshot).GetMethod("<Clone>$").Should().BeNull();
+    }
+
+    [Fact]
     public async Task RestoreGenerationValidation_ShouldRejectStaleMutationsQueuedBehindBackupRestore_AndExistingTargetIds()
     {
         var list = await _service.CreateListAsync("Hemma");

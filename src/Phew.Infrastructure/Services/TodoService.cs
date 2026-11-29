@@ -5,20 +5,47 @@ using Phew.Infrastructure.Data;
 
 namespace Phew.Infrastructure.Services;
 
-public sealed record DeletedTodoItemSnapshot(
-    int OriginalItemId,
-    int TodoListId,
-    string Title,
-    string? Notes,
-    bool IsCompleted,
-    DateTimeOffset? CompletedAt,
-    int SortOrder,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt,
-    long RestoreGeneration,
-    long ListArchiveEpoch = 0)
+public sealed class DeletedTodoItemSnapshot
 {
     private bool _isConsumed;
+
+    public DeletedTodoItemSnapshot(
+        int OriginalItemId,
+        int TodoListId,
+        string Title,
+        string? Notes,
+        bool IsCompleted,
+        DateTimeOffset? CompletedAt,
+        int SortOrder,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset UpdatedAt,
+        long RestoreGeneration,
+        long ListArchiveEpoch = 0)
+    {
+        this.OriginalItemId = OriginalItemId;
+        this.TodoListId = TodoListId;
+        this.Title = Title;
+        this.Notes = Notes;
+        this.IsCompleted = IsCompleted;
+        this.CompletedAt = CompletedAt;
+        this.SortOrder = SortOrder;
+        this.CreatedAt = CreatedAt;
+        this.UpdatedAt = UpdatedAt;
+        this.RestoreGeneration = RestoreGeneration;
+        this.ListArchiveEpoch = ListArchiveEpoch;
+    }
+
+    public int OriginalItemId { get; }
+    public int TodoListId { get; }
+    public string Title { get; }
+    public string? Notes { get; }
+    public bool IsCompleted { get; }
+    public DateTimeOffset? CompletedAt { get; }
+    public int SortOrder { get; }
+    public DateTimeOffset CreatedAt { get; }
+    public DateTimeOffset UpdatedAt { get; }
+    public long RestoreGeneration { get; }
+    public long ListArchiveEpoch { get; }
 
     internal bool IsConsumed => _isConsumed;
 
