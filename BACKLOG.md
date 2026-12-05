@@ -2,7 +2,7 @@
 
 **Family life, sorted.**
 
-Senast sammanställd: 2026-11-29
+Senast sammanställd: 2026-12-05
 
 Detta är en levande backlogg för PHEW! (tidigare Receptbanken). Den bygger på våra utvecklingsdiskussioner och rapporterade implementationer, inte en ny granskning av repot. Prioriteringarna nedan är förslag där inget annat beslutats.
 
@@ -280,6 +280,29 @@ Godkänd trestegsstrategi och parallellt designspår enligt `DESIGN.md` (designg
 -   **Verifiering:** Release-bygge (`0` varningar), `1 059` godkända .NET-tester (`dotnet test Phew.sln -c Release`), `10` godkända gest-JS-tester (`node tests/Phew.Tests/js/swipe-gesture.test.js`), `10` godkända återanslutnings-JS-tester (`node tests/Phew.Tests/js/reconnect-handler.test.js`), simulerad mobilverifiering i headless Edge (`390 × 844`, `touch`-emulering, ljust och mörkt tema, `Vecka 48 -> Vecka 49 -> Vecka 48` utan horisontell overflow) samt ägarens fysiska Android-test.
 -   **Valfri framtida förbättring (ej krav):** Tillfällig veckobytesåterkoppling när användaren sveper medan veckorubriken är skrollad utanför vyporten.
 
+### CAL-UX-1.3 --- Fältnära validering och användarvänliga kalenderfel
+
+-   [ ] Planerad funktionell UX-reparation efter ägarens observation vid verklig mobilanvändning. Föreslagen prioritet: före nästa visuella kalenderiteration.
+-   **Observerat:** Vid redigering av ett enskilt återkommande tillfälle med starttid `13:00` och sluttid `11:30` visas felet högst upp i den skrollbara modalen, utanför användarens synfält: `Sluttid måste vara senare än starttid. (Parameter 'endTime')`.
+-   **Mål:** Visa valideringsfel direkt vid berört fält när värden ändras, exempelvis `Välj en sluttid efter 13:00.`. Markera ogiltigt fält tydligt, koppla feltext till fältet för hjälpmedel och säkerställ att första ogiltiga fältet blir synligt vid sparförsök. Förhindra ogiltig sparning utan att förlora formulärutkastet. Tekniska exceptions och parameternamn ska inte exponeras i UI; oväntade fel loggas och visas med begriplig svensk återkoppling.
+-   **Avgränsning:** Behåll server-/domänvalidering, valfri sluttid, heldagshändelser och befintlig semantik för enskilda tillfällen respektive hela serier. Ingen automatisk tidsjustering i denna uppgift.
+-   **Verifiering:** Regressionstester för ogiltig/giltig tid, korrigering, valfri sluttid, heldag, skapande och redigering (inklusive återkommande tillfällen/serier). Kontrollera skrollad modal, fokus, feltext och bevarat utkast på mobil i båda teman. Fysisk ägarverifiering före stängning.
+
+### CAL-UX-1.4 --- Bevara aktivitetens längd vid ändrad starttid
+
+-   [ ] Produktbeslut återstår; ingen implementation godkänd.
+-   **Förslag:** När en aktivitet med befintlig giltig sluttid flyttas från exempelvis `10:00–11:30` till start `13:00`, föreslås sluttid `14:30` så att längden bevaras.
+-   Besluta först om automatisk justering eller explicit förslag, beteende efter manuell ändring av sluttid, saknad sluttid, heldag och passage över midnatt. Bevara användarens kontroll och befintliga kalenderregler. Samordnas med `CAL-UX-1.3` utan att blockera felreparationen.
+
+### CAL-UX-1.5 --- Visuell hierarki och familjefärger i kalendern
+
+-   [ ] Designutforskning enligt *Prototype First*. Tidigare godkänd Hybrid-layout kvarstår tills ny prototyp godkänts.
+-   **Ägarobservation:** Vid verklig användning med aktiviteter nästan varje dag flyter de gröngrå dagrubrikerna och aktivitetsytorna ihop. Kalendern behöver tydligare visuell rytm och lite mer liv utan ökat visuellt brus.
+-   **Diskuterade alternativ:** A – Nordic Clean (neutrala dagrubriker, vita aktivitetsytor, gröna accenter); B – Family Colors (gröna dagrubriker, neutrala aktivitetsytor och individuella färgaccenter); C – Soft Family Colors (svagt deltagartonade aktivitetsytor). Alternativ B är rekommenderad utgångspunkt för nästa prototyp, inte ett slutligt ägargodkännande.
+-   **Designriktning:** Dämpad familjepalett (exempel: salvia, lavendel, duvblå, terrakotta, ockra), tunn individuell vänsteraccent och eventuell färgprick vid deltagarnamn. Gemensamma händelser och händelser med flera deltagare kan behålla neutral/grön accent; flera deltagare kan illustreras med diskreta färgprickar. Färg får aldrig vara enda informationsbärare. Bevara skillnaden mellan gemensamma händelser och händelser med tilldelade deltagare enligt `FAM-1C`.
+-   **Öppna beslut:** Färgpalett, tilldelning/konfiguration, stabilitet vid namnbyte, lagringsmodell och eventuell framtida återanvändning på startsidan och i andra familjefunktioner. Ingen databasmigrering eller produktionsimplementation beslutad.
+-   **Prototyp & acceptans:** Interaktiv jämförelse med realistiskt täta veckor, tomma dagar, idag-markering, flera deltagare, gemensamma händelser, expanderade detaljer och filter i ljust/mörkt tema. Bevara kompakt mobil layout, läsbarhet, tryckytor, svep och befintlig funktionalitet. Ägarens uttryckliga designgodkännande krävs före implementation; desktopkompatibilitet bevaras.
+
 ### UX-ING-1 --- Ingrediensradens markering
 
 -   [x] Förhindra att hela ingrediensraden lyser upp när trepunktsmenyn öppnas (implementerat i `BRAND-1.1` / B07; inväntar visuell verifiering i webbläsare).
@@ -307,6 +330,7 @@ Följande är tidigare rapporterade observationspunkter från Argon. Kontrollera
 -   [ ] Favoritknapp: ARIA och tryckyta.
 -   [ ] Synliga focus-visible-markeringar.
 -   [ ] Dialoger: Escape och fokushantering.
+-   [ ] `UX-ERROR-1` --- Appövergripande granskning av validering och felhantering. Inventera råa exceptions, tekniska parameternamn, fel utanför synfältet och otydlig återkoppling i formulär och dialoger. Föreslå konsekvent svensk feltext, fältnära validering, synlighet/fokus, bevarade utkast och säker loggning. Återanvänd lärdomar från `CAL-UX-1.3`; separat avgränsat uppdrag efter inventering, ingen bred refaktorering beslutad.
 -   [x] Att-göra: radering utan ångra *(åtgärdad i `TODO-1B.2B` med flytande `"Ångra"` vid uppgiftsradering och `ConfirmDialog` vid `"Rensa klara"`)*.
 -   [ ] Att-göra: emoji-knappar (`TODO-AUD-18`, samordnas med `TODO-UX-1`).
 -   [ ] Att-göra: ARIA och tabbhantering (`TODO-AUD-17`, samordnas med `TODO-UX-1`).
@@ -433,6 +457,8 @@ Långsiktig princip: PHEW! ska knyta ihop information mellan befintliga moduler 
 ---
 
 ## Ändringslogg
+
+-   2026-12-05: Dokumenterat ägarens kalenderobservationer från verklig mobilanvändning: `CAL-UX-1.3` (fältnära validering och begripliga fel), `CAL-UX-1.4` (förslag om bevarad aktivitetslängd, produktbeslut återstår), `CAL-UX-1.5` (visuell hierarki och familjefärger, Prototype First) samt `UX-ERROR-1` (framtida appövergripande felhanteringsgranskning). Endast backloggändring; inga implementationer eller nya verifieringsresultat.
 
 -   2026-11-29: `FIN-POC-1A` / `FIN-POC-1A.1` (infrastrukturförberedelse och fjärrverifiering): `Dockerfile` uppdaterad i runtime-steget (`mcr.microsoft.com/dotnet/aspnet:10.0`) med `tesseract-ocr`, `tesseract-ocr-swe` och `tesseract-ocr-eng` (`--no-install-recommends`, rensad apt-cache, körbar för `USER app`, inga nya tjänster/portar och oförändrad `docker-compose.yml`/deploy). Verifierad i disponibel temporär Docker-miljö på Ubuntu-servern utan att påverka körande produktionscontainer: `tesseract 5.3.4`, språk `eng`/`osd`/`swe`, `uid=1654(app)`, lyckad svensk kvitto-OCR (`-l swe+eng`), godkänd `dotnet Phew.Web.dll --healthcheck` och avbildningsstorlek `374 MB` vs `318 MB` (`+56,4 MB`). Temporära artefakter bortstädade; ingen deploy eller kvittoigenkänning i applikationen.
 -   2026-11-29: `TODO-1B.2B.1` markerad som **fysiskt godkänd av ägaren på Android (10/10 kontroller)** och `TODO-1B.2B.2` implementerad samt verifierad lokalt efter fokuserad dataintegritetssjälvgranskning (`CalendarNotifier.cs`, `TodoNotifier.cs`, `ZipBackupService.cs`, `TodoService.cs`, `TodoPage.razor`, `ZipBackupServiceTests.cs`, `TodoServiceTests.cs`, `TodoPageComponentTests.cs`, `ARCHITECTURE.md`, `DESIGN.md`, `BACKLOG.md`): säker efter-commit-notifiering utan felaktig rollback (`A`), atomär `RestoreGeneration`-validering inuti `TodoService.WriteLock` (`B`), tjänstenivåns engångs-`"Ångra"` (`C`), begränsad per-lista arkiveringsepok som ogiltigförklarar `"Ångra"` över arkivering/återställning (`D`), backup-rundturkompatibilitet för legacy-dubbletter (`E`) samt namnbyte på arkiverade listor med fortsatt skrivskyddade uppgifter (`F`). Verifierad med `1 126` .NET-tester, `45` JS-tester och rent Release-bygge (`0` varningar); produktionsdeploy och fysisk enhetsverifiering återstår.
