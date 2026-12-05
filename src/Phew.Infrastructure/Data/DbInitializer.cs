@@ -1,12 +1,23 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Phew.Core.Models;
+using Phew.Infrastructure.Services;
 
 namespace Phew.Infrastructure.Data;
 
 public static class DbInitializer
 {
-    public static async Task InitializeAsync(AppDbContext context, ILogger logger, CancellationToken cancellationToken = default)
+    public static async Task InitializeAsync(
+        AppDbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+        => await InitializeAsync(context, logger, dataPath: null, cancellationToken);
+
+    public static async Task InitializeAsync(
+        AppDbContext context,
+        ILogger logger,
+        string? dataPath,
+        CancellationToken cancellationToken = default)
     {
         // Apply EF Core migrations to create/update database schema
         await context.Database.MigrateAsync(cancellationToken);
@@ -14,6 +25,20 @@ public static class DbInitializer
         // Enable SQLite WAL mode and foreign keys
         await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode = WAL;", cancellationToken);
         await context.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = ON;", cancellationToken);
+
+        // Ensure durable shopping sync identity exists and honor any rollback rotation sentinel
+        await ShoppingListSyncStateHelper.EnsureInitializedAsync(context, cancellationToken: cancellationToken);
+        if (!string.IsNullOrWhiteSpace(dataPath))
+        {
+            var rotated = await ShoppingListSyncStateHelper.RotateSyncEpochIfSentinelExistsAsync(
+                context,
+                dataPath,
+                cancellationToken: cancellationToken);
+            if (rotated)
+            {
+                logger.LogWarning("Shopping list sync epoch rotated due to rollback sentinel.");
+            }
+        }
 
         // Seed default categories if none exist
         if (!await context.Categories.AnyAsync(cancellationToken))

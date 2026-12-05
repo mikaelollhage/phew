@@ -1,0 +1,249 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using FluentAssertions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Phew.Core.Models;
+using Phew.Infrastructure.Services;
+
+namespace Phew.Tests.Integration;
+
+[Collection("IntegrationTests")]
+public class ShoppingListSyncApiTests : IDisposable
+{
+    private readonly string _tempDataPath;
+    private readonly string? _previousStorageEnv;
+
+    public ShoppingListSyncApiTests()
+    {
+        _tempDataPath = Path.Combine(Path.GetTempPath(), $"phew_sync_api_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDataPath);
+        Directory.CreateDirectory(Path.Combine(_tempDataPath, "images", "recipes"));
+        Directory.CreateDirectory(Path.Combine(_tempDataPath, "keys"));
+
+        _previousStorageEnv = Environment.GetEnvironmentVariable("Storage__DataPath");
+        Environment.SetEnvironmentVariable("Storage__DataPath", _tempDataPath);
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("Storage__DataPath", _previousStorageEnv);
+        try
+        {
+            if (Directory.Exists(_tempDataPath))
+            {
+                Directory.Delete(_tempDataPath, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup in temp directory
+        }
+    }
+
+    [Fact]
+    public async Task GetSnapshotAndPostOperations_ShouldPersistAcrossRestartAndNotCache()
+    {
+        string datasetId;
+        string syncEpoch;
+        long revAfterBatch1;
+        int addedServerId;
+
+        using (var factory = new WebApplicationFactory<Program>())
+        using (var client = factory.CreateClient())
+        {
+            var snapResponse = await client.GetAsync("/api/v1/shopping-list/sync/snapshot");
+            snapResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            snapResponse.Headers.CacheControl!.NoStore.Should().BeTrue();
+
+            var snapshot = await snapResponse.Content.ReadFromJsonAsync<ShoppingListSyncSnapshotDto>();
+            snapshot.Should().NotBeNull();
+            datasetId = snapshot!.DatasetId;
+            syncEpoch = snapshot.SyncEpoch;
+
+            var batchResponse = await client.PostAsJsonAsync("/api/v1/shopping-list/sync/operations", new ShoppingListSyncBatchRequest
+            {
+                ClientId = "pwa-pixel-1",
+                DatasetId = datasetId,
+                SyncEpoch = syncEpoch,
+                Operations =
+                [
+                    new ShoppingListSyncOperationDto
+                    {
+                        OpId = "http-op-1",
+                        Seq = 1,
+                        Type = ShoppingListSyncOperationTypes.AddItem,
+                        LocalItemId = "local-coffee",
+                        RawText = "1 pkt kaffe"
+                    }
+                ]
+            });
+
+            batchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            batchResponse.Headers.CacheControl!.NoStore.Should().BeTrue();
+            var batchResult = await batchResponse.Content.ReadFromJsonAsync<ShoppingListSyncBatchResponse>();
+            batchResult!.Status.Should().Be(ShoppingListSyncBatchStatuses.Ok);
+            batchResult.Results.Single().Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+            addedServerId = batchResult.Results.Single().ServerItemId!.Value;
+            revAfterBatch1 = batchResult.ServerRevision;
+        }
+
+        // Normal restart against same SQLite database preserves DatasetId, SyncEpoch, ServerRevision, receipts, and mappings
+        using (var restartedFactory = new WebApplicationFactory<Program>())
+        using (var client = restartedFactory.CreateClient())
+        {
+            var snapAfterRestart = await client.GetFromJsonAsync<ShoppingListSyncSnapshotDto>("/api/v1/shopping-list/sync/snapshot");
+            snapAfterRestart!.DatasetId.Should().Be(datasetId);
+            snapAfterRestart.SyncEpoch.Should().Be(syncEpoch);
+            snapAfterRestart.ServerRevision.Should().Be(revAfterBatch1);
+
+            // Duplicate op-1 after restart -> duplicate; op-2 referencing local-coffee -> applied
+            var batch2Response = await client.PostAsJsonAsync("/api/v1/shopping-list/sync/operations", new ShoppingListSyncBatchRequest
+            {
+                ClientId = "pwa-pixel-1",
+                DatasetId = datasetId,
+                SyncEpoch = syncEpoch,
+                Operations =
+                [
+                    new ShoppingListSyncOperationDto
+                    {
+                        OpId = "http-op-1",
+                        Seq = 1,
+                        Type = ShoppingListSyncOperationTypes.AddItem,
+                        LocalItemId = "local-coffee",
+                        RawText = "1 pkt kaffe"
+                    },
+                    new ShoppingListSyncOperationDto
+                    {
+                        OpId = "http-op-2",
+                        Seq = 2,
+                        Type = ShoppingListSyncOperationTypes.SetChecked,
+                        TargetLocalItemId = "local-coffee",
+                        DesiredChecked = true
+                    }
+                ]
+            });
+
+            batch2Response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var batch2 = await batch2Response.Content.ReadFromJsonAsync<ShoppingListSyncBatchResponse>();
+            batch2!.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Duplicate);
+            batch2.Results[1].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+            batch2.Results[1].ServerItemId.Should().Be(addedServerId);
+            batch2.Snapshot!.Items.Single(x => x.Id == addedServerId).IsChecked.Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task RollbackSentinelFile_ShouldRotateSyncEpochOnStartupAndReturn409Conflict()
+    {
+        string datasetId;
+        string oldEpoch;
+
+        using (var factory = new WebApplicationFactory<Program>())
+        using (var client = factory.CreateClient())
+        {
+            var snap = await client.GetFromJsonAsync<ShoppingListSyncSnapshotDto>("/api/v1/shopping-list/sync/snapshot");
+            datasetId = snap!.DatasetId;
+            oldEpoch = snap.SyncEpoch;
+        }
+
+        // Simulate technical rollback placing the one-shot sentinel file in DataPath
+        var sentinelPath = Path.Combine(_tempDataPath, ShoppingListSyncStateHelper.RotateEpochSentinelFileName);
+        await File.WriteAllTextAsync(sentinelPath, "rollback");
+
+        using (var restartedFactory = new WebApplicationFactory<Program>())
+        using (var client = restartedFactory.CreateClient())
+        {
+            File.Exists(sentinelPath).Should().BeFalse();
+
+            var response = await client.PostAsJsonAsync("/api/v1/shopping-list/sync/operations", new ShoppingListSyncBatchRequest
+            {
+                ClientId = "pwa-pixel-1",
+                DatasetId = datasetId,
+                SyncEpoch = oldEpoch,
+                Operations =
+                [
+                    new ShoppingListSyncOperationDto
+                    {
+                        OpId = "op-stale",
+                        Seq = 1,
+                        Type = ShoppingListSyncOperationTypes.AddItem,
+                        LocalItemId = "local-1",
+                        RawText = "mjölk"
+                    }
+                ]
+            });
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            var body = await response.Content.ReadFromJsonAsync<ShoppingListSyncBatchResponse>();
+            body!.Status.Should().Be(ShoppingListSyncBatchStatuses.IdentityMismatch);
+            body.MismatchReason.Should().Be(ShoppingListSyncMismatchReasons.EpochMismatch);
+            body.DatasetId.Should().Be(datasetId);
+            body.SyncEpoch.Should().NotBe(oldEpoch);
+        }
+    }
+
+    [Fact]
+    public async Task PostOperations_ShouldEnforceSecurityBoundaryLimitsAndOriginProtection()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        // 1. Cross-origin Origin header rejected with 403
+        using var crossOriginReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        };
+        crossOriginReq.Headers.Add("Origin", "https://evil.example");
+        var crossOriginResp = await client.SendAsync(crossOriginReq);
+        crossOriginResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 2. Sec-Fetch-Site: cross-site rejected with 403
+        using var fetchSiteReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        };
+        fetchSiteReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+        var fetchSiteResp = await client.SendAsync(fetchSiteReq);
+        fetchSiteResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 3. Oversized payload (> 64 KB) rejected with 413
+        var oversizedJson = new string('a', ShoppingListSyncProtocol.MaxRequestBodyBytes + 1024);
+        using var largeReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations")
+        {
+            Content = new StringContent($"{{\"rawText\":\"{oversizedJson}\"}}", Encoding.UTF8, "application/json")
+        };
+        var largeResp = await client.SendAsync(largeReq);
+        largeResp.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+
+        // 4. Invalid ClientId rejected with 400
+        var invalidClientResp = await client.PostAsJsonAsync("/api/v1/shopping-list/sync/operations", new ShoppingListSyncBatchRequest
+        {
+            ClientId = "bad client/id!",
+            DatasetId = "ds",
+            SyncEpoch = "ep",
+            Operations = []
+        });
+        invalidClientResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task RotateSyncEpochIfSentinelExists_WhenPersistenceFails_ShouldKeepSentinelAndThrow()
+    {
+        var sentinelPath = Path.Combine(_tempDataPath, ShoppingListSyncStateHelper.RotateEpochSentinelFileName);
+        await File.WriteAllTextAsync(sentinelPath, "rollback");
+
+        // Create an unmigrated SQLite DB so ShoppingListSyncStates table does not exist (simulating DB failure)
+        var brokenDbPath = Path.Combine(_tempDataPath, "broken.db");
+        var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Phew.Infrastructure.Data.AppDbContext>()
+            .UseSqlite($"Data Source={brokenDbPath}")
+            .Options;
+
+        await using var brokenDb = new Phew.Infrastructure.Data.AppDbContext(options);
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            ShoppingListSyncStateHelper.RotateSyncEpochIfSentinelExistsAsync(brokenDb, _tempDataPath));
+
+        File.Exists(sentinelPath).Should().BeTrue();
+    }
+}

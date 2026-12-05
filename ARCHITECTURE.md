@@ -149,10 +149,11 @@ Konfigurerat i `src/Phew.Web/Program.cs`:
 
 ## 5. Databasarkitektur och Entitetsrelationer
 
-`AppDbContext` hanterar **22 `DbSet`-tabeller** över **12 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
+`AppDbContext` hanterar **26 `DbSet`-tabeller** över **13 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
 1. `context.Database.MigrateAsync()` (avbryter uppstart vid fel).
 2. `PRAGMA journal_mode = WAL;` och `PRAGMA foreign_keys = ON;`.
-3. Seedar 6 standardkategorier och 1 introduktionsrecept (*Klassiska Svenska Pannkakor*) om `Categories` är tom.
+3. Initierar `ShoppingListSyncStates` (`Id = 1`) och roterar `SyncEpoch` om engångssignalen `{DataPath}/.rotate-sync-epoch` finns.
+4. Seedar 6 standardkategorier och 1 introduktionsrecept (*Klassiska Svenska Pannkakor*) om `Categories` är tom.
 
 ### Recept, Betyg, Veckomeny och Inköpslista
 
@@ -187,8 +188,8 @@ erDiagram
     TodoLists ||--o{ TodoItems : "1:N (Cascade)"
 ```
 
-Samtliga 22 `DbSet`-tabeller i `AppDbContext`:
-1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`).
+Samtliga 26 `DbSet`-tabeller i `AppDbContext`:
+1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`), 23. `ShoppingListSyncStates` (singletonrad `Id = 1`), 24. `ShoppingListSyncClients`, 25. `ShoppingListSyncReceipts` (unikt index på `(ClientId, OpId)`), 26. `ShoppingListSyncItemMappings` (unikt index på `(ClientId, LocalItemId)`).
 
 ---
 
@@ -225,6 +226,36 @@ Samtliga 22 `DbSet`-tabeller i `AppDbContext`:
   - Både `RecipeShoppingPreviewModal` (från `/inkopslista`) och `WeeklyMenuShoppingPreview` (från `/veckomeny`) använder `ShoppingImportQuantityModeControl`, som har **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval** med möjlighet till tillfällig växling och per-rad-överstyrning.
   - *Känd inkonsekvens (`SHOP-IMPORT-5`):* Knappen "Lägg till i inköpslista" i `RecipeDetail.razor` anropar direkt `ShoppingListService.AddRecipeIngredientsAsync` utan förhandsgranskning och importerar med mängder.
 - **Röst-API (`POST /api/voice/shopping-list/add`)**: Tar emot `VoiceShoppingListRequest` (`items`, max `50` fraser, max `200` tecken per fras), tolkar svenska antal/enheter via `VoiceShoppingListParser`, lägger till ej befintliga oavbockade varor via `ShoppingListService.AddVoiceItemsAsync` och notifierar öppna kretsar via `ShoppingListNotifier`.
+
+---
+
+## 8b. Offline-synkronisering för Inköpslistan (`OFFLINE-1C`)
+
+- **Versionerat synkkontrakt (`v1`, `ShoppingListSyncService`)**:
+  - `GET /api/v1/shopping-list/sync/snapshot`: Returnerar auktoritativ snapshot (`ContractVersion = 1`, `DatasetId`, `SyncEpoch`, `ServerRevision`, `GeneratedAtUtc`, ordnade `Items`).
+  - `POST /api/v1/shopping-list/sync/operations`: Tar emot ordnade batchar (max `50` operationer, max `64 KB` body) med `ClientId`, `DatasetId`, `SyncEpoch`, stabila `OpId` och strikt sekvensnummer (`Seq >= 1`). Stödjer `add_item` (`LocalItemId`, `RawText` via `SwedishIngredientParser` + `ShoppingListAggregator.MergeSingleItem`) och `set_checked` (`TargetServerItemId` eller `TargetLocalItemId`, `DesiredChecked`, obligatorisk `ExpectedState` när `TargetServerItemId` markeras som `DesiredChecked = true`). Returnerar per-operation kvittens och resulterande auktoritativ snapshot.
+- **Transaktioner, låsning & idempotens**:
+  - Samtliga synkmutationer körs under `ShoppingListService.WriteLock` (utan nästlad låsning) i en enda SQLite-transaktion som atomärt sparar `ShoppingListItems`, `ShoppingListSyncStates.ServerRevision`, `ShoppingListSyncClients`, `ShoppingListSyncReceipts` och `ShoppingListSyncItemMappings`.
+  - Samtliga online-, röst-, recept- och veckomenymutationsvägar i `ShoppingListService` stegar upp `ShoppingListSyncStates.ServerRevision` via `ShoppingListSyncStateHelper.IncrementRevisionAsync`.
+  - Återsända `OpId` med identisk kanonisk SHA-256-nyttolast returnerar `duplicate` tillsammans med `OriginalOutcome` (inklusive ursprungligt konflikts- eller avvisningsutfall) och ursprunglig mappning utan att dubbla mängder; återanvänt `OpId` med avvikande innehåll avvisas med `conflict_op_id_reused`; sekvensluckor avvisas med `conflict_sequence_gap`.
+  - **Sekvenskonsumtion**: Alla sekvensriktiga operationer (`Seq == LastAcceptedSeq + 1`) — inklusive `applied`, terminala affärskonflikter (`conflict_deleted`, `conflict_missing_mapping`, `conflict_merged_item`, `conflict_quantity_changed`) och payload-ogiltiga operationer (`rejected_invalid`) — konsumerar `Seq` och sparar kvittens så att klientens utlåda (*outbox*) aldrig blockeras permanent.
+- **Konservativ konflikthantering**:
+  - Vid oförändrad vara gäller senast accepterade `set_checked`-operation (*desired-state*).
+  - Raderad vara (`conflict_deleted`) återskapas aldrig, och ny vara med samma namn får nytt `Autoincrement`-ID.
+  - Om `ExpectedState` saknas vid `set_checked(TargetServerItemId, DesiredChecked = true)` avvisas operationen med `rejected_invalid` (kan inte kringgå mängdskyddet). Om servervarans mängd/enhet/namn ändrats sedan klientens snapshot (`ExpectedState`) eller sedan lokalt skapande nekas `DesiredChecked = true` med `conflict_quantity_changed` och servervaran bevaras.
+  - Om offline-tillagd vara slagits samman med en befintlig oavbockad servervara (`MergedIntoExisting = true`) nekas efterföljande `set_checked` med `conflict_merged_item` så att orelaterade servermängder aldrig tyst bockas av.
+- **Identitet & teknisk rollback**:
+  - `DatasetId`, `SyncEpoch` och `ServerRevision` bevaras över normala omstarter, kod-only-rollbacks och portabel ZIP-återställning (synktabellerna exkluderas helt ur `ZipBackupService`).
+  - Vid inkompatibelt `DatasetId` eller `SyncEpoch` avvisas batchen med `HTTP 409 Conflict` (`Status = "identity_mismatch"`, `MismatchReason = "dataset_mismatch" | "epoch_mismatch"`) så att klienten kan bevara väntande operationer för granskning.
+  - Vid teknisk databas-/volymåterställning skapar `scripts/rollback.ps1 -RestoreData` engångssignalen `/target/.rotate-sync-epoch` (ägd av `app:app`) efter `tar -xzf` och före containerstart. `DbInitializer` roterar `SyncEpoch` i SQLite vid uppstart och tar bort signalen först efter lyckad databaspersistens (vid fel avbryts uppstarten så osäker synk aldrig tillåts). **Manuell full-databas- eller volymåterställning måste följa samma procedur** (skapa `{DataPath}/.rotate-sync-epoch` innan applikationen startas).
+- **Klientintegrationskrav (`OFFLINE-1D`)**: Klienten ska skicka `ExpectedState` vid avbockning av servervaror, kontrollera `OriginalOutcome` vid `duplicate`-kvittenser, bevara väntande operationer för manuell granskning vid `HTTP 409` (`identity_mismatch`), och endast acceptera snapshots med ökande `ServerRevision` inom samma `(DatasetId, SyncEpoch)`.
+- **Notifieringsisolering**: `ShoppingListNotifier` isolerar per-prenumerant-undantag i `PublishChanged`/`NotifyChanged` och publicerar externa synknotifieringar utanför `ShoppingListService.WriteLock`.
+- **Säkerhetsgräns (LAN / WireGuard VPN)**: Ingen användar- eller JWT-autentisering; `POST /api/v1/shopping-list/sync/operations` blockerar `Sec-Fetch-Site: cross-site` och avvikande `Origin` (`403 Forbidden`), begränsar kroppstorlek (`64 KB`, `413`), sätter `Cache-Control: no-store` och skyddas med fast-fönster-rate-limiter (`shopping-sync`: `60` anrop / `10 s` per IP, `429`). Inget varuinnehåll loggas.
+- **Appövergripande säkerhetsinvariant för offline-lagring (gäller `OFFLINE-1C` och alla framtida offline-moduler)**:
+  - Förlust, radering, korruption eller webbläsarens rensning (*eviction*) av webbläsarlokal data får **aldrig** tolkas som en begäran om radering på servern.
+  - Saknad eller oinitierad lokal lagring ska alltid utlösa en ny snapshot-initiering (`GET .../snapshot`), aldrig destruktiv synkronisering.
+  - Servermutationer får endast uppstå från explicita, validerade operationer — raderingar får **aldrig** härledas ur saknade poster eller skillnader mellan lokal och serverbaserad snapshot.
+- **Framtida offline-riktning (`FUTURE DIRECTION` — ej godkänd omfattning)**: Utvecklingen är avgränsad till inköpslistan, men håller generell synkidentitet/kvittensspårning åtskild från inköpsspecifik aggregerings- och konflikthantering för att underlätta eventuell framtida expansion (t.ex. skrivskyddad offline-åtkomst för recept/kalender/veckomenyer/Att göra samt offline-skapande/-avbockning för kalender och Att göra), med ovanstående säkerhetsinvariant som gemensam grundregel.
 
 ---
 

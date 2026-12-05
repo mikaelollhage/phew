@@ -235,6 +235,7 @@ public class ShoppingListService
                     BeforeVoiceItemSaveTestHook?.Invoke(newItem);
 
                     db.ShoppingListItems.Add(newItem);
+                    await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
                     await tx.CommitAsync(cancellationToken);
 
@@ -312,6 +313,7 @@ public class ShoppingListService
             existing.Name = name.Trim();
             existing.RawText = _aggregator.FormatRawText(existing.Quantity, existing.QuantityMax, existing.Unit, existing.Name);
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
             return true;
@@ -357,6 +359,7 @@ public class ShoppingListService
             existing.Comment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
             existing.RawText = _aggregator.FormatRawText(existing.Quantity, existing.QuantityMax, existing.Unit, existing.Name);
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
             return true;
@@ -388,6 +391,7 @@ public class ShoppingListService
             if (existing.IsChecked != isChecked)
             {
                 existing.IsChecked = isChecked;
+                await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _notifier.NotifyChanged();
             }
@@ -410,6 +414,7 @@ public class ShoppingListService
                 ?? throw new KeyNotFoundException("Varan hittades inte i inköpslistan.");
 
             existing.IsChecked = !existing.IsChecked;
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
             return existing.IsChecked;
@@ -433,6 +438,7 @@ public class ShoppingListService
             }
 
             db.ShoppingListItems.Remove(existing);
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.RecordDeletedItem(existing.Id);
             _notifier.NotifyChanged();
@@ -514,6 +520,7 @@ public class ShoppingListService
             };
 
             db.ShoppingListItems.Add(restored);
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.RemoveDeletedItem(restored.Id);
             _notifier.NotifyChanged();
@@ -540,6 +547,7 @@ public class ShoppingListService
 
             var deletedIds = checkedItems.Select(x => x.Id).ToList();
             db.ShoppingListItems.RemoveRange(checkedItems);
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.RecordDeletedItems(deletedIds);
             _notifier.NotifyChanged();
@@ -562,6 +570,7 @@ public class ShoppingListService
             {
                 var deletedIds = allItems.Select(x => x.Id).ToList();
                 db.ShoppingListItems.RemoveRange(allItems);
+                await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _notifier.RecordDeletedItems(deletedIds);
                 _notifier.NotifyChanged();
@@ -661,6 +670,7 @@ public class ShoppingListService
                 uncheckedItems[i].SortOrder = i + 1;
             }
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -804,6 +814,7 @@ public class ShoppingListService
                 // Even if order didn't change, persist normalized SortOrder if any item had 0
                 if (db.ChangeTracker.HasChanges())
                 {
+                    await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
                     await transaction.CommitAsync(cancellationToken);
                 }
@@ -815,6 +826,7 @@ public class ShoppingListService
                     currentItems);
             }
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -893,6 +905,7 @@ public class ShoppingListService
             }
         }
 
+        await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return merged;
@@ -1077,6 +1090,7 @@ public class ShoppingListService
 
             BeforeWeeklyMenuCommitTestHook?.Invoke();
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -1201,6 +1215,7 @@ public class ShoppingListService
 
             BeforeRecipeShoppingCommitTestHook?.Invoke();
 
+            await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 

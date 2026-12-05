@@ -1,4 +1,7 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.FluentUI.AspNetCore.Components;
@@ -92,6 +95,7 @@ builder.Services.AddScoped<LocalDateSyncService>();
 builder.Services.AddScoped<RecipeService>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<ShoppingListService>();
+builder.Services.AddScoped<ShoppingListSyncService>();
 builder.Services.AddScoped<WeeklyMenuService>();
 builder.Services.AddScoped<CalendarService>();
 builder.Services.AddScoped<TodoService>();
@@ -141,6 +145,22 @@ builder.Services.AddSingleton<PushSubscriptionService>();
 builder.Services.AddSingleton<CalendarReminderScheduler>();
 builder.Services.AddHostedService<CalendarReminderBackgroundService>();
 
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("shopping-sync", httpContext =>
+    {
+        var key = httpContext.Connection.RemoteIpAddress?.ToString() ?? "local";
+        return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromSeconds(10),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        });
+    });
+});
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -159,6 +179,7 @@ if (enableHttpsRedirection)
     app.UseHttpsRedirection();
 }
 app.UseAntiforgery();
+app.UseRateLimiter();
 
 // Serve optimized static web assets (.NET 10 MapStaticAssets) and standard static files
 app.MapStaticAssets();
@@ -228,6 +249,74 @@ app.MapPost("/api/voice/shopping-list/add", async (
     return Results.Ok(result);
 });
 
+app.MapGet("/api/v1/shopping-list/sync/snapshot", async (
+    HttpContext httpContext,
+    ShoppingListSyncService syncService,
+    CancellationToken ct) =>
+{
+    SetNoStoreHeaders(httpContext.Response);
+    var snapshot = await syncService.GetSnapshotAsync(ct);
+    return Results.Ok(snapshot);
+}).RequireRateLimiting("shopping-sync");
+
+app.MapPost("/api/v1/shopping-list/sync/operations", async (
+    HttpContext httpContext,
+    ShoppingListSyncService syncService,
+    CancellationToken ct) =>
+{
+    SetNoStoreHeaders(httpContext.Response);
+
+    if (!IsSameOriginOrNonBrowserRequest(httpContext.Request))
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
+    var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (bodySizeFeature is { IsReadOnly: false })
+    {
+        bodySizeFeature.MaxRequestBodySize = ShoppingListSyncProtocol.MaxRequestBodyBytes;
+    }
+
+    if (httpContext.Request.ContentLength > ShoppingListSyncProtocol.MaxRequestBodyBytes)
+    {
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    ShoppingListSyncBatchRequest? request;
+    try
+    {
+        request = await httpContext.Request.ReadFromJsonAsync<ShoppingListSyncBatchRequest>(ct);
+    }
+    catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+    {
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+    catch (Exception)
+    {
+        return Results.BadRequest(new { error = "Invalid JSON synchronization payload." });
+    }
+
+    if (request == null)
+    {
+        return Results.BadRequest(new { error = "Synchronization request body is required." });
+    }
+
+    try
+    {
+        var result = await syncService.ApplyBatchAsync(request, ct);
+        if (string.Equals(result.Status, ShoppingListSyncBatchStatuses.IdentityMismatch, StringComparison.Ordinal))
+        {
+            return Results.Conflict(result);
+        }
+
+        return Results.Ok(result);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+}).RequireRateLimiting("shopping-sync");
+
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
@@ -239,7 +328,7 @@ using (var scope = app.Services.CreateScope())
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>();
         await using var context = await factory.CreateDbContextAsync();
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-        await DbInitializer.InitializeAsync(context, logger);
+        await DbInitializer.InitializeAsync(context, logger, dataPath);
     }
     catch (Exception ex)
     {
@@ -253,6 +342,51 @@ app.Run();
 
 public partial class Program
 {
+    private static void SetNoStoreHeaders(HttpResponse response)
+    {
+        response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        response.Headers.Pragma = "no-cache";
+        response.Headers.Expires = "0";
+    }
+
+    private static bool IsSameOriginOrNonBrowserRequest(HttpRequest request)
+    {
+        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var secFetchSite))
+        {
+            var value = secFetchSite.ToString().Trim();
+            if (string.Equals(value, "cross-site", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (request.Headers.TryGetValue("Origin", out var originValues))
+        {
+            var origin = originValues.ToString().Trim();
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            {
+                return false;
+            }
+
+            if (!request.Host.HasValue)
+            {
+                return false;
+            }
+
+            if (!string.Equals(originUri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (request.Host.Port.HasValue && originUri.Port != request.Host.Port.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static async Task<int> RunHealthCheckProbeAsync(string? url = null, HttpMessageHandler? handler = null)
     {
         var targetUrl = string.IsNullOrWhiteSpace(url) ? "http://127.0.0.1:8080/health" : url;

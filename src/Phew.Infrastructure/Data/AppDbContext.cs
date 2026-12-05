@@ -39,6 +39,10 @@ public class AppDbContext : DbContext
     public DbSet<TodoItem> TodoItems => Set<TodoItem>();
     public DbSet<FamilyMember> FamilyMembers => Set<FamilyMember>();
     public DbSet<RecipeRating> RecipeRatings => Set<RecipeRating>();
+    public DbSet<ShoppingListSyncState> ShoppingListSyncStates => Set<ShoppingListSyncState>();
+    public DbSet<ShoppingListSyncClient> ShoppingListSyncClients => Set<ShoppingListSyncClient>();
+    public DbSet<ShoppingListSyncReceipt> ShoppingListSyncReceipts => Set<ShoppingListSyncReceipt>();
+    public DbSet<ShoppingListSyncItemMapping> ShoppingListSyncItemMappings => Set<ShoppingListSyncItemMapping>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -456,6 +460,56 @@ public class AppDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.FamilyMemberId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ShoppingListSyncState (singleton row Id = 1)
+        modelBuilder.Entity<ShoppingListSyncState>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.DatasetId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxIdentityTokenLength);
+            entity.Property(e => e.SyncEpoch).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxIdentityTokenLength);
+            entity.Property(e => e.ServerRevision).IsRequired();
+        });
+
+        // ShoppingListSyncClient
+        modelBuilder.Entity<ShoppingListSyncClient>(entity =>
+        {
+            entity.HasKey(e => e.ClientId);
+            entity.Property(e => e.ClientId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxClientIdLength);
+            entity.Property(e => e.LastAcceptedSeq).IsRequired();
+        });
+
+        // ShoppingListSyncReceipt
+        modelBuilder.Entity<ShoppingListSyncReceipt>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ClientId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxClientIdLength);
+            entity.Property(e => e.OpId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxOpIdLength);
+            entity.Property(e => e.OperationType).IsRequired().HasMaxLength(32);
+            entity.Property(e => e.PayloadHash).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.Outcome).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.LocalItemId).HasMaxLength(ShoppingListSyncProtocol.MaxLocalItemIdLength);
+
+            entity.HasIndex(e => new { e.ClientId, e.OpId })
+                .IsUnique()
+                .HasDatabaseName("IX_ShoppingListSyncReceipts_ClientId_OpId");
+        });
+
+        // ShoppingListSyncItemMapping
+        modelBuilder.Entity<ShoppingListSyncItemMapping>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ClientId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxClientIdLength);
+            entity.Property(e => e.LocalItemId).IsRequired().HasMaxLength(ShoppingListSyncProtocol.MaxLocalItemIdLength);
+            entity.Property(e => e.InitialQuantity).HasPrecision(10, 2);
+            entity.Property(e => e.InitialQuantityMax).HasPrecision(10, 2);
+            entity.Property(e => e.InitialUnit).HasMaxLength(30);
+            entity.Property(e => e.InitialName).IsRequired().HasMaxLength(200);
+
+            entity.HasIndex(e => new { e.ClientId, e.LocalItemId })
+                .IsUnique()
+                .HasDatabaseName("IX_ShoppingListSyncItemMappings_ClientId_LocalItemId");
         });
     }
 }

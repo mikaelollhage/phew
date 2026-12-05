@@ -50,20 +50,46 @@ public sealed class ShoppingListNotifier
     public long IncrementSourceRestoreGeneration() => Interlocked.Increment(ref _sourceRestoreGeneration);
 
     /// <summary>
-    /// Increments the ordering version counter as well as the general version counter and notifies all active subscribers.
+    /// Increments the ordering version counter as well as the general version counter without invoking subscribers.
+    /// Call <see cref="PublishChanged"/> after releasing write locks to notify external subscribers.
     /// </summary>
-    public long NotifyOrderingChanged()
+    public long RecordOrderingChanged()
     {
         Interlocked.Increment(ref _orderingVersion);
-        return NotifyChanged();
+        return Interlocked.Increment(ref _version);
+    }
+
+    /// <summary>
+    /// Increments the version counter without invoking subscribers.
+    /// Call <see cref="PublishChanged"/> after releasing write locks to notify external subscribers.
+    /// </summary>
+    public long RecordChanged() => Interlocked.Increment(ref _version);
+
+    /// <summary>
+    /// Increments the ordering version counter as well as the general version counter and notifies all active subscribers.
+    /// </summary>
+    public long NotifyOrderingChanged(Action<Exception>? onSubscriberError = null)
+    {
+        var newVersion = RecordOrderingChanged();
+        PublishChanged(newVersion, onSubscriberError);
+        return newVersion;
     }
 
     /// <summary>
     /// Increments the version counter and notifies all active subscribers safely.
     /// </summary>
-    public long NotifyChanged()
+    public long NotifyChanged(Action<Exception>? onSubscriberError = null)
     {
-        var newVersion = Interlocked.Increment(ref _version);
+        var newVersion = RecordChanged();
+        PublishChanged(newVersion, onSubscriberError);
+        return newVersion;
+    }
+
+    /// <summary>
+    /// Invokes <see cref="OnChanged"/> subscribers for an already-recorded version with per-subscriber exception isolation.
+    /// </summary>
+    public void PublishChanged(long version, Action<Exception>? onSubscriberError = null)
+    {
         var handlers = OnChanged;
         if (handlers != null)
         {
@@ -71,16 +97,19 @@ public sealed class ShoppingListNotifier
             {
                 try
                 {
-                    handler(newVersion);
+                    handler(version);
                 }
                 catch (ObjectDisposedException)
                 {
                     // Ignore if a subscriber circuit is currently disposing.
                 }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"ShoppingListNotifier subscriber failed: {ex}");
+                    onSubscriberError?.Invoke(ex);
+                }
             }
         }
-
-        return newVersion;
     }
 
     /// <summary>

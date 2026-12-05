@@ -317,36 +317,68 @@ public class ShoppingListAggregator
 
         foreach (var rawIncoming in newItems)
         {
-            if (string.IsNullOrWhiteSpace(rawIncoming.Name))
-                continue;
-
-            var incoming = CloneAndNormalize(rawIncoming);
-            if (string.IsNullOrWhiteSpace(incoming.Name))
-                continue;
-
-            if (incoming.IsChecked)
-            {
-                result.Add(incoming);
-                continue;
-            }
-
-            var incomingIdentity = AnalyzeIdentity(incoming.Name, incoming.Comment);
-            if (string.IsNullOrWhiteSpace(incomingIdentity.CanonicalKey))
-                continue;
-
-            var match = FindCompatibleMatch(result, incoming, incomingIdentity);
-
-            if (match != null)
-            {
-                MergeIntoExisting(match, incoming, incomingIdentity);
-            }
-            else
-            {
-                result.Add(incoming);
-            }
+            MergeSingleItemCore(result, rawIncoming, out _);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Merges a single incoming item into <paramref name="existingItems"/> using the standard
+    /// aggregation rules and returns the resulting target item along with whether it merged
+    /// into a pre-existing item.
+    /// </summary>
+    public ShoppingListItem? MergeSingleItem(
+        List<ShoppingListItem> existingItems,
+        ShoppingListItem rawIncoming,
+        out bool mergedIntoExisting)
+    {
+        ArgumentNullException.ThrowIfNull(existingItems);
+        ArgumentNullException.ThrowIfNull(rawIncoming);
+
+        foreach (var existing in existingItems.Where(x => !x.IsChecked))
+        {
+            NormalizeItemInPlace(existing);
+        }
+
+        return MergeSingleItemCore(existingItems, rawIncoming, out mergedIntoExisting);
+    }
+
+    private ShoppingListItem? MergeSingleItemCore(
+        List<ShoppingListItem> result,
+        ShoppingListItem rawIncoming,
+        out bool mergedIntoExisting)
+    {
+        mergedIntoExisting = false;
+
+        if (string.IsNullOrWhiteSpace(rawIncoming.Name))
+            return null;
+
+        var incoming = CloneAndNormalize(rawIncoming);
+        if (string.IsNullOrWhiteSpace(incoming.Name))
+            return null;
+
+        if (incoming.IsChecked)
+        {
+            result.Add(incoming);
+            return incoming;
+        }
+
+        var incomingIdentity = AnalyzeIdentity(incoming.Name, incoming.Comment);
+        if (string.IsNullOrWhiteSpace(incomingIdentity.CanonicalKey))
+            return null;
+
+        var match = FindCompatibleMatch(result, incoming, incomingIdentity);
+
+        if (match != null)
+        {
+            MergeIntoExisting(match, incoming, incomingIdentity);
+            mergedIntoExisting = true;
+            return match;
+        }
+
+        result.Add(incoming);
+        return incoming;
     }
 
     public ShoppingListItem CreateFromRecipeIngredient(

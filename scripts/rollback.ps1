@@ -194,7 +194,7 @@ if ($DryRun) {
         $plannedBackup = if ($BackupTimestamp) { "volume-$BackupTimestamp.tar.gz" } else { "<latest verified volume-*.tar.gz>" }
         Write-Host " 3. [RestoreData] Check free disk space and stop container cleanly"
         Write-Host " 4. [RestoreData] Create and verify extra safety backup of current volume: pre-rollback-<timestamp>.tar.gz"
-        Write-Host " 5. [RestoreData] Verify target backup ($plannedBackup) including SHA-256 and restore into volume '$VolumeName'"
+        Write-Host " 5. [RestoreData] Verify target backup ($plannedBackup) including SHA-256, restore into volume '$VolumeName', and create .rotate-sync-epoch sentinel"
     }
     else {
         Write-Host " 3. Leave data volume '$VolumeName' completely untouched (no database restore)"
@@ -340,12 +340,12 @@ fi
     exit 25
 }
 
-# 5. Restore target backup into volume and ensure app:app (1654:1654) ownership
+# 5. Restore target backup into volume, write one-shot sync-epoch rotation sentinel, and ensure app:app (1654:1654) ownership
 docker run --rm --entrypoint /bin/sh -u 0 \
     -v "${VolumeName}:/target" \
     -v "`$BACKUP_DIR:/backup:ro" \
     "$TargetImage" \
-    -c "rm -rf /target/* /target/.[!.]* /target/..?* 2>/dev/null || true; cd /target && tar -xzf /backup/`$(basename "`$TARGET_ARCHIVE") && chown -R app:app /target"
+    -c "rm -rf /target/* /target/.[!.]* /target/..?* 2>/dev/null || true; cd /target && tar -xzf /backup/`$(basename "`$TARGET_ARCHIVE") && touch /target/.rotate-sync-epoch && chown -R app:app /target"
 
 echo "DATA_RESTORE_OK"
 "@
