@@ -794,4 +794,35 @@ public class SettingsPageTests : TestContext
         controllableService.UpdateCallCount.Should().Be(1);
         cut.WaitForAssertion(() => cut.FindAll(".settings-member-editor").Should().BeEmpty());
     }
+
+    [Fact]
+    public async Task SettingsPage_UnifiedEditor_ExpandingAndCollapsing_ShouldKeepHeaderStructureAndStableCssPadding()
+    {
+        var (dbFactory, _, service) = SetupServices();
+        using var _ = dbFactory;
+
+        var anna = await service.CreateAsync("Anna");
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(1));
+
+        // Verify app.css does not override .settings-member-row padding when .is-editing is applied
+        var appCssPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "src", "Phew.Web", "wwwroot", "app.css"));
+        var css = await File.ReadAllTextAsync(appCssPath);
+        css.Should().NotContain(".settings-member-row.is-editing");
+
+        // Header row remains the first child before and after expansion
+        var row = cut.Find($".settings-member-row[data-member-id='{anna.Id}']");
+        row.FirstElementChild!.ClassList.Should().Contain("settings-member-row-main");
+
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var expandedRow = cut.Find($".settings-member-row[data-member-id='{anna.Id}']");
+            expandedRow.FirstElementChild!.ClassList.Should().Contain("settings-member-row-main");
+            expandedRow.Children.Should().HaveCount(2);
+            expandedRow.Children[1].ClassList.Should().Contain("settings-member-editor");
+        });
+    }
 }

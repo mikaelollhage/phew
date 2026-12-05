@@ -8898,10 +8898,6 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   min-width: 0;
 }
 
-.settings-member-row.is-editing {
-  padding: 8px;
-}
-
 .settings-member-label {
   flex: 1;
   min-width: 0;
