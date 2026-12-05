@@ -341,12 +341,23 @@ Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifi
 
 ## 18. Säkerhetskopiering och Återställning
 
+PHEW! skiljer mellan två typer av säkerhetskopior:
+1. **Portabel applikationsnivå-ZIP (`ZipBackupService`)**: Avsedd för långlivad familjedata (recept, ingredienser, kategorier, receptbetyg, bilder, veckomenyer exklusive inköpsbidrag, att göra-listor, familjemedlemmar och familjekalender). **Inköpslistan och `WeeklyMenuShoppingContributions` exkluderas** från nya exporter (`shoppingListItemCount: 0`, tomma arrayer) och **bevaras oförändrade vid återställning**; äldre ZIP-arkiv med inköpsposter eller bidrag accepteras men dessa fält ignoreras. Framtida offline-synkroniseringsmetadata ska hållas utanför det portabla ZIP-kontraktet.
+2. **Teknisk databas- och volymbackup (`scripts/deploy.ps1`, `scripts/rollback.ps1`)**: Fullständig katastrofåterställning av hela `/app/data` inklusive `phew.db` med inköpslistor och operativ metadata. Lämnas oförändrad av `BACKUP-2B`.
+
 `ZipBackupService` exporterar ett `.zip`-arkiv (strömmas via `MemoryStream` från `GET /api/backup/export` eller `/backup`) med:
-- `manifest.json`: `formatVersion: 1`, `application: "Phew"`, `exportedAtUtc` samt antal poster (notera att `RecipeRatings` exporteras och återställs i `data.json`, men `BackupManifest` och `BackupRestoreResult` saknar räknare för betyg).
-- `data.json`: Fullständig JSON-representation av samtliga domänentiteter.
+- `manifest.json`: `formatVersion: 1`, `application: "Phew"`, `exportedAtUtc` samt antal poster (`shoppingListItemCount: 0`; `RecipeRatings` exporteras och återställs i `data.json` utan separat räknare).
+- `data.json`: JSON-representation av långlivad familjedata (med tomma `shoppingListItems` och `shoppingContributions`).
 - `images/recipes/*`: Alla refererade receptbilder.
 
-Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`) och Zip-Slip (`Path.GetFullPath`). Datan packas upp i temporär katalog (`phew_stage_{guid}`), referenser förvalideras, befintliga bilder skuggas till `phew_shadow_{guid}` och databasen uppdateras inom en atomär SQLite-transaktion med full rollback vid fel. Efter lyckad återställning uppdateras `LastContentRestoredAtUtc` och samtliga notifiers triggas.
+Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`) och Zip-Slip (`Path.GetFullPath`). Datan packas upp i temporär katalog (`phew_stage_{guid}`), referenser förvalideras, befintliga bilder skuggas till `phew_shadow_{guid}` och databasen uppdateras inom en atomär SQLite-transaktion med full rollback vid fel.
+
+Integritets- och samtidighetsgarantier vid ZIP-återställning (`BACKUP-2B`):
+- **Deterministisk låsordning:** `ZipBackupService.RestoreFromArchiveAsync` förvärvar skrivlås i den strikta globala ordningen `TodoService.WriteLock -> ShoppingListService.WriteLock` och släpper alltid båda i `finally` vid framgång, fel och avbrott.
+- **Transaktionell frikoppling av `RecipeId`:** Före receptradering i ersättningsläge (`replaceExisting: true`) nollställer `ExecuteUpdateAsync` `ShoppingListItems.RecipeId` inom samma transaktion så att bevarade inköpsvaror aldrig kan peka på ett nytt recept som återanvänder samma databas-ID. I icke-ersättningsläge (`replaceExisting: false`) bevaras giltiga `RecipeId`-kopplingar och befintliga veckomenyers operativa bidrag.
+- **Veckomenybidrag (Alternativ A):** Ersatta veckomenyer raderar sina gamla `WeeklyMenuShoppingContributions` och återställda veckomenyer startar utan historisk bidragsstatus; efterföljande inköpsförhandsgranskning utvärderar den faktiska aktuella inköpslistan via befintlig överlappningsanalys utan att rekonstruera bidragshistorik.
+- **Generationsskydd & notifieringar:** Efter `CommitAsync` men innan låsen släpps stegar `TodoNotifier.RecordRestoredState()` upp `RestoreGeneration` och `ShoppingListNotifier.IncrementSourceRestoreGeneration()` upp `SourceRestoreGeneration` (endast vid ersättningsåterställning). Externa prenumeranter notifieras först efter att skrivlåsen släppts med per-prenumerant-isolering. `ShoppingListNotifier.OrderingVersion` inkrementeras inte och `ClearDeletedItems()` anropas inte, vilket bevarar manuell `"Ångra"`-historik och förhindrar falska sorteringskonflikter. Pre-restore `"Ångra"`-snapshots med `RecipeId` frikopplas automatiskt vid `RestoreDeletedItemAsync` om `SourceRestoreGeneration` ändrats eller saknar auktoritativ raderingsgeneration i notifieraren, och öppna recept-/veckomenyförhandsgranskningar samt `AddRecipeIngredientsAsync` avvisar föråldrade generationsstämplar.
+- **Konsekvens för framtida `OFFLINE-1C`:** Eftersom portabel ZIP-återställning bevarar inköpslistans identiteter kräver den inte blankettogiltigförklaring av vanliga manuella offline-operationer. Teknisk full-databasåterställning kan dock fortfarande rulla tillbaka hela inköpslistan och revisionsnummer (t.ex. från revision 100 tillbaka till 80, vilket en klient på revision 70 inte kan upptäcka via enbart revisionsjämförelse), varför `OFFLINE-1C` måste inkludera en tillförlitlig `SyncEpoch`/identitetsrotation vid teknisk återställning.
 
 ---
 

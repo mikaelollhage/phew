@@ -955,12 +955,21 @@ public class ContextualFeedbackComponentTests : TestContext
 
         cut.FindAll("input[name='restoreMode']").Should().BeEmpty();
         cut.Markup.Should().NotContain("Slå samman");
-        cut.Markup.Should().Contain("Recept, ingredienser, kategorier och bilder");
-        cut.Markup.Should().Contain("Inköpslistan");
+        cut.Markup.Should().Contain("Inköpslistan ingår inte i säkerhetskopian och bevaras vid återställning.");
+        cut.Markup.Should().Contain("Recept, ingredienser, kategorier, receptbetyg och bilder");
+        cut.Markup.Should().Contain("Inköpslistan ingår inte i säkerhetskopian.");
         cut.Markup.Should().Contain("Att göra-listor, inklusive uppgifter och arkiverade listor");
         cut.Markup.Should().Contain("Veckomenyer");
         cut.Markup.Should().Contain("Familjekalendern, inklusive återkommande händelser");
         cut.Markup.Should().Contain("Familjemedlemmar (aktiva och inaktiva)");
+        cut.Markup.Should().Contain("din aktuella inköpslista bevaras vid återställning");
+        cut.Markup.Should().Contain("Veckomenyns tidigare överföringar till inköpslistan återställs inte.");
+        cut.Markup.Should().NotContain("WeeklyMenuShoppingContributions");
+        cut.Markup.Should().NotContain("manifest.json");
+        cut.Markup.Should().NotContain("data.json");
+        cut.Markup.Should().NotContain("transaktionellt");
+        cut.Markup.Should().NotContain("rollback");
+        cut.Markup.Should().NotContain("skuggkopiering");
 
         var inputFile = cut.FindComponent<InputFile>();
         var fakeZip = new FakeBrowserFile("backup.zip", "application/zip", [0x50, 0x4B, 0x03, 0x04]);
@@ -974,8 +983,19 @@ public class ContextualFeedbackComponentTests : TestContext
         cut.FindAll("button").First(b => b.TextContent.Contains("Starta återställning")).Click();
 
         var dialogText = cut.Find(".modal-dialog-custom").TextContent;
-        dialogText.Should().Contain("ersättas helt");
-        dialogText.Should().Contain("recept, ingredienser, kategorier, bilder, inköpslistan, att göra-listor, veckomenyer, familjemedlemmar samt familjekalendern inklusive återkommande händelser");
+        dialogText.Should().Contain("ersätts med innehållet i säkerhetskopian");
+        dialogText.Should().Contain("Din aktuella inköpslista bevaras");
+        dialogText.Should().Contain("veckomenyns tidigare överföringar till inköpslistan återställs inte");
+        dialogText.Should().NotContain("inköpslistan, att göra-listor");
+
+        cut.FindAll(".modal-dialog-custom button").First(b => b.TextContent.Contains("Ja, återställ nu")).Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            var restoreToast = cut.Find(".backup-restore-feedback.rb-feedback-success");
+            restoreToast.TextContent.Should().Contain("Återställningen lyckades!");
+            restoreToast.TextContent.Should().Contain("Din aktuella inköpslista har bevarats.");
+        });
     }
 
     [Fact]
@@ -1033,6 +1053,55 @@ public class ContextualFeedbackComponentTests : TestContext
             shoppingToast.TextContent.Should().Contain("1 ingredienser lades till i inköpslistan.");
             cut.FindAll(".recipe-detail-feedback").Should().BeEmpty();
             cut.FindAll(".rb-feedback-floating").Should().ContainSingle();
+        });
+    }
+
+    [Fact]
+    public async Task RecipeDetail_WhenSourceRestoredAfterLoad_ShouldShowActionableSwedishWarning()
+    {
+        using var dbFactory = new TestDbContextFactory();
+        var imageStorage = new MockImageStorageService();
+        var recipeService = new RecipeService(dbFactory, imageStorage, NullLogger<RecipeService>.Instance);
+        var categoryService = new CategoryService(dbFactory, NullLogger<CategoryService>.Instance);
+        var servingCalc = new ServingCalculator();
+        var notifier = new ShoppingListNotifier();
+        var shoppingListService = new ShoppingListService(dbFactory, new ShoppingListAggregator(servingCalc), new SwedishIngredientParser(), notifier);
+
+        var recipe = await recipeService.CreateRecipeAsync(new Recipe
+        {
+            Title = "Köttbullar",
+            Servings = 4,
+            ServingsUnit = "portioner",
+            Ingredients =
+            [
+                new Ingredient { Name = "Köttfärs", Quantity = 500, Unit = "g", RawText = "500 g Köttfärs" }
+            ],
+            Instructions = [new InstructionStep { StepNumber = 1, InstructionText = "Rulla och stek." }]
+        });
+
+        Services.AddFluentUIComponents();
+        Services.AddSingleton<IImageStorageService>(imageStorage);
+        Services.AddSingleton(recipeService);
+        Services.AddSingleton(categoryService);
+        Services.AddSingleton(shoppingListService);
+        Services.AddSingleton(servingCalc);
+        JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var cut = RenderComponent<RecipeDetail>(p => p.Add(x => x.Id, recipe.Id));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("button").Should().Contain(b => b.TextContent.Contains("Lägg till i inköpslista"));
+        });
+
+        notifier.IncrementSourceRestoreGeneration();
+
+        cut.FindAll("button").First(b => b.TextContent.Contains("Lägg till i inköpslista")).Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            var warningToast = cut.Find(".recipe-shopping-feedback.rb-feedback-warning");
+            warningToast.TextContent.Should().Contain("Receptunderlaget har ändrats efter en återställning av säkerhetskopia. Ladda om sidan och försök igen.");
         });
     }
 

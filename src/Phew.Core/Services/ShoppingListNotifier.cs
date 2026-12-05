@@ -14,8 +14,9 @@ public sealed class ShoppingListNotifier
 
     private long _version;
     private long _orderingVersion;
+    private long _sourceRestoreGeneration;
     private readonly object _deletedIdsLock = new();
-    private readonly Dictionary<int, LinkedListNode<int>> _deletedItemNodes = new();
+    private readonly Dictionary<int, (LinkedListNode<int> Node, long SourceRestoreGeneration)> _deletedItemNodes = new();
     private readonly LinkedList<int> _deletedItemOrder = new();
 
     /// <summary>
@@ -30,10 +31,23 @@ public sealed class ShoppingListNotifier
     public long OrderingVersion => Interlocked.Read(ref _orderingVersion);
 
     /// <summary>
+    /// Monotonically increasing generation counter incremented after every committed backup restore
+    /// that replaces recipes or weekly menus. Used to detach obsolete recipe references on pre-restore
+    /// Undo snapshots and invalidate stale recipe/menu import previews without altering shopping item identity.
+    /// </summary>
+    public long SourceRestoreGeneration => Interlocked.Read(ref _sourceRestoreGeneration);
+
+    /// <summary>
     /// Raised after a shopping list change has been persisted to SQLite.
     /// The argument is the updated <see cref="Version"/>.
     /// </summary>
     public event Action<long>? OnChanged;
+
+    /// <summary>
+    /// Increments <see cref="SourceRestoreGeneration"/> atomically without changing <see cref="Version"/>,
+    /// <see cref="OrderingVersion"/>, or clearing deleted-item history.
+    /// </summary>
+    public long IncrementSourceRestoreGeneration() => Interlocked.Increment(ref _sourceRestoreGeneration);
 
     /// <summary>
     /// Increments the ordering version counter as well as the general version counter and notifies all active subscribers.
@@ -117,9 +131,9 @@ public sealed class ShoppingListNotifier
 
         lock (_deletedIdsLock)
         {
-            if (_deletedItemNodes.Remove(id, out var node))
+            if (_deletedItemNodes.Remove(id, out var entry))
             {
-                _deletedItemOrder.Remove(node);
+                _deletedItemOrder.Remove(entry.Node);
                 return true;
             }
 
@@ -144,6 +158,31 @@ public sealed class ShoppingListNotifier
     }
 
     /// <summary>
+    /// Attempts to retrieve the <see cref="SourceRestoreGeneration"/> that was active when the given
+    /// shopping list item ID was deleted.
+    /// </summary>
+    public bool TryGetDeletedItemSourceGeneration(int id, out long sourceRestoreGeneration)
+    {
+        if (id <= 0)
+        {
+            sourceRestoreGeneration = 0;
+            return false;
+        }
+
+        lock (_deletedIdsLock)
+        {
+            if (_deletedItemNodes.TryGetValue(id, out var entry))
+            {
+                sourceRestoreGeneration = entry.SourceRestoreGeneration;
+                return true;
+            }
+
+            sourceRestoreGeneration = 0;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Clears all tracked deleted shopping list item IDs.
     /// </summary>
     public void ClearDeletedItems()
@@ -157,8 +196,10 @@ public sealed class ShoppingListNotifier
 
     private void RecordDeletedItemCore(int id)
     {
-        if (_deletedItemNodes.ContainsKey(id))
+        var currentGen = SourceRestoreGeneration;
+        if (_deletedItemNodes.TryGetValue(id, out var existing))
         {
+            _deletedItemNodes[id] = (existing.Node, currentGen);
             return;
         }
 
@@ -170,6 +211,6 @@ public sealed class ShoppingListNotifier
         }
 
         var node = _deletedItemOrder.AddLast(id);
-        _deletedItemNodes.Add(id, node);
+        _deletedItemNodes.Add(id, (node, currentGen));
     }
 }

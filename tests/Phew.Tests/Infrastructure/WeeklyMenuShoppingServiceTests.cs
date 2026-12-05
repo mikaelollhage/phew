@@ -841,8 +841,11 @@ public class WeeklyMenuShoppingServiceTests : IDisposable
         restoredPreview.HasSavedMenu.Should().BeTrue();
         restoredPreview.Status.Should().Be(WeeklyMenuStatus.Confirmed);
         restoredPreview.PlannedMeals.Should().ContainSingle(m => m.PlannedServings == 6);
-        restoredPreview.AlreadyAddedCount.Should().Be(1);
-        restoredPreview.NewItemsCount.Should().Be(0);
-        restoredPreview.Items[0].IsAlreadyAdded.Should().BeTrue();
+        restoredPreview.AlreadyAddedCount.Should().Be(0);
+        restoredPreview.NewItemsCount.Should().Be(1);
+        restoredPreview.Items[0].IsAlreadyAdded.Should().BeFalse();
+
+        await using var targetDb = targetDbFactory.CreateDbContext();
+        targetDb.WeeklyMenuShoppingContributions.Should().BeEmpty();
     }
 }

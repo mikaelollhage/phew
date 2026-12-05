@@ -83,9 +83,10 @@ public sealed class TodoNotifier
     }
 
     /// <summary>
-    /// Increments the restore generation counter as well as the version counter and notifies all active subscribers.
+    /// Updates restore generation, archive epochs, and version atomically without invoking subscribers.
+    /// Call <see cref="PublishChanged"/> after releasing write locks to notify external subscribers.
     /// </summary>
-    public long NotifyRestored(Action<Exception>? onSubscriberError = null)
+    public long RecordRestoredState()
     {
         lock (_archiveEpochLock)
         {
@@ -95,7 +96,17 @@ public sealed class TodoNotifier
         }
 
         Interlocked.Increment(ref _restoreGeneration);
-        return NotifyChanged(onSubscriberError);
+        return Interlocked.Increment(ref _version);
+    }
+
+    /// <summary>
+    /// Increments the restore generation counter as well as the version counter and notifies all active subscribers.
+    /// </summary>
+    public long NotifyRestored(Action<Exception>? onSubscriberError = null)
+    {
+        var newVersion = RecordRestoredState();
+        PublishChanged(newVersion, onSubscriberError);
+        return newVersion;
     }
 
     /// <summary>
@@ -104,6 +115,15 @@ public sealed class TodoNotifier
     public long NotifyChanged(Action<Exception>? onSubscriberError = null)
     {
         var newVersion = Interlocked.Increment(ref _version);
+        PublishChanged(newVersion, onSubscriberError);
+        return newVersion;
+    }
+
+    /// <summary>
+    /// Invokes <see cref="OnChanged"/> subscribers for an already-recorded version with per-subscriber exception isolation.
+    /// </summary>
+    public void PublishChanged(long version, Action<Exception>? onSubscriberError = null)
+    {
         var handlers = OnChanged;
         if (handlers != null)
         {
@@ -111,7 +131,7 @@ public sealed class TodoNotifier
             {
                 try
                 {
-                    handler(newVersion);
+                    handler(version);
                 }
                 catch (ObjectDisposedException)
                 {
@@ -124,7 +144,5 @@ public sealed class TodoNotifier
                 }
             }
         }
-
-        return newVersion;
     }
 }

@@ -1,12 +1,15 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Phew.Core.Interfaces;
 using Phew.Core.Models;
 using Phew.Core.Services;
 using Phew.Infrastructure.Backup;
+using Phew.Infrastructure.Data;
 using Phew.Infrastructure.Services;
 using Phew.Infrastructure.Storage;
 using Phew.Tests.Infrastructure;
@@ -52,6 +55,56 @@ public class ZipBackupServiceTests : IDisposable
             calendarNotifier,
             todoNotifier: todoNotifier,
             familyMemberNotifier: familyMemberNotifier);
+    }
+
+    private static ShoppingListService CreateShoppingListService(
+        TestDbContextFactory dbFactory,
+        ShoppingListNotifier? notifier = null) =>
+        new(dbFactory, new ShoppingListAggregator(new ServingCalculator()), new SwedishIngredientParser(), notifier);
+
+    private static Task<Recipe> CreateSingleIngredientRecipeAsync(
+        TestDbContextFactory dbFactory,
+        string title,
+        decimal quantity,
+        string unit,
+        string ingredientName)
+    {
+        var recipeService = new RecipeService(dbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        return recipeService.CreateRecipeAsync(
+            new Recipe
+            {
+                Title = title,
+                Servings = 4,
+                Ingredients =
+                [
+                    new Ingredient
+                    {
+                        OrderIndex = 1,
+                        Quantity = quantity,
+                        Unit = unit,
+                        Name = ingredientName,
+                        RawText = $"{quantity} {unit} {ingredientName}"
+                    }
+                ]
+            },
+            []);
+    }
+
+    private static async Task<byte[]> CreateLegacyZipBytesAsync(string manifestJson, string dataJson)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var mEntry = archive.CreateEntry("manifest.json");
+            await using (var s = mEntry.Open())
+                await s.WriteAsync(Encoding.UTF8.GetBytes(manifestJson));
+
+            var dEntry = archive.CreateEntry("data.json");
+            await using (var s = dEntry.Open())
+                await s.WriteAsync(Encoding.UTF8.GetBytes(dataJson));
+        }
+
+        return ms.ToArray();
     }
 
     [Fact]
@@ -207,7 +260,7 @@ public class ZipBackupServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportAndRestore_I3_24_ShouldPreserveShoppingListCommentAndQuantityMax_AndRestoreLegacyBackupWithoutComment()
+    public async Task ExportAndRestore_I3_24_ShouldExcludeShoppingListFromExport_PreserveCurrentShoppingList_AndIgnoreLegacyShoppingItems()
     {
         await using (var sourceDb = _sourceDbFactory.CreateDbContext())
         {
@@ -239,6 +292,27 @@ public class ZipBackupServiceTests : IDisposable
         var exporter = CreateBackupService(_sourceDbFactory, "source");
         var zipBytes = await exporter.CreateBackupArchiveAsync();
 
+        // Export must be read-only and exclude shopping list items
+        await using (var sourceDbCheck = _sourceDbFactory.CreateDbContext())
+        {
+            sourceDbCheck.ShoppingListItems.Count().Should().Be(2);
+        }
+
+        await using (var targetDbSeed = _targetDbFactory.CreateDbContext())
+        {
+            targetDbSeed.ShoppingListItems.Add(new ShoppingListItem
+            {
+                Name = "smör",
+                Quantity = 500m,
+                Unit = "g",
+                Comment = "normalsaltat",
+                RawText = "500 g smör",
+                SortOrder = 7,
+                IsChecked = false
+            });
+            await targetDbSeed.SaveChangesAsync();
+        }
+
         var restorer = CreateBackupService(_targetDbFactory, "target");
         using (var zipStream = new MemoryStream(zipBytes))
         {
@@ -249,20 +323,15 @@ public class ZipBackupServiceTests : IDisposable
         await using (var targetDb = _targetDbFactory.CreateDbContext())
         {
             var items = targetDb.ShoppingListItems.OrderBy(x => x.SortOrder).ToList();
-            items.Should().HaveCount(2);
-
-            items[0].Name.Should().Be("grädde");
-            items[0].Quantity.Should().Be(3m);
-            items[0].Comment.Should().Be("Extra vispad grädde till garnering, mängd ej angiven");
-
-            items[1].Name.Should().Be("spiskummin");
-            items[1].Quantity.Should().Be(2m);
-            items[1].QuantityMax.Should().Be(4m);
-            items[1].Comment.Should().Be("malen");
-            items[1].RawText.Should().Be("2–4 tsk spiskummin");
+            items.Should().ContainSingle();
+            items[0].Name.Should().Be("smör");
+            items[0].Quantity.Should().Be(500m);
+            items[0].Comment.Should().Be("normalsaltat");
+            items[0].SortOrder.Should().Be(7);
         }
 
-        // Also verify that an older backup archive without "comment" or "quantityMax" on shoppingListItems restores cleanly
+        // Also verify that an older legacy backup archive without "comment" or "quantityMax" on shoppingListItems
+        // is accepted cleanly while ignoring the archived shopping items
         using var legacyZipMs = new MemoryStream();
         using (var archive = new ZipArchive(legacyZipMs, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -314,15 +383,14 @@ public class ZipBackupServiceTests : IDisposable
         {
             var legacyItems = targetDbAfterLegacy.ShoppingListItems.ToList();
             legacyItems.Should().ContainSingle();
-            legacyItems[0].Name.Should().Be("mjölk");
-            legacyItems[0].Quantity.Should().Be(2m);
-            legacyItems[0].QuantityMax.Should().BeNull();
-            legacyItems[0].Comment.Should().BeNull();
+            legacyItems[0].Name.Should().Be("smör");
+            legacyItems[0].Quantity.Should().Be(500m);
+            legacyItems[0].Comment.Should().Be("normalsaltat");
         }
     }
 
     [Fact]
-    public async Task RestoreFromArchiveAsync_WhenSuccessful_ShouldClearDeletedItemHistoryAndIncrementOrderingVersion()
+    public async Task RestoreFromArchiveAsync_WhenSuccessful_ShouldPreserveDeletedItemHistoryAndOrderingVersion_AndIncrementSourceRestoreGeneration()
     {
         var sourceShopping = new ShoppingListService(_sourceDbFactory, new ShoppingListAggregator(new ServingCalculator()), new SwedishIngredientParser());
         await sourceShopping.AddManualItemAsync("2 dl mjölk");
@@ -335,16 +403,18 @@ public class ZipBackupServiceTests : IDisposable
         targetNotifier.RecordDeletedItem(99);
         var initialOrderingVersion = targetNotifier.OrderingVersion;
         var initialVersion = targetNotifier.Version;
+        var initialSourceGen = targetNotifier.SourceRestoreGeneration;
 
         var restorer = CreateBackupService(_targetDbFactory, "target", shoppingListNotifier: targetNotifier);
         using var zipStream = new MemoryStream(zipBytes);
         var result = await restorer.RestoreFromArchiveAsync(zipStream, replaceExisting: true);
 
         result.Success.Should().BeTrue();
-        targetNotifier.WasItemDeleted(42).Should().BeFalse();
-        targetNotifier.WasItemDeleted(99).Should().BeFalse();
-        targetNotifier.OrderingVersion.Should().Be(initialOrderingVersion + 1);
-        targetNotifier.Version.Should().Be(initialVersion + 1);
+        targetNotifier.WasItemDeleted(42).Should().BeTrue();
+        targetNotifier.WasItemDeleted(99).Should().BeTrue();
+        targetNotifier.OrderingVersion.Should().Be(initialOrderingVersion);
+        targetNotifier.Version.Should().Be(initialVersion);
+        targetNotifier.SourceRestoreGeneration.Should().Be(initialSourceGen + 1);
     }
 
     [Fact]
@@ -361,6 +431,7 @@ public class ZipBackupServiceTests : IDisposable
         targetNotifier.RecordDeletedItem(99);
         var initialOrderingVersion = targetNotifier.OrderingVersion;
         var initialVersion = targetNotifier.Version;
+        var initialSourceGen = targetNotifier.SourceRestoreGeneration;
 
         var restorer = CreateBackupService(_targetDbFactory, "target", shoppingListNotifier: targetNotifier);
         restorer.BeforeCommitTestHook = () => throw new InvalidOperationException("Simulated commit failure");
@@ -373,6 +444,7 @@ public class ZipBackupServiceTests : IDisposable
         targetNotifier.WasItemDeleted(99).Should().BeTrue();
         targetNotifier.OrderingVersion.Should().Be(initialOrderingVersion);
         targetNotifier.Version.Should().Be(initialVersion);
+        targetNotifier.SourceRestoreGeneration.Should().Be(initialSourceGen);
     }
 
     [Fact]
@@ -1480,6 +1552,517 @@ public class ZipBackupServiceTests : IDisposable
         members.Single(m => m.Name == "Lisa").ColorKey.Should().Be("dusty-blue");
         members.Single(m => m.Name == "Olle").ColorKey.Should().Be("terracotta");
         members.All(m => FamilyMemberColorPalette.IsValidKey(m.ColorKey)).Should().BeTrue();
+    }
+
+    private static WeeklyMenuService CreateWeeklyMenuService(TestDbContextFactory dbFactory)
+    {
+        var pantryMatcher = new PantryIngredientMatcher();
+        var generator = new WeeklyMenuGenerator(new SeededRandomProvider(42), pantryMatcher);
+        return new WeeklyMenuService(dbFactory, generator, pantryMatcher, NullLogger<WeeklyMenuService>.Instance);
+    }
+
+    [Fact]
+    public async Task Export_BACKUP2B_ShouldSetShoppingListItemCountZero_ExcludeShoppingItemsAndContributions_AndNotModifyDb()
+    {
+        var catService = new CategoryService(_sourceDbFactory, NullLogger<CategoryService>.Instance);
+        var cat = await catService.CreateCategoryAsync(new Category { Name = "Middag", ColorHex = "#e07a5f" });
+
+        var recipeService = new RecipeService(_sourceDbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        var recipe = await recipeService.CreateRecipeAsync(
+            new Recipe
+            {
+                Title = "Pannkakor",
+                Servings = 4,
+                Ingredients = [new Ingredient { OrderIndex = 1, Quantity = 6m, Unit = "dl", Name = "mjölk", RawText = "6 dl mjölk" }]
+            },
+            [cat.Id]);
+
+        var weekDate = new DateOnly(2026, 11, 2);
+        var weeklyMenuService = CreateWeeklyMenuService(_sourceDbFactory);
+        var menu = await weeklyMenuService.GetOrCreateWeekMenuAsync(weekDate);
+        menu.Days[0].RecipeId = recipe.Id;
+        menu.Days[0].Servings = 4;
+        await weeklyMenuService.ConfirmMenuAsync(menu);
+
+        var shoppingService = new ShoppingListService(_sourceDbFactory, new ShoppingListAggregator(new ServingCalculator()), new SwedishIngredientParser());
+        var preview = await shoppingService.BuildWeeklyMenuPreviewAsync(weekDate);
+        await shoppingService.ConfirmWeeklyMenuAdditionsAsync(weekDate, preview.PreviewStamp, [preview.Items[0].PreviewItemKey]);
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        // Source DB must remain completely unmodified
+        await using (var sourceDb = _sourceDbFactory.CreateDbContext())
+        {
+            (await sourceDb.ShoppingListItems.CountAsync()).Should().Be(1);
+            (await sourceDb.WeeklyMenuShoppingContributions.CountAsync()).Should().Be(1);
+        }
+
+        // Verify ZIP manifest.json and data.json
+        using var zipMs = new MemoryStream(zipBytes);
+        using var archive = new ZipArchive(zipMs, ZipArchiveMode.Read);
+
+        var manifestEntry = archive.GetEntry("manifest.json")!;
+        await using (var ms = manifestEntry.Open())
+        {
+            var manifest = await JsonSerializer.DeserializeAsync<BackupManifest>(ms, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            manifest.Should().NotBeNull();
+            manifest!.FormatVersion.Should().Be(1);
+            manifest.Application.Should().Be(BackupManifest.CanonicalApplicationName);
+            manifest.ShoppingListItemCount.Should().Be(0);
+            manifest.RecipeCount.Should().Be(1);
+            manifest.WeeklyMenuCount.Should().Be(1);
+        }
+
+        var dataEntry = archive.GetEntry("data.json")!;
+        await using (var ds = dataEntry.Open())
+        using (var doc = await JsonDocument.ParseAsync(ds))
+        {
+            var root = doc.RootElement;
+            root.GetProperty("shoppingListItems").GetArrayLength().Should().Be(0);
+            root.GetProperty("recipes").GetArrayLength().Should().Be(1);
+            var menusJson = root.GetProperty("weeklyMenus");
+            menusJson.GetArrayLength().Should().Be(1);
+            menusJson[0].GetProperty("shoppingContributions").GetArrayLength().Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task Restore_BACKUP2B_ReplaceExisting_ShouldPreservePopulatedAndEmptyShoppingLists_DetachRecipeId_AndPreventAliasing()
+    {
+        // Source has a different recipe that will get Id = 1 when restored
+        var sourceRecipeSvc = new RecipeService(_sourceDbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        await sourceRecipeSvc.CreateRecipeAsync(
+            new Recipe { Title = "Nytt Bakat Bröd", Servings = 4 },
+            []);
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        // Target has a recipe with Id = 1 and populated shopping items (including one linked to RecipeId = 1)
+        var targetRecipeSvc = new RecipeService(_targetDbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        var originalTargetRecipe = await targetRecipeSvc.CreateRecipeAsync(
+            new Recipe { Title = "Gammal Soppa", Servings = 2 },
+            []);
+
+        var createdAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        int linkedId;
+        int checkedId;
+        await using (var targetDb = _targetDbFactory.CreateDbContext())
+        {
+            var linked = new ShoppingListItem
+            {
+                RecipeId = originalTargetRecipe.Id,
+                Name = "morötter",
+                RawText = "2–3 st morötter",
+                Quantity = 2m,
+                QuantityMax = 3m,
+                Unit = "st",
+                Comment = "ekologiska",
+                Department = "Frukt & grönt",
+                IsChecked = false,
+                SortOrder = 5,
+                CreatedAt = createdAt
+            };
+            var checkedItem = new ShoppingListItem
+            {
+                RecipeId = null,
+                Name = "salt",
+                RawText = "salt",
+                Quantity = null,
+                Unit = null,
+                IsChecked = true,
+                SortOrder = 10,
+                CreatedAt = createdAt.AddMinutes(5)
+            };
+            targetDb.ShoppingListItems.AddRange(linked, checkedItem);
+            await targetDb.SaveChangesAsync();
+            linkedId = linked.Id;
+            checkedId = checkedItem.Id;
+        }
+
+        var restorer = CreateBackupService(_targetDbFactory, "target");
+        using var zipStream = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(zipStream, replaceExisting: true);
+        result.Success.Should().BeTrue();
+
+        await using (var targetDbAfter = _targetDbFactory.CreateDbContext())
+        {
+            var restoredRecipe = await targetDbAfter.Recipes.SingleAsync();
+            restoredRecipe.Title.Should().Be("Nytt Bakat Bröd");
+
+            var items = await targetDbAfter.ShoppingListItems.OrderBy(x => x.SortOrder).ToListAsync();
+            items.Should().HaveCount(2);
+
+            var preservedLinked = items.Single(x => x.Id == linkedId);
+            preservedLinked.RecipeId.Should().BeNull("obsolete RecipeId must be detached so it cannot alias the new restored recipe");
+            preservedLinked.Name.Should().Be("morötter");
+            preservedLinked.RawText.Should().Be("2–3 st morötter");
+            preservedLinked.Quantity.Should().Be(2m);
+            preservedLinked.QuantityMax.Should().Be(3m);
+            preservedLinked.Unit.Should().Be("st");
+            preservedLinked.Comment.Should().Be("ekologiska");
+            preservedLinked.Department.Should().Be("Frukt & grönt");
+            preservedLinked.IsChecked.Should().BeFalse();
+            preservedLinked.SortOrder.Should().Be(5);
+            preservedLinked.CreatedAt.Should().Be(createdAt);
+
+            var preservedChecked = items.Single(x => x.Id == checkedId);
+            preservedChecked.IsChecked.Should().BeTrue();
+            preservedChecked.SortOrder.Should().Be(10);
+            preservedChecked.CreatedAt.Should().Be(createdAt.AddMinutes(5));
+        }
+
+        // Also verify: restoring a legacy archive containing shoppingListItems into an EMPTY shopping list leaves it empty
+        using var emptyTargetDbFactory = new TestDbContextFactory();
+        await using (var initDb = emptyTargetDbFactory.CreateDbContext())
+        {
+            await DbInitializer.InitializeAsync(initDb, NullLogger.Instance);
+        }
+
+        var legacyBytes = await CreateLegacyZipBytesAsync(
+            """{"formatVersion":1,"application":"Phew","shoppingListItemCount":1}""",
+            """{"categories":[],"recipes":[],"shoppingListItems":[{"rawText":"1 l mjölk","name":"mjölk","sortOrder":1}]}""");
+
+        using var legacyMs = new MemoryStream(legacyBytes);
+        var emptyRestorer = CreateBackupService(emptyTargetDbFactory, "target");
+        var emptyResult = await emptyRestorer.RestoreFromArchiveAsync(legacyMs, replaceExisting: true);
+        emptyResult.Success.Should().BeTrue();
+
+        await using var emptyDbAfter = emptyTargetDbFactory.CreateDbContext();
+        (await emptyDbAfter.ShoppingListItems.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Restore_BACKUP2B_NonReplacement_ShouldPreserveShoppingItemsValidRecipeIdsAndExistingMenuContributions()
+    {
+        var week1 = new DateOnly(2026, 11, 2);
+        var week2 = new DateOnly(2026, 11, 9);
+
+        // Target has Recipe A, Week 1 with contribution, and shopping item linked to Recipe A
+        var targetRecipe = await CreateSingleIngredientRecipeAsync(_targetDbFactory, "Befintligt Recept", 2m, "dl", "grädde");
+        var targetMenuSvc = CreateWeeklyMenuService(_targetDbFactory);
+        var targetMenu = await targetMenuSvc.GetOrCreateWeekMenuAsync(week1);
+        targetMenu.Days[0].RecipeId = targetRecipe.Id;
+        targetMenu.Days[0].Servings = 4;
+        await targetMenuSvc.ConfirmMenuAsync(targetMenu);
+
+        var targetShoppingSvc = CreateShoppingListService(_targetDbFactory);
+        var preview = await targetShoppingSvc.BuildWeeklyMenuPreviewAsync(week1);
+        await targetShoppingSvc.ConfirmWeeklyMenuAdditionsAsync(week1, preview.PreviewStamp, [preview.Items[0].PreviewItemKey]);
+
+        await targetShoppingSvc.AddRecipeIngredientsAsync(targetRecipe.Id);
+
+        // Legacy archive has Week 1 (should be skipped) + Week 2 (should be added without contributions) + shoppingListItems (ignored)
+        var legacyBytes = await CreateLegacyZipBytesAsync(
+            """{"formatVersion":1,"application":"Phew","recipeCount":1,"weeklyMenuCount":2,"shoppingListItemCount":1}""",
+            $$"""
+                {
+                  "categories": [],
+                  "recipes": [{"id":99,"title":"Arkivrecept","servings":4,"servingsUnit":"portioner","ingredients":[]}],
+                  "shoppingListItems": [{"rawText":"99 st äpple","name":"äpple","sortOrder":1}],
+                  "weeklyMenus": [
+                    {
+                      "weekStartDate": "{{week1:yyyy-MM-dd}}",
+                      "isoYear": 2026,
+                      "isoWeek": 45,
+                      "status": 1,
+                      "days": [{"dayIndex":0,"date":"{{week1:yyyy-MM-dd}}","recipeTitle":"Arkivrecept","servings":4}],
+                      "shoppingContributions": [{"dayIndex":0,"recipeTitle":"Arkivrecept","contributionKey":"test","targetServings":4}]
+                    },
+                    {
+                      "weekStartDate": "{{week2:yyyy-MM-dd}}",
+                      "isoYear": 2026,
+                      "isoWeek": 46,
+                      "status": 1,
+                      "days": [{"dayIndex":0,"date":"{{week2:yyyy-MM-dd}}","recipeTitle":"Arkivrecept","servings":4}],
+                      "shoppingContributions": [{"dayIndex":0,"recipeTitle":"Arkivrecept","contributionKey":"test2","targetServings":4}]
+                    }
+                  ]
+                }
+                """);
+
+        using var ms = new MemoryStream(legacyBytes);
+        var restorer = CreateBackupService(_targetDbFactory, "target");
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: false);
+        result.Success.Should().BeTrue();
+
+        await using var targetDb = _targetDbFactory.CreateDbContext();
+        var shoppingItems = await targetDb.ShoppingListItems.ToListAsync();
+        shoppingItems.Should().ContainSingle(x => x.Name == "grädde" && x.RecipeId == targetRecipe.Id);
+        shoppingItems.Should().NotContain(x => x.Name == "äpple");
+
+        var week1Db = await targetDb.WeeklyMenus.Include(m => m.ShoppingContributions).SingleAsync(m => m.WeekStartDate == week1);
+        week1Db.ShoppingContributions.Should().ContainSingle();
+
+        var week2Db = await targetDb.WeeklyMenus.Include(m => m.ShoppingContributions).SingleAsync(m => m.WeekStartDate == week2);
+        week2Db.ShoppingContributions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Restore_BACKUP2B_WhenCommitFails_ShouldPreserveShoppingItemsRecipeIdsAndContributions()
+    {
+        var recipe = await CreateSingleIngredientRecipeAsync(_targetDbFactory, "Gulasch", 500m, "g", "nötkött");
+
+        var week = new DateOnly(2026, 11, 2);
+        var menuSvc = CreateWeeklyMenuService(_targetDbFactory);
+        var menu = await menuSvc.GetOrCreateWeekMenuAsync(week);
+        menu.Days[0].RecipeId = recipe.Id;
+        menu.Days[0].Servings = 4;
+        await menuSvc.ConfirmMenuAsync(menu);
+
+        var shoppingSvc = CreateShoppingListService(_targetDbFactory);
+        var preview = await shoppingSvc.BuildWeeklyMenuPreviewAsync(week);
+        await shoppingSvc.ConfirmWeeklyMenuAdditionsAsync(week, preview.PreviewStamp, [preview.Items[0].PreviewItemKey]);
+        await shoppingSvc.AddRecipeIngredientsAsync(recipe.Id);
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var shoppingNotifier = new ShoppingListNotifier();
+        var todoNotifier = new TodoNotifier();
+        var restorer = CreateBackupService(_targetDbFactory, "target", shoppingListNotifier: shoppingNotifier, todoNotifier: todoNotifier);
+        restorer.BeforeCommitTestHook = () => throw new IOException("Simulerat fel före commit");
+
+        using var ms = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+        result.Success.Should().BeFalse();
+
+        shoppingNotifier.SourceRestoreGeneration.Should().Be(0);
+        todoNotifier.RestoreGeneration.Should().Be(0);
+
+        await using var targetDb = _targetDbFactory.CreateDbContext();
+        var item = await targetDb.ShoppingListItems.SingleAsync();
+        item.RecipeId.Should().Be(recipe.Id);
+        (await targetDb.WeeklyMenuShoppingContributions.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Restore_BACKUP2B_UndoAndStaleReferences_ShouldPreserveManualUndo_DetachObsoleteRecipeId_AndRejectStaleImports()
+    {
+        var targetNotifier = new ShoppingListNotifier();
+        var oldRecipe = await CreateSingleIngredientRecipeAsync(_targetDbFactory, "Gammalt Recept", 1m, "st", "lök");
+        var shoppingSvc = CreateShoppingListService(_targetDbFactory, targetNotifier);
+
+        var manualItem = await shoppingSvc.AddManualItemAsync("1 l mjölk");
+        await shoppingSvc.AddRecipeIngredientsAsync(oldRecipe.Id);
+        var items = await shoppingSvc.GetItemsAsync();
+        var recipeLinkedItem = items.Single(x => x.Name == "lök");
+        recipeLinkedItem.RecipeId.Should().Be(oldRecipe.Id);
+
+        // Capture Undo snapshots (like Blazor session does) and delete both items
+        var manualSnapshot = new ShoppingListItem
+        {
+            Id = manualItem.Id,
+            Name = manualItem.Name,
+            RawText = manualItem.RawText,
+            Quantity = manualItem.Quantity,
+            Unit = manualItem.Unit,
+            SortOrder = manualItem.SortOrder,
+            CreatedAt = manualItem.CreatedAt
+        };
+        var recipeSnapshot = new ShoppingListItem
+        {
+            Id = recipeLinkedItem.Id,
+            RecipeId = recipeLinkedItem.RecipeId,
+            Name = recipeLinkedItem.Name,
+            RawText = recipeLinkedItem.RawText,
+            Quantity = recipeLinkedItem.Quantity,
+            Unit = recipeLinkedItem.Unit,
+            SortOrder = recipeLinkedItem.SortOrder,
+            CreatedAt = recipeLinkedItem.CreatedAt
+        };
+
+        (await shoppingSvc.DeleteItemAsync(manualItem.Id)).Should().BeTrue();
+        (await shoppingSvc.DeleteItemAsync(recipeLinkedItem.Id)).Should().BeTrue();
+
+        // Open previews BEFORE restore
+        var preRestoreRecipePreview = await shoppingSvc.BuildRecipeShoppingPreviewAsync(oldRecipe.Id);
+        preRestoreRecipePreview.Should().NotBeNull();
+        var preRestoreGen = shoppingSvc.CurrentSourceRestoreGeneration;
+
+        // Source backup has a DIFFERENT recipe that will reuse Id = 1
+        await CreateSingleIngredientRecipeAsync(_sourceDbFactory, "Helt Annat Recept", 500m, "g", "choklad");
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var restorer = CreateBackupService(_targetDbFactory, "target", shoppingListNotifier: targetNotifier);
+        using var ms = new MemoryStream(zipBytes);
+        var restoreResult = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+        restoreResult.Success.Should().BeTrue();
+
+        // 1. Manual Undo still works
+        (await shoppingSvc.RestoreDeletedItemAsync(manualSnapshot)).Should().BeTrue();
+
+        // 2. Recipe-linked Undo restores the item, but detaches obsolete RecipeId (does NOT alias reused Id = 1)
+        (await shoppingSvc.RestoreDeletedItemAsync(recipeSnapshot)).Should().BeTrue();
+        var afterUndoItems = await shoppingSvc.GetItemsAsync();
+        afterUndoItems.Single(x => x.Name == "mjölk").RecipeId.Should().BeNull();
+        afterUndoItems.Single(x => x.Name == "lök").RecipeId.Should().BeNull();
+
+        // 2b. Stale session snapshot without authoritative deleted-item generation (e.g., after restart) must also detach RecipeId
+        var freshNotifierService = CreateShoppingListService(_targetDbFactory, new ShoppingListNotifier());
+        var staleCrossSessionSnapshot = new ShoppingListItem
+        {
+            Id = recipeLinkedItem.Id + 100,
+            RecipeId = oldRecipe.Id,
+            Name = "vitlök",
+            RawText = "1 st vitlök",
+            Quantity = 1m,
+            Unit = "st",
+            SortOrder = 99
+        };
+        (await freshNotifierService.RestoreDeletedItemAsync(staleCrossSessionSnapshot)).Should().BeTrue();
+        (await freshNotifierService.GetItemsAsync()).Single(x => x.Name == "vitlök").RecipeId.Should().BeNull();
+
+        // 3. Stale recipe preview confirmation cannot succeed (RecipeNotFound if ID was not reused, Conflict if reused)
+        var staleConfirm = await shoppingSvc.ConfirmRecipeShoppingAdditionsAsync(
+            oldRecipe.Id,
+            preRestoreRecipePreview!.TargetServings,
+            preRestoreRecipePreview.PreviewStamp,
+            [preRestoreRecipePreview.Items[0].PreviewItemKey]);
+        staleConfirm.Status.Should().BeOneOf(RecipeShoppingConfirmStatus.Conflict, RecipeShoppingConfirmStatus.RecipeNotFound);
+
+        // Also verify Conflict when a restored recipe has the target ID (reused-ID scenario)
+        var targetRecipeSvc = new RecipeService(_targetDbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        var restoredRecipes = await targetRecipeSvc.GetRecipesAsync();
+        var reusedIdConfirm = await shoppingSvc.ConfirmRecipeShoppingAdditionsAsync(
+            restoredRecipes[0].Id,
+            preRestoreRecipePreview.TargetServings,
+            preRestoreRecipePreview.PreviewStamp,
+            [preRestoreRecipePreview.Items[0].PreviewItemKey]);
+        reusedIdConfirm.Status.Should().Be(RecipeShoppingConfirmStatus.Conflict);
+
+        // 4. Stale direct AddRecipeIngredientsAsync with pre-restore generation throws
+        var act = () => shoppingSvc.AddRecipeIngredientsAsync(oldRecipe.Id, 4, preRestoreGen);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task Restore_BACKUP2B_ConcurrencyAndNotifications_ShouldCoordinateLocks_ReleaseOnCancel_AndIsolateSubscriberErrors()
+    {
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var shoppingNotifier = new ShoppingListNotifier();
+        var todoNotifier = new TodoNotifier();
+        var healthySubscriberCalled = false;
+        todoNotifier.OnChanged += _ => throw new InvalidOperationException("Simulerat prenumerantfel");
+        todoNotifier.OnChanged += _ => healthySubscriberCalled = true;
+
+        var restorer = CreateBackupService(_targetDbFactory, "target", shoppingListNotifier: shoppingNotifier, todoNotifier: todoNotifier);
+
+        // Hold ShoppingListService.WriteLock via BeforeRecipeShoppingCommitTestHook, cancel restore, and verify locks are released
+        var recipe = await CreateSingleIngredientRecipeAsync(_targetDbFactory, "Snabbpasta", 400m, "g", "pasta");
+
+        var shoppingSvc = CreateShoppingListService(_targetDbFactory, shoppingNotifier);
+        var preview = await shoppingSvc.BuildRecipeShoppingPreviewAsync(recipe.Id);
+        var lockEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        shoppingSvc.BeforeRecipeShoppingCommitTestHook = () =>
+        {
+            lockEntered.TrySetResult();
+            releaseLock.Task.GetAwaiter().GetResult();
+        };
+
+        var confirmTask = Task.Run(() => shoppingSvc.ConfirmRecipeShoppingAdditionsAsync(
+            recipe.Id,
+            preview!.TargetServings,
+            preview.PreviewStamp,
+            [preview.Items[0].PreviewItemKey]));
+
+        await lockEntered.Task;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        using var cancelMs = new MemoryStream(zipBytes);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => restorer.RestoreFromArchiveAsync(cancelMs, replaceExisting: true, cts.Token));
+
+        releaseLock.TrySetResult();
+        await confirmTask;
+
+        // Both ShoppingListService and TodoService locks must be free after cancelled restore
+        await shoppingSvc.AddManualItemAsync("1 st banan");
+        var todoSvc = new TodoService(_targetDbFactory, new TodoNotifier());
+        await todoSvc.GetAllListsAsync();
+
+        // Test subscriber exception isolation after successful commit
+        using var okMs = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(okMs, replaceExisting: true);
+        result.Success.Should().BeTrue();
+        healthySubscriberCalled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WeeklyMenuImport_BACKUP2B_AfterRestore_ShouldEvaluateCurrentListOverlap_NotMutateOnPreview_AndFollowAggregation()
+    {
+        var week = new DateOnly(2026, 11, 2);
+        var sourceRecipeSvc = new RecipeService(_sourceDbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+        var recipe = await sourceRecipeSvc.CreateRecipeAsync(
+            new Recipe
+            {
+                Title = "Pannkakor",
+                Servings = 4,
+                Ingredients =
+                [
+                    new Ingredient { OrderIndex = 1, Quantity = 2m, Unit = "l", Name = "mjölk", RawText = "2 l mjölk" },
+                    new Ingredient { OrderIndex = 2, Quantity = 500m, Unit = "g", Name = "vetemjöl", RawText = "500 g vetemjöl" },
+                    new Ingredient { OrderIndex = 3, Quantity = null, Unit = null, Name = "peppar", RawText = "peppar" }
+                ]
+            },
+            []);
+
+        var sourceMenuSvc = CreateWeeklyMenuService(_sourceDbFactory);
+        var menu = await sourceMenuSvc.GetOrCreateWeekMenuAsync(week);
+        menu.Days[0].RecipeId = recipe.Id;
+        menu.Days[0].Servings = 4;
+        await sourceMenuSvc.ConfirmMenuAsync(menu);
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        // Target already has 2 l mjölk (unchecked) and 500 g vetemjöl (checked)
+        await using (var targetDb = _targetDbFactory.CreateDbContext())
+        {
+            targetDb.ShoppingListItems.AddRange(
+                new ShoppingListItem { Name = "mjölk", Quantity = 2m, Unit = "l", RawText = "2 l mjölk", IsChecked = false, SortOrder = 1 },
+                new ShoppingListItem { Name = "vetemjöl", Quantity = 500m, Unit = "g", RawText = "500 g vetemjöl", IsChecked = true, SortOrder = 2 });
+            await targetDb.SaveChangesAsync();
+        }
+
+        var restorer = CreateBackupService(_targetDbFactory, "target");
+        using var ms = new MemoryStream(zipBytes);
+        var restoreResult = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+        restoreResult.Success.Should().BeTrue();
+
+        var targetShoppingSvc = new ShoppingListService(_targetDbFactory, new ShoppingListAggregator(new ServingCalculator()), new SwedishIngredientParser());
+        var preview = await targetShoppingSvc.BuildWeeklyMenuPreviewAsync(week);
+
+        // Opening preview must NOT mutate quantities
+        var itemsAfterPreview = await targetShoppingSvc.GetItemsAsync();
+        itemsAfterPreview.Single(x => x.Name == "mjölk").Quantity.Should().Be(2m);
+        itemsAfterPreview.Single(x => x.Name == "vetemjöl").IsChecked.Should().BeTrue();
+
+        // Overlap detection accurately identifies current items and does not suppress ingredients
+        preview.AlreadyAddedCount.Should().Be(0);
+        preview.NewItemsCount.Should().Be(3);
+        var milkRow = preview.Items.Single(x => x.Item.Name == "mjölk");
+        milkRow.ExistingInUncheckedText.Should().NotBeNullOrWhiteSpace();
+        var flourRow = preview.Items.Single(x => x.Item.Name == "vetemjöl");
+        flourRow.ExistingInCheckedText.Should().NotBeNullOrWhiteSpace();
+
+        // Explicit user confirmation aggregates unchecked quantified item and leaves checked item untouched
+        var confirmResult = await targetShoppingSvc.ConfirmWeeklyMenuAdditionsAsync(
+            week,
+            preview.PreviewStamp,
+            preview.Items.Select(x => x.PreviewItemKey).ToList());
+        confirmResult.Status.Should().Be(WeeklyMenuConfirmStatus.Success);
+
+        var finalItems = await targetShoppingSvc.GetItemsAsync();
+        finalItems.Single(x => x.Name == "mjölk" && !x.IsChecked).Quantity.Should().Be(4m);
+        finalItems.Single(x => x.Name == "vetemjöl" && x.IsChecked).Quantity.Should().Be(500m);
+        finalItems.Should().Contain(x => x.Name == "peppar" && !x.IsChecked);
     }
 
     public void Dispose()

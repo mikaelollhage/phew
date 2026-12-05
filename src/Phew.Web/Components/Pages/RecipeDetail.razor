@@ -279,6 +279,7 @@ else
 
     private Recipe? recipe;
     private int? loadedRecipeId;
+    private long loadedSourceRestoreGeneration;
     private int? acknowledgedBannerRecipeId;
     private int currentServings = 4;
     private HashSet<int> checkedIngredients = new();
@@ -344,6 +345,7 @@ else
     private async Task LoadRecipe()
     {
         isLoading = true;
+        loadedSourceRestoreGeneration = ShoppingListService.CurrentSourceRestoreGeneration;
         recipe = await RecipeService.GetRecipeByIdAsync(Id);
         if (recipe != null)
         {
@@ -414,12 +416,20 @@ else
         if (recipe == null) return;
         try
         {
-            var count = await ShoppingListService.AddRecipeIngredientsAsync(recipe.Id, currentServings);
+            var count = await ShoppingListService.AddRecipeIngredientsAsync(
+                recipe.Id,
+                currentServings,
+                loadedSourceRestoreGeneration);
             if (actionFeedback.IsSuccess)
             {
                 actionFeedback.Clear();
             }
             shoppingFeedback.ShowSuccess($"{count} ingredienser lades till i inköpslistan.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Logger.LogWarning(ex, "Receptimport avbröts eftersom receptunderlaget ändrats efter backup-återställning.");
+            shoppingFeedback.ShowWarning("Receptunderlaget har ändrats efter en återställning av säkerhetskopia. Ladda om sidan och försök igen.");
         }
         catch (Exception ex)
         {

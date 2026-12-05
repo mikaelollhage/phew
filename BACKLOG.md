@@ -483,7 +483,46 @@ Långsiktig princip: PHEW! ska knyta ihop information mellan befintliga moduler 
 
 ---
 
+## Säkerhetskopiering & Offline-förberedelse (`BACKUP-2` / `OFFLINE-1`)
+
+### BACKUP-2A --- Long-lived Family Data Architecture Review
+
+-   [x] Genomförd skrivskyddat av Neon med utlåtande: **GO — straightforward implementation.**
+-   Ägargodkänt **Alternativ A** och styrande princip: *Bevara långlivad familjeinformation utan att återställa tillfällig operativ information till ett gammalt läge.*
+-   Ingen databasmigrering krävs (`formatVersion: 1` bevaras).
+-   Kompletterande integritetskrav identifierade och inarbetade i `BACKUP-2B`: transaktionell `RecipeId`-frikoppling, global skrivlåskoordinering (`TodoService.WriteLock -> ShoppingListService.WriteLock`), `"Ångra"`- och förhandsgranskningsskydd mot återanvända recept-ID:n, notifieringsisolering samt oförändrade tekniska server-/volymbackuper.
+
+### BACKUP-2B --- Long-lived Family Data Implementation
+
+-   [x] Implementerad och verifierad lokalt (`ShoppingListNotifier.cs`, `TodoNotifier.cs`, `ShoppingListService.cs`, `ZipBackupService.cs`, `BackupPlaceholder.razor`, `RecipeDetail.razor`, `ZipBackupServiceTests.cs`, `WeeklyMenuShoppingServiceTests.cs`, `ContextualFeedbackComponentTests.cs`, `BACKLOG.md`, `ARCHITECTURE.md`, `DESIGN.md`). Förenklad via `BACKUP-2B.1` efter `BACKUP-2C` (`SIMPLIFICATION RECOMMENDED`): oanvänd `OnSourceRestored`/`PublishSourceRestored`/`NotifySourceRestored` samt `CapturedSourceRestoreGeneration` borttagna, `"Ångra"`-valideringen använder auktoritativ låsregistrerad raderingsgeneration och frikopplar osäkra/föråldrade `RecipeId`, samt tydlig svensk varning i `RecipeDetail.razor`. Fysisk enhetsverifiering av ägaren återstår.
+-   **Godkänd backup-policy:**
+    -   Nya applikationsnivå-ZIP-backuper exkluderar inköpslistan (`ShoppingListItemCount = 0`, tom `shoppingListItems`) och `WeeklyMenuShoppingContributions` (tom `shoppingContributions`) utan att ändra databasen vid export.
+    -   ZIP-återställning (`replaceExisting: true` och `false`) bevarar alltid aktuell inköpslista (ID:n, mängder, enheter, kommentarer, avdelningar, kryssstatus, ordning och tidsstämplar) och ignorerar eventuella arkiverade inköpsvaror och bidrag i äldre ZIP-filer.
+    -   Ersättningsåterställning frikopplar `ShoppingListItems.RecipeId` transaktionellt före receptradering så bevarade varor aldrig kan kopplas till orelaterade återställda recept.
+    -   Återställda veckomenyer bevarar hela måltidsplanen men startar utan historisk bidragsstatus; efterföljande inköpsförhandsgranskning utvärderar den faktiska aktuella inköpslistan utan att rekonstruera bidragshistorik.
+    -   Global låsordning `TodoService.WriteLock -> ShoppingListService.WriteLock`; `SourceRestoreGeneration` skyddar `"Ångra"`-snapshots och recept-/veckomenyförhandsgranskningar utan att stega `OrderingVersion` eller rensa manuell `"Ångra"`-historik.
+    -   Tekniska full-databas- och volymbackuper (`deploy.ps1` / `rollback.ps1`) är helt oförändrade.
+-   **Kända begränsningar & kvarstående risker:**
+    -   Efter ZIP-återställning saknas historisk bidragsspårning för veckomenyer, vilket innebär att ingredienser som redan finns på inköpslistan är markerade som valda som standard (`IsSelectedByDefault = true`, med synlig överlappningsstatus) och ökar mängden om användaren bekräftar på nytt.
+    -   Allmän prenumerantundantagsisolering i `ShoppingListNotifier.NotifyChanged()` kvarstår som förutsättning för `OFFLINE-1C`.
+    -   Fysisk enhetsverifiering och live webbläsarverifiering av ägaren återstår.
+
+### OFFLINE-1 --- Offline-inköpslista (framtida paket)
+
+-   `OFFLINE-1A` (arkitekturgranskning) uppdaterad med konsekvenser från `BACKUP-2B`: portabel ZIP-återställning ersätter inte längre inköpslistans identiteter och kräver inte blankettogiltigförklaring av vanliga manuella offline-operationer; framtida synk-metadata ska hållas utanför portabla ZIP-backuper.
+-   `OFFLINE-1B` och `OFFLINE-1C` är **ej implementerade**. Uttryckliga kvarstående krav för `OFFLINE-1C`:
+    -   Tillförlitlig `SyncEpoch`/synkidentitetsrotation vid teknisk databas- eller volymåterställning (eftersom enbart revisionsjämförelse inte kan upptäcka en rollback t.ex. från revision 100 till 80 för en klient på revision 70).
+    -   Idempotent synkronisering.
+    -   Säker hantering av mängdändringar under offline-inköp.
+    -   Stabil lokal-till-server-identitetsmappning.
+    -   Prenumerantundantagsisolering i `ShoppingListNotifier.NotifyChanged()`.
+    -   Lämpligt API-åtkomstskydd.
+
+---
+
 ## Ändringslogg
+
+-   2026-12-05: `BACKUP-2A`, `BACKUP-2B` & `BACKUP-2B.1` registrerade, implementerade, förenklade och verifierade lokalt (`ShoppingListNotifier.cs`, `TodoNotifier.cs`, `ShoppingListService.cs`, `ZipBackupService.cs`, `BackupPlaceholder.razor`, `RecipeDetail.razor`, `ZipBackupServiceTests.cs`, `WeeklyMenuShoppingServiceTests.cs`, `ContextualFeedbackComponentTests.cs`, `BACKLOG.md`, `ARCHITECTURE.md`, `DESIGN.md`): inköpslistan och `WeeklyMenuShoppingContributions` exkluderas ur portabla ZIP-exporter, aktuell inköpslista bevaras vid återställning med transaktionell `RecipeId`-frikoppling, legacy-ZIP-kompatibilitet bibehålls, global låsordning `TodoService.WriteLock -> ShoppingListService.WriteLock`, auktoritativ `SourceRestoreGeneration`-validering för `"Ångra"` och förhandsgranskningar samt svensk varning vid ogiltigförklarat receptunderlag. Tekniska volym-/DB-backuper oförändrade; fysisk enhetsverifiering återstår.
 
 -   2026-12-05: `FAM-COLOR-1.1a` åtgärdad och verifierad (`app.css`, `SettingsPageTests.cs`, `BACKLOG.md`): borttagning av den föråldrade CSS-regeln `.settings-member-row.is-editing { padding: 8px; }` eliminerade horisontell (`4 px`) och vertikal (`2 px`) förskjutning av färgpunkt och namn vid expandering. Verifierad med Release-bygge (`0` varningar), `1 218` .NET-tester, `55` JS-tester och `getBoundingClientRect` i headless Edge CDP (`0,00 px` förskjutning över `12/12` vyport-/temakombinationer); fysisk enhetsverifiering återstår.
 -   2026-12-05: `FAM-COLOR-1.1` implementerad och verifierad lokalt (`FamilyMemberService.cs`, `SettingsPage.razor`, `app.css`, `FamilyMemberServiceTests.cs`, `SettingsPageTests.cs`, `RecipeRatingComponentTests.cs`, `BACKLOG.md`, `DESIGN.md`, `ARCHITECTURE.md`): en redigeringsknapp per hopfälld familjemedlemsrad, sammanhållen inline-redigering av namn + personlig färg med `Spara`/`Avbryt` och `Ta bort familjemedlem` längst ned, atomär `UpdateAsync` med fältnivåns samtidighetskontroll samt utkastskydd. Verifierad med Release-bygge (`0` varningar, `0` fel), `1 217` .NET-tester, `55` JS-tester och headless Edge CDP över `12/12` vyport-/temakombinationer samt tvåsessionssamtidighet; fysisk enhetsverifiering återstår. `FAM-COLOR-1` uppdaterad med produktionsdeploy och ägarens Android-skärmbilder.

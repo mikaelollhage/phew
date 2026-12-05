@@ -32,6 +32,14 @@ public class ShoppingListService
 
     public long CurrentOrderingVersion => _notifier.OrderingVersion;
 
+    public long CurrentSourceRestoreGeneration => _notifier.SourceRestoreGeneration;
+
+    internal static Task AcquireWriteLockAsync(CancellationToken cancellationToken = default) =>
+        WriteLock.WaitAsync(cancellationToken);
+
+    internal static void ReleaseWriteLock() =>
+        WriteLock.Release();
+
     /// <summary>
     /// Optional hook for testing transactional rollback when an error occurs right before committing weekly menu shopping additions.
     /// </summary>
@@ -59,11 +67,25 @@ public class ShoppingListService
         return await QueryOrderedItemsNoTrackingAsync(db, cancellationToken);
     }
 
-    public async Task<int> AddRecipeIngredientsAsync(int recipeId, int? targetServings = null, CancellationToken cancellationToken = default)
+    public Task<int> AddRecipeIngredientsAsync(int recipeId, int? targetServings = null, CancellationToken cancellationToken = default)
+        => AddRecipeIngredientsAsync(recipeId, targetServings, expectedSourceRestoreGeneration: null, cancellationToken);
+
+    public async Task<int> AddRecipeIngredientsAsync(
+        int recipeId,
+        int? targetServings,
+        long? expectedSourceRestoreGeneration,
+        CancellationToken cancellationToken = default)
     {
         await WriteLock.WaitAsync(cancellationToken);
         try
         {
+            if (expectedSourceRestoreGeneration.HasValue &&
+                expectedSourceRestoreGeneration.Value != _notifier.SourceRestoreGeneration)
+            {
+                throw new InvalidOperationException(
+                    "Receptunderlaget har ändrats efter en återställning av säkerhetskopia. Ladda om receptet och försök igen.");
+            }
+
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
             var recipe = await db.Recipes
                 .AsNoTracking()
@@ -449,6 +471,8 @@ public class ShoppingListService
 
             int? validRecipeId = null;
             if (snapshot.RecipeId.HasValue &&
+                _notifier.TryGetDeletedItemSourceGeneration(snapshot.Id, out var deletedAtGen) &&
+                deletedAtGen == _notifier.SourceRestoreGeneration &&
                 await db.Recipes.AnyAsync(r => r.Id == snapshot.RecipeId.Value, cancellationToken))
             {
                 validRecipeId = snapshot.RecipeId.Value;
@@ -1683,7 +1707,7 @@ public class ShoppingListService
             });
         }
 
-        string previewStamp = ComputePreviewStamp(effectiveMenu, dayEntries, savedContributions);
+        string previewStamp = ComputePreviewStamp(effectiveMenu, dayEntries, savedContributions, _notifier.SourceRestoreGeneration);
 
         return new WeeklyMenuShoppingPreview
         {
@@ -1701,10 +1725,12 @@ public class ShoppingListService
     private static string ComputePreviewStamp(
         WeeklyMenu menu,
         List<(WeeklyMenuDay Day, Recipe Recipe, int BaseServings, int PlannedServings, List<(ShoppingListItem FullItem, string ContributionKey)> DayItems)> dayEntries,
-        List<WeeklyMenuShoppingContribution> savedContributions)
+        List<WeeklyMenuShoppingContribution> savedContributions,
+        long sourceRestoreGeneration)
     {
         var parts = new List<string>
         {
+            $"SG:{sourceRestoreGeneration}",
             $"M:{menu.Id}:{menu.WeekStartDate:yyyy-MM-dd}:{(int)menu.Status}:{menu.UpdatedAt.UtcTicks}"
         };
 
@@ -1777,7 +1803,7 @@ public class ShoppingListService
             });
         }
 
-        string previewStamp = ComputeRecipePreviewStamp(recipe, servings, currentShoppingItems);
+        string previewStamp = ComputeRecipePreviewStamp(recipe, servings, currentShoppingItems, _notifier.SourceRestoreGeneration);
 
         return new RecipeShoppingPreview
         {
@@ -1791,10 +1817,11 @@ public class ShoppingListService
         };
     }
 
-    private static string ComputeRecipePreviewStamp(Recipe recipe, int servings, IReadOnlyList<ShoppingListItem> currentShoppingItems)
+    private static string ComputeRecipePreviewStamp(Recipe recipe, int servings, IReadOnlyList<ShoppingListItem> currentShoppingItems, long sourceRestoreGeneration)
     {
         var parts = new List<string>
         {
+            $"SG:{sourceRestoreGeneration}",
             $"R:{recipe.Id}:{recipe.Servings}:{servings}:{recipe.UpdatedAt.UtcTicks}",
             $"SL:{currentShoppingItems.Count}"
         };

@@ -86,11 +86,6 @@ public class ZipBackupService : IBackupService
             .OrderBy(r => r.Id)
             .ToListAsync(cancellationToken);
 
-        var shoppingItems = await db.ShoppingListItems
-            .AsNoTracking()
-            .OrderBy(x => x.Id)
-            .ToListAsync(cancellationToken);
-
         var weeklyMenus = await db.WeeklyMenus
             .AsNoTracking()
             .Include(m => m.PantryItems.OrderBy(p => p.OrderIndex))
@@ -99,7 +94,6 @@ public class ZipBackupService : IBackupService
             .Include(m => m.Days)
                 .ThenInclude(d => d.SelectedCategories)
                     .ThenInclude(sc => sc.Category)
-            .Include(m => m.ShoppingContributions)
             .OrderBy(m => m.WeekStartDate)
             .ToListAsync(cancellationToken);
 
@@ -184,19 +178,7 @@ public class ZipBackupService : IBackupService
                     GroupHeader = s.GroupHeader
                 }).ToList()
             }).ToList(),
-            ShoppingListItems = shoppingItems.Select(s => new BackupShoppingItemDto
-            {
-                RawText = s.RawText,
-                Quantity = s.Quantity,
-                QuantityMax = s.QuantityMax,
-                Unit = s.Unit,
-                Name = s.Name,
-                Comment = s.Comment,
-                IsChecked = s.IsChecked,
-                SortOrder = s.SortOrder,
-                Department = s.Department,
-                CreatedAt = s.CreatedAt
-            }).ToList(),
+            ShoppingListItems = new List<BackupShoppingItemDto>(),
             WeeklyMenus = weeklyMenus.Select(m => new BackupWeeklyMenuDto
             {
                 WeekStartDate = m.WeekStartDate,
@@ -221,20 +203,7 @@ public class ZipBackupService : IBackupService
                         .Select(sc => sc.Category!.Name)
                         .ToList()
                 }).ToList(),
-                ShoppingContributions = m.ShoppingContributions
-                    .OrderBy(c => c.DayIndex)
-                    .ThenBy(c => c.ContributionKey)
-                    .Select(c => new BackupWeeklyMenuContributionDto
-                    {
-                        DayIndex = c.DayIndex,
-                        RecipeTitle = recipeTitleById.TryGetValue(c.RecipeId, out var rt) ? rt : string.Empty,
-                        ContributionKey = c.ContributionKey,
-                        TargetServings = c.TargetServings,
-                        AddedQuantity = c.AddedQuantity,
-                        AddedQuantityMax = c.AddedQuantityMax,
-                        Unit = c.Unit,
-                        UpdatedAt = c.UpdatedAt
-                    }).ToList()
+                ShoppingContributions = new List<BackupWeeklyMenuContributionDto>()
             }).ToList(),
             CalendarEvents = calendarEvents.Select(e => new BackupCalendarEventDto
             {
@@ -539,45 +508,60 @@ public class ZipBackupService : IBackupService
             }
 
             // 5. Execute Database + Filesystem changes inside an atomic transaction with rollback recovery.
-            // Coordinate with TodoService.WriteLock so concurrent To-Do mutations cannot interleave
-            // with table replacement or read/write partially replaced IDs.
-            await TodoService.AcquireWriteLockAsync(cancellationToken);
-            try
-            {
-            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            // Coordinate locks in deterministic global order: TodoService.WriteLock -> ShoppingListService.WriteLock.
+            var todoLockAcquired = false;
+            var shoppingLockAcquired = false;
             var committed = false;
             BackupRestoreResult? restoreResult = null;
+            long? todoRestoredVersion = null;
 
             try
             {
-                // Always clear reminder delivery history on content restore so restored events
-                // do not inherit stale delivery rows or trigger retroactively.
-                db.CalendarReminderDeliveries.RemoveRange(await db.CalendarReminderDeliveries.ToListAsync(cancellationToken));
+                await TodoService.AcquireWriteLockAsync(cancellationToken);
+                todoLockAcquired = true;
+                await ShoppingListService.AcquireWriteLockAsync(cancellationToken);
+                shoppingLockAcquired = true;
 
-                if (replaceExisting)
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+                try
                 {
-                    db.RecipeRatings.RemoveRange(await db.RecipeRatings.ToListAsync(cancellationToken));
-                    db.CalendarEventExceptionParticipants.RemoveRange(await db.CalendarEventExceptionParticipants.ToListAsync(cancellationToken));
-                    db.CalendarEventParticipants.RemoveRange(await db.CalendarEventParticipants.ToListAsync(cancellationToken));
-                    db.FamilyMembers.RemoveRange(await db.FamilyMembers.ToListAsync(cancellationToken));
-                    db.TodoItems.RemoveRange(await db.TodoItems.ToListAsync(cancellationToken));
-                    db.TodoLists.RemoveRange(await db.TodoLists.ToListAsync(cancellationToken));
-                    db.CalendarEventExceptions.RemoveRange(await db.CalendarEventExceptions.ToListAsync(cancellationToken));
-                    db.CalendarEvents.RemoveRange(await db.CalendarEvents.ToListAsync(cancellationToken));
-                    db.WeeklyMenuShoppingContributions.RemoveRange(await db.WeeklyMenuShoppingContributions.ToListAsync(cancellationToken));
-                    db.WeeklyMenuDayCategories.RemoveRange(await db.WeeklyMenuDayCategories.ToListAsync(cancellationToken));
-                    db.WeeklyMenuPantryItems.RemoveRange(await db.WeeklyMenuPantryItems.ToListAsync(cancellationToken));
-                    db.WeeklyMenuDays.RemoveRange(await db.WeeklyMenuDays.ToListAsync(cancellationToken));
-                    db.WeeklyMenus.RemoveRange(await db.WeeklyMenus.ToListAsync(cancellationToken));
-                    db.ShoppingListItems.RemoveRange(await db.ShoppingListItems.ToListAsync(cancellationToken));
-                    db.RecipeCategories.RemoveRange(await db.RecipeCategories.ToListAsync(cancellationToken));
-                    db.Ingredients.RemoveRange(await db.Ingredients.ToListAsync(cancellationToken));
-                    db.Instructions.RemoveRange(await db.Instructions.ToListAsync(cancellationToken));
-                    db.Recipes.RemoveRange(await db.Recipes.ToListAsync(cancellationToken));
-                    db.Categories.RemoveRange(await db.Categories.ToListAsync(cancellationToken));
-                    await db.SaveChangesAsync(cancellationToken);
-                }
+                    // Always clear reminder delivery history on content restore so restored events
+                    // do not inherit stale delivery rows or trigger retroactively.
+                    db.CalendarReminderDeliveries.RemoveRange(await db.CalendarReminderDeliveries.ToListAsync(cancellationToken));
+
+                    if (replaceExisting)
+                    {
+                        // Preserve existing shopping list items, but explicitly detach recipe references
+                        // inside the transaction BEFORE deleting recipes so preserved items can never
+                        // alias unrelated restored recipes that reuse the same database ID.
+                        await db.ShoppingListItems
+                            .Where(s => s.RecipeId != null)
+                            .ExecuteUpdateAsync(
+                                setters => setters.SetProperty(s => s.RecipeId, (int?)null),
+                                cancellationToken);
+
+                        db.RecipeRatings.RemoveRange(await db.RecipeRatings.ToListAsync(cancellationToken));
+                        db.CalendarEventExceptionParticipants.RemoveRange(await db.CalendarEventExceptionParticipants.ToListAsync(cancellationToken));
+                        db.CalendarEventParticipants.RemoveRange(await db.CalendarEventParticipants.ToListAsync(cancellationToken));
+                        db.FamilyMembers.RemoveRange(await db.FamilyMembers.ToListAsync(cancellationToken));
+                        db.TodoItems.RemoveRange(await db.TodoItems.ToListAsync(cancellationToken));
+                        db.TodoLists.RemoveRange(await db.TodoLists.ToListAsync(cancellationToken));
+                        db.CalendarEventExceptions.RemoveRange(await db.CalendarEventExceptions.ToListAsync(cancellationToken));
+                        db.CalendarEvents.RemoveRange(await db.CalendarEvents.ToListAsync(cancellationToken));
+                        db.WeeklyMenuShoppingContributions.RemoveRange(await db.WeeklyMenuShoppingContributions.ToListAsync(cancellationToken));
+                        db.WeeklyMenuDayCategories.RemoveRange(await db.WeeklyMenuDayCategories.ToListAsync(cancellationToken));
+                        db.WeeklyMenuPantryItems.RemoveRange(await db.WeeklyMenuPantryItems.ToListAsync(cancellationToken));
+                        db.WeeklyMenuDays.RemoveRange(await db.WeeklyMenuDays.ToListAsync(cancellationToken));
+                        db.WeeklyMenus.RemoveRange(await db.WeeklyMenus.ToListAsync(cancellationToken));
+                        db.RecipeCategories.RemoveRange(await db.RecipeCategories.ToListAsync(cancellationToken));
+                        db.Ingredients.RemoveRange(await db.Ingredients.ToListAsync(cancellationToken));
+                        db.Instructions.RemoveRange(await db.Instructions.ToListAsync(cancellationToken));
+                        db.Recipes.RemoveRange(await db.Recipes.ToListAsync(cancellationToken));
+                        db.Categories.RemoveRange(await db.Categories.ToListAsync(cancellationToken));
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
 
                 // Restore Categories
                 var existingCategories = await db.Categories.ToDictionaryAsync(c => c.Name, StringComparer.OrdinalIgnoreCase, cancellationToken);
@@ -650,26 +634,8 @@ public class ZipBackupService : IBackupService
                     }
                 }
 
-                // Restore Shopping List Items
-                int fallbackSortOrder = 0;
-                foreach (var shopDto in payload.ShoppingListItems)
-                {
-                    fallbackSortOrder++;
-                    db.ShoppingListItems.Add(new ShoppingListItem
-                    {
-                        RawText = shopDto.RawText,
-                        Quantity = shopDto.Quantity,
-                        QuantityMax = shopDto.QuantityMax,
-                        Unit = shopDto.Unit,
-                        Name = shopDto.Name,
-                        Comment = shopDto.Comment,
-                        IsChecked = shopDto.IsChecked,
-                        SortOrder = shopDto.SortOrder > 0 ? shopDto.SortOrder : fallbackSortOrder,
-                        Department = shopDto.Department,
-                        CreatedAt = shopDto.CreatedAt
-                    });
-                }
-
+                // Archived ShoppingListItems (if present in legacy backups) are intentionally ignored:
+                // the current shopping list is operational state and must be preserved.
                 await db.SaveChangesAsync(cancellationToken);
 
                 // Restore Weekly Menus and their Shopping Contributions when present in backup
@@ -732,27 +698,8 @@ public class ZipBackupService : IBackupService
                             restoredMenu.Days.Add(restoredDay);
                         }
 
-                        foreach (var contribDto in menuDto.ShoppingContributions ?? [])
-                        {
-                            if (!string.IsNullOrWhiteSpace(contribDto.RecipeTitle) &&
-                                !string.IsNullOrWhiteSpace(contribDto.ContributionKey) &&
-                                restoredRecipesByTitle.TryGetValue(contribDto.RecipeTitle, out var contribRecipeId))
-                            {
-                                restoredMenu.ShoppingContributions.Add(new WeeklyMenuShoppingContribution
-                                {
-                                    WeekStartDate = menuDto.WeekStartDate,
-                                    DayIndex = contribDto.DayIndex,
-                                    RecipeId = contribRecipeId,
-                                    ContributionKey = contribDto.ContributionKey,
-                                    TargetServings = contribDto.TargetServings,
-                                    AddedQuantity = contribDto.AddedQuantity,
-                                    AddedQuantityMax = contribDto.AddedQuantityMax,
-                                    Unit = contribDto.Unit,
-                                    UpdatedAt = contribDto.UpdatedAt
-                                });
-                            }
-                        }
-
+                        // Archived ShoppingContributions (if present in legacy backups) are intentionally ignored:
+                        // restored weekly menus start without historical shopping import contribution state.
                         db.WeeklyMenus.Add(restoredMenu);
                         restoredWeeklyMenusCount++;
                     }
@@ -1236,18 +1183,33 @@ public class ZipBackupService : IBackupService
                 return Fail($"Återställningen avbröts och rullades tillbaka: {innerEx.Message}");
             }
 
-            // Publish notifications only after CommitAsync succeeds and while TodoService.WriteLock
-            // is still held so RestoreGeneration increments before queued To-Do mutations can proceed.
-            // Isolate each notifier and subscriber failure so a throwing subscriber never rolls back
-            // or masks a committed restore.
-            PublishPostRestoreNotifications();
-
-            return restoreResult!;
+            // Update in-memory restore generations after CommitAsync succeeds while both write locks
+            // are still held so queued To-Do and shopping mutations see the updated generations.
+            todoRestoredVersion = _todoNotifier?.RecordRestoredState();
+            if (replaceExisting)
+            {
+                _shoppingListNotifier?.IncrementSourceRestoreGeneration();
+            }
             }
             finally
             {
-                TodoService.ReleaseWriteLock();
+                if (shoppingLockAcquired)
+                {
+                    ShoppingListService.ReleaseWriteLock();
+                }
+
+                if (todoLockAcquired)
+                {
+                    TodoService.ReleaseWriteLock();
+                }
             }
+
+            // Publish notifications to external subscribers only after releasing write locks.
+            // Isolate each notifier and subscriber failure so a throwing subscriber never rolls back
+            // or masks a committed restore.
+            PublishPostRestoreNotifications(todoRestoredVersion);
+
+            return restoreResult!;
         }
         catch (InvalidDataException)
         {
@@ -1260,7 +1222,7 @@ public class ZipBackupService : IBackupService
         }
     }
 
-    private void PublishPostRestoreNotifications()
+    private void PublishPostRestoreNotifications(long? todoRestoredVersion)
     {
         void NotifySafe(string domain, Action action)
         {
@@ -1274,14 +1236,13 @@ public class ZipBackupService : IBackupService
             }
         }
 
-        // Increment To-Do RestoreGeneration first while WriteLock is still held.
-        NotifySafe("Todo", () => _todoNotifier?.NotifyRestored(
-            ex => _logger.LogWarning(ex, "Prenumerantfel vid TodoNotifier.NotifyRestored efter backup-återställning.")));
-        NotifySafe("ShoppingList", () =>
+        if (todoRestoredVersion.HasValue)
         {
-            _shoppingListNotifier?.ClearDeletedItems();
-            _shoppingListNotifier?.NotifyOrderingChanged();
-        });
+            NotifySafe("Todo", () => _todoNotifier?.PublishChanged(
+                todoRestoredVersion.Value,
+                ex => _logger.LogWarning(ex, "Prenumerantfel vid TodoNotifier.PublishChanged efter backup-återställning.")));
+        }
+
         NotifySafe("Calendar", () => _calendarNotifier?.NotifyChanged(
             ex => _logger.LogWarning(ex, "Prenumerantfel vid CalendarNotifier.NotifyChanged efter backup-återställning.")));
         NotifySafe("FamilyMember", () => _familyMemberNotifier?.NotifyChanged());
