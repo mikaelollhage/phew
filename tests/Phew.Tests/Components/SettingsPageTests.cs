@@ -498,4 +498,202 @@ public class SettingsPageTests : TestContext
             service.SystemBarColor.Should().Be("#000000");
         }
     }
+
+    private sealed class ControllableColorFamilyMemberService : FamilyMemberService
+    {
+        private readonly TaskCompletionSource<bool>? _gate;
+
+        public bool ShouldFailColorUpdate { get; set; }
+        public int UpdateColorCallCount { get; private set; }
+
+        public ControllableColorFamilyMemberService(
+            IDbContextFactory<AppDbContext> dbFactory,
+            FamilyMemberNotifier notifier,
+            TaskCompletionSource<bool>? gate = null)
+            : base(dbFactory, notifier)
+        {
+            _gate = gate;
+        }
+
+        public override async Task<FamilyMember> UpdateColorAsync(
+            int id,
+            string colorKey,
+            CancellationToken cancellationToken = default)
+        {
+            UpdateColorCallCount++;
+            if (_gate != null)
+            {
+                await _gate.Task;
+            }
+
+            if (ShouldFailColorUpdate)
+            {
+                throw new InvalidOperationException("Simulated database failure");
+            }
+
+            return await base.UpdateColorAsync(id, colorKey, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task SettingsPage_ColorPicker_ShouldExpandInline_OnlyOneAtATime_PersistAndCollapse_AndHandleEscapeAndUnchanged()
+    {
+        var (dbFactory, notifier, service) = SetupServices();
+        using var _ = dbFactory;
+
+        var anna = await service.CreateAsync("Anna");
+        var erik = await service.CreateAsync("Erik");
+
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(2));
+
+        // Instruction text and member color dots
+        cut.Markup.Should().Contain("Tryck på en färg för att ändra den.");
+        var rows = cut.FindAll(".settings-member-row").ToList();
+        rows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("sage");
+        rows[1].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("lavender");
+
+        // Open Anna's picker
+        var annaToggle = cut.Find($"#settings-member-color-btn-{anna.Id}");
+        annaToggle.GetAttribute("aria-label").Should().Be("Ändra färg för Anna");
+        annaToggle.GetAttribute("aria-expanded").Should().Be("false");
+        annaToggle.Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find($"#settings-member-color-btn-{anna.Id}").GetAttribute("aria-expanded").Should().Be("true");
+            var picker = cut.Find($"#settings-member-color-picker-{anna.Id}");
+            picker.TextContent.Should().Contain("Välj färg för Anna");
+            picker.TextContent.Should().Contain("Ditt färgval sparas direkt.");
+            picker.QuerySelectorAll(".settings-color-option").Should().HaveCount(12);
+            picker.QuerySelector(".settings-color-option[data-color-option='sage']")!
+                .GetAttribute("aria-pressed").Should().Be("true");
+        });
+
+        // Opening Erik's picker closes Anna's picker
+        cut.Find($"#settings-member-color-btn-{erik.Id}").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll($"#settings-member-color-picker-{anna.Id}").Should().BeEmpty();
+            cut.Find($"#settings-member-color-picker-{erik.Id}").Should().NotBeNull();
+            cut.Find($"#settings-member-color-btn-{anna.Id}").GetAttribute("aria-expanded").Should().Be("false");
+            cut.Find($"#settings-member-color-btn-{erik.Id}").GetAttribute("aria-expanded").Should().Be("true");
+        });
+
+        // Pressing Escape closes Erik's picker without changing saved color
+        cut.Find($"#settings-member-color-picker-{erik.Id}").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".settings-color-picker").Should().BeEmpty();
+            cut.Find($"#settings-member-color-btn-{erik.Id}").GetAttribute("aria-expanded").Should().Be("false");
+        });
+        (await service.GetAllAsync()).Single(m => m.Id == erik.Id).ColorKey.Should().Be("lavender");
+
+        // Re-open Anna's picker and click already-selected color -> collapses without write/notification
+        var versionBefore = notifier.Version;
+        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='sage']").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-color-picker").Should().BeEmpty());
+        notifier.Version.Should().Be(versionBefore);
+
+        // Open Anna's picker and select Turquoise -> persists and collapses
+        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='turquoise']").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".settings-color-picker").Should().BeEmpty();
+            var updatedAnnaDot = cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot");
+            updatedAnnaDot.GetAttribute("data-color-key").Should().Be("turquoise");
+        });
+        (await service.GetAllAsync()).Single(m => m.Id == anna.Id).ColorKey.Should().Be("turquoise");
+    }
+
+    [Fact]
+    public async Task SettingsPage_ColorPicker_WhenSaveFails_ShouldPreserveColorKeepPickerOpenAndAllowRetry()
+    {
+        var dbFactory = new TestDbContextFactory();
+        using var _ = dbFactory;
+        var notifier = new FamilyMemberNotifier();
+        var controllableService = new ControllableColorFamilyMemberService(dbFactory, notifier)
+        {
+            ShouldFailColorUpdate = true
+        };
+
+        Services.AddFluentUIComponents();
+        Services.AddScoped<AppThemeService>();
+        Services.AddSingleton<IDbContextFactory<AppDbContext>>(dbFactory);
+        Services.AddSingleton(notifier);
+        Services.AddSingleton<FamilyMemberService>(controllableService);
+        Services.AddSingleton<IVapidKeyProvider>(new StubVapidKeyProvider());
+        Services.AddSingleton<IWebPushClient>(new StubWebPushClient());
+        Services.AddSingleton<PushSubscriptionService>();
+        JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var anna = await controllableService.CreateAsync("Anna");
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(1));
+
+        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            var picker = cut.Find($"#settings-member-color-picker-{anna.Id}");
+            var alert = picker.QuerySelector(".settings-color-picker-error[role='alert']");
+            alert.Should().NotBeNull();
+            alert!.TextContent.Should().Contain("Färgen kunde inte sparas. Försök igen.");
+            alert.TextContent.Should().NotContain("Simulated database failure");
+        });
+
+        // Color remains unchanged
+        cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot")
+            .GetAttribute("data-color-key").Should().Be("sage");
+
+        // Retry succeeds when backend recovers
+        controllableService.ShouldFailColorUpdate = false;
+        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".settings-color-picker").Should().BeEmpty();
+            cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot")
+                .GetAttribute("data-color-key").Should().Be("rose");
+        });
+    }
+
+    [Fact]
+    public async Task SettingsPage_ColorPicker_RapidRepeatedTaps_ShouldNotSubmitDuplicateWrites()
+    {
+        var dbFactory = new TestDbContextFactory();
+        using var _ = dbFactory;
+        var notifier = new FamilyMemberNotifier();
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controllableService = new ControllableColorFamilyMemberService(dbFactory, notifier, gate);
+
+        Services.AddFluentUIComponents();
+        Services.AddScoped<AppThemeService>();
+        Services.AddSingleton<IDbContextFactory<AppDbContext>>(dbFactory);
+        Services.AddSingleton(notifier);
+        Services.AddSingleton<FamilyMemberService>(controllableService);
+        Services.AddSingleton<IVapidKeyProvider>(new StubVapidKeyProvider());
+        Services.AddSingleton<IWebPushClient>(new StubWebPushClient());
+        Services.AddSingleton<PushSubscriptionService>();
+        JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var anna = await controllableService.CreateAsync("Anna");
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(1));
+
+        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
+        var firstOption = cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='ochre']");
+        var firstTask = cut.InvokeAsync(() => firstOption.Click());
+        var secondTask = cut.InvokeAsync(() => firstOption.Click());
+
+        gate.SetResult(true);
+        await Task.WhenAll(firstTask, secondTask);
+
+        controllableService.UpdateColorCallCount.Should().Be(1);
+        cut.WaitForAssertion(() => cut.FindAll(".settings-color-picker").Should().BeEmpty());
+    }
 }

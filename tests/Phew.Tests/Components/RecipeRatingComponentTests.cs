@@ -388,4 +388,34 @@ public class RecipeRatingComponentTests : TestContext
             updatedRating2.TextContent.Should().Contain("★").And.Contain("4,0 (1 röst)");
         });
     }
+
+    [Fact]
+    public async Task RecipeRatingModal_ShouldDisplayFamilyMemberColorDots_AndRefreshOnColorChange()
+    {
+        using var bundle = SetupServices();
+        var recipe = await bundle.RecipeService.CreateRecipeAsync(new Recipe { Title = "Tacos", Servings = 4 });
+        var anna = await bundle.FamilyMemberService.CreateAsync("Anna");
+        var erik = await bundle.FamilyMemberService.CreateAsync("Erik");
+        await bundle.FamilyMemberService.UpdateColorAsync(erik.Id, "turquoise");
+
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, recipe.Id)
+            .Add(x => x.RecipeTitle, recipe.Title));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rating-member-row").Should().HaveCount(2));
+
+        var rows = cut.FindAll(".rating-member-row").ToList();
+        rows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("sage");
+        rows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("aria-hidden").Should().Be("true");
+        rows[1].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("turquoise");
+
+        // Live refresh when Anna's color changes via FamilyMemberService
+        await bundle.FamilyMemberService.UpdateColorAsync(anna.Id, "raspberry");
+        cut.WaitForAssertion(() =>
+        {
+            var refreshedRows = cut.FindAll(".rating-member-row").ToList();
+            refreshedRows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("raspberry");
+        });
+    }
 }

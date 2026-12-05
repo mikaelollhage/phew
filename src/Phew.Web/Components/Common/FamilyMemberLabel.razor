@@ -1,0 +1,24 @@
+@using Phew.Core.Models
+
+@{
+    var resolvedColor = FamilyMemberColorPalette.ResolveOrDefault(ColorKey);
+    var resolvedTitle = Title ?? (SingleLine ? Name : null);
+}
+
+<span class="family-member-label @(SingleLine ? "is-single-line" : "") @CssClass"
+      title="@resolvedTitle">
+    <span class="family-member-color-dot"
+          style="@($"--member-color: {resolvedColor.Hex};")"
+          data-color-key="@resolvedColor.Key"
+          aria-hidden="true"></span>
+    <span class="family-member-label-text @TextCssClass">@Name</span>
+</span>
+
+@code {
+    [Parameter] public string Name { get; set; } = string.Empty;
+    [Parameter] public string? ColorKey { get; set; }
+    [Parameter] public string? CssClass { get; set; }
+    [Parameter] public string? TextCssClass { get; set; }
+    [Parameter] public bool SingleLine { get; set; }
+    [Parameter] public string? Title { get; set; }
+}

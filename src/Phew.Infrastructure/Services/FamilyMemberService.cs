@@ -96,9 +96,14 @@ public class FamilyMemberService
                 .ToList();
 
             var now = _timeProvider.GetUtcNow();
+            var assignedColorKey = FamilyMemberColorPalette.SelectNextColorKey(
+                activeMembers.Select(m => m.ColorKey),
+                activeMembers.Count);
+
             var member = new FamilyMember
             {
                 Name = normalizedName,
+                ColorKey = assignedColorKey,
                 IsActive = true,
                 SortOrder = activeMembers.Count + 1,
                 CreatedAt = now,
@@ -158,6 +163,41 @@ public class FamilyMemberService
             await SaveWithUniqueConstraintTranslationAsync(db, normalizedName, cancellationToken);
             _notifier.NotifyChanged();
             _calendarNotifier?.NotifyChanged();
+            return member;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public virtual async Task<FamilyMember> UpdateColorAsync(
+        int id,
+        string colorKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (!FamilyMemberColorPalette.TryNormalizeKey(colorKey, out var normalizedColorKey))
+        {
+            throw new ArgumentException("Ogiltig färg för familjemedlem.", nameof(colorKey));
+        }
+
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var member = await db.FamilyMembers.FirstOrDefaultAsync(m => m.Id == id, cancellationToken)
+                ?? throw new KeyNotFoundException($"Familjemedlem med ID {id} hittades inte.");
+
+            if (string.Equals(member.ColorKey, normalizedColorKey, StringComparison.Ordinal))
+            {
+                return member;
+            }
+
+            member.ColorKey = normalizedColorKey;
+            member.UpdatedAt = _timeProvider.GetUtcNow();
+
+            await db.SaveChangesAsync(cancellationToken);
+            _notifier.NotifyChanged();
             return member;
         }
         finally

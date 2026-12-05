@@ -42,6 +42,10 @@ Use warm off-white surfaces in Light mode and neutral charcoal surfaces in Dark 
 
 Preserve meaningful semantic colors, including established category colors and warning, error and rating states. Do not communicate state through color alone.
 
+Family member colors provide a consistent visual identity throughout PHEW!. Colors supplement visible names and must never be the sole means of identifying a person. The palette is intentionally restrained and shared across modules.
+
+- **Approved family member color interaction (`FAM-COLOR-1`):** In `Inställningar → Familjemedlemmar`, each member row shows a compact circular color dot before the name and a compact swatch + chevron control on the right (`>= 44 × 44 px` touch target) that expands an inline 12-color palette picker directly beneath that row (one open at a time, checkmark on selected color, immediate persistence, Escape closes without saving). In recipe rating dialogs (`RecipeRatingModal`), each family member's name is preceded by the shared `FamilyMemberLabel` color dot while keeping gold stars unchanged.
+
 These colors are brand references, not a complete semantic token specification. Reuse existing theme tokens and Fluent UI integration. Verify contrast before assigning colors to specific foreground/background combinations.
 
 ## 4. Visual hierarchy and layout
@@ -233,3 +237,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29 (`TODO-1B.2B.2`):** Documented the backup data-preservation principle, non-destructive resolution of legacy naming conflicts, and archived task immutability with permitted list-name maintenance.
 - **2026-11-29 (`TODO-1B.2C`):** Documented browser-local preference persistence without shared state, reload protection for meaningful drafts, intentional-only focus movement, avoidance of redundant controls, and natural consequence-oriented Swedish dialog wording.
 - **2026-12-05 (`CAL-UX-1.3`):** Added the validation-feedback principle under Components and interaction: expected input errors belong next to the relevant field, unexpected operational failures require clear, visible and actionable feedback, and technical diagnostics must remain separate from user-facing messages.
+- **2026-12-05 (`FAM-COLOR-1`):** Documented the family member visual identity principle, approved inline expandable color picker interaction in Settings, and recipe rating color dot integration.

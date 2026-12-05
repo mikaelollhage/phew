@@ -1364,6 +1364,124 @@ public class ZipBackupServiceTests : IDisposable
         lists[0].Items.Should().ContainSingle(i => i.Title == "Återställd uppgift");
     }
 
+    [Fact]
+    public async Task ExportAndRestore_ShouldPreserveFamilyMemberColors_AndRelationships()
+    {
+        var memberService = new FamilyMemberService(_sourceDbFactory);
+        var anna = await memberService.CreateAsync("Anna");
+        var erik = await memberService.CreateAsync("Erik");
+        await memberService.UpdateColorAsync(anna.Id, "turquoise");
+        await memberService.UpdateColorAsync(erik.Id, "raspberry");
+
+        await using (var sourceDb = _sourceDbFactory.CreateDbContext())
+        {
+            var recipe = new Recipe
+            {
+                Title = "Lasagne",
+                Servings = 4,
+                ServingsUnit = "portioner",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            };
+            sourceDb.Recipes.Add(recipe);
+            await sourceDb.SaveChangesAsync();
+
+            sourceDb.RecipeRatings.Add(new RecipeRating
+            {
+                RecipeId = recipe.Id,
+                FamilyMemberId = anna.Id,
+                Stars = 5,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+
+            var calEvent = new CalendarEvent
+            {
+                Title = "Simning",
+                StartDate = new DateOnly(2026, 12, 5),
+                IsAllDay = true,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+                Participants = [new CalendarEventParticipant { FamilyMemberId = erik.Id }]
+            };
+            sourceDb.CalendarEvents.Add(calEvent);
+            await sourceDb.SaveChangesAsync();
+        }
+
+        var exporter = CreateBackupService(_sourceDbFactory, "source");
+        var zipBytes = await exporter.CreateBackupArchiveAsync();
+
+        var restorer = CreateBackupService(_targetDbFactory, "target");
+        await using var ms = new MemoryStream(zipBytes);
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeTrue();
+
+        await using var targetDb = _targetDbFactory.CreateDbContext();
+        var restoredMembers = await targetDb.FamilyMembers.AsNoTracking().ToListAsync();
+        restoredMembers.Single(m => m.Name == "Anna").ColorKey.Should().Be("turquoise");
+        restoredMembers.Single(m => m.Name == "Erik").ColorKey.Should().Be("raspberry");
+
+        var restoredRating = await targetDb.RecipeRatings.Include(r => r.FamilyMember).SingleAsync();
+        restoredRating.FamilyMember.Name.Should().Be("Anna");
+        restoredRating.Stars.Should().Be(5);
+
+        var restoredParticipant = await targetDb.CalendarEventParticipants.Include(p => p.FamilyMember).SingleAsync();
+        restoredParticipant.FamilyMember!.Name.Should().Be("Erik");
+    }
+
+    [Fact]
+    public async Task Restore_LegacyMixedAndUnknownColorKeys_ShouldAssignDeterministicValidColorsWithoutStealingExplicitOnes()
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var manifestEntry = archive.CreateEntry("manifest.json");
+            await using (var s = manifestEntry.Open())
+            await using (var w = new StreamWriter(s))
+            {
+                await w.WriteAsync("""{"formatVersion":1,"application":"Phew","recipeCount":0,"familyMemberCount":4}""");
+            }
+
+            var dataEntry = archive.CreateEntry("data.json");
+            await using (var s = dataEntry.Open())
+            await using (var w = new StreamWriter(s))
+            {
+                await w.WriteAsync("""
+                {
+                  "categories": [],
+                  "recipes": [],
+                  "shoppingListItems": [],
+                  "weeklyMenus": [],
+                  "familyMembers": [
+                    {"id":1,"name":"Anna","isActive":true,"sortOrder":1},
+                    {"id":2,"name":"Erik","colorKey":"sage","isActive":true,"sortOrder":2},
+                    {"id":3,"name":"Lisa","colorKey":"#ff0000","isActive":true,"sortOrder":3},
+                    {"id":4,"name":"Olle","colorKey":"copper","isActive":true,"sortOrder":4}
+                  ]
+                }
+                """);
+            }
+        }
+
+        ms.Position = 0;
+        var restorer = CreateBackupService(_targetDbFactory, "target");
+        var result = await restorer.RestoreFromArchiveAsync(ms, replaceExisting: true);
+
+        result.Success.Should().BeTrue();
+
+        await using var targetDb = _targetDbFactory.CreateDbContext();
+        var members = await targetDb.FamilyMembers.AsNoTracking().ToListAsync();
+
+        // Erik's explicit valid 'sage' is preserved; Anna (missing), Lisa (CSS hex), Olle (rejected copper)
+        // receive distinct valid palette keys without duplicating 'sage'.
+        members.Single(m => m.Name == "Erik").ColorKey.Should().Be("sage");
+        members.Single(m => m.Name == "Anna").ColorKey.Should().Be("lavender");
+        members.Single(m => m.Name == "Lisa").ColorKey.Should().Be("dusty-blue");
+        members.Single(m => m.Name == "Olle").ColorKey.Should().Be("terracotta");
+        members.All(m => FamilyMemberColorPalette.IsValidKey(m.ColorKey)).Should().BeTrue();
+    }
+
     public void Dispose()
     {
         _sourceDbFactory.Dispose();

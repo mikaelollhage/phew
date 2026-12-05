@@ -239,4 +239,102 @@ public class FamilyMemberServiceTests : IDisposable
         ev.Title.Should().Be("Fotboll");
         ev.FamilyMembersCsv.Should().Be("Anna, Erik");
     }
+
+    [Fact]
+    public void Palette_ShouldHave12ApprovedColorsWithoutCopper()
+    {
+        FamilyMemberColorPalette.Options.Should().HaveCount(12);
+        FamilyMemberColorPalette.Options.Select(o => o.Key).Should().NotContain("copper");
+        FamilyMemberColorPalette.Options.Select(o => o.SwedishName).Should().NotContain("Koppar");
+        FamilyMemberColorPalette.IsValidKey("copper").Should().BeFalse();
+        FamilyMemberColorPalette.IsValidKey("#7B9C85").Should().BeFalse();
+        FamilyMemberColorPalette.ResolveOrDefault("unknown").Key.Should().Be(FamilyMemberColorPalette.DefaultKey);
+    }
+
+    [Fact]
+    public async Task CreateAsync_ShouldAssignUnusedColorsInPaletteOrder_AndAllowReuseWhenAll12Used()
+    {
+        var created = new List<FamilyMember>();
+        for (int i = 1; i <= 14; i++)
+        {
+            created.Add(await _service.CreateAsync($"Medlem {i:00}"));
+        }
+
+        // First 12 members get distinct colors in palette order
+        var expectedKeys = FamilyMemberColorPalette.Options.Select(o => o.Key).ToList();
+        created.Take(12).Select(m => m.ColorKey).Should().Equal(expectedKeys);
+
+        // Members 13 and 14 still succeed and reuse palette colors deterministically
+        FamilyMemberColorPalette.IsValidKey(created[12].ColorKey).Should().BeTrue();
+        FamilyMemberColorPalette.IsValidKey(created[13].ColorKey).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UpdateColorAsync_ShouldPersistColor_AllowDuplicates_AndNotAffectOtherMembers()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        var erik = await _service.CreateAsync("Erik");
+        anna.ColorKey.Should().Be("sage");
+        erik.ColorKey.Should().Be("lavender");
+
+        var updatedAnna = await _service.UpdateColorAsync(anna.Id, "terracotta");
+        updatedAnna.ColorKey.Should().Be("terracotta");
+
+        // Explicit duplicate selection is allowed without changing the other member
+        var updatedErik = await _service.UpdateColorAsync(erik.Id, "terracotta");
+        updatedErik.ColorKey.Should().Be("terracotta");
+
+        var all = await _service.GetAllAsync();
+        all.Single(m => m.Id == anna.Id).ColorKey.Should().Be("terracotta");
+        all.Single(m => m.Id == erik.Id).ColorKey.Should().Be("terracotta");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("copper")]
+    [InlineData("#7B9C85")]
+    [InlineData("red")]
+    [InlineData("unknown-key")]
+    public async Task UpdateColorAsync_WhenInvalidColorKey_ShouldThrowArgumentExceptionAndNotPersist(string invalidColor)
+    {
+        var anna = await _service.CreateAsync("Anna");
+        var versionBefore = _notifier.Version;
+
+        var act = () => _service.UpdateColorAsync(anna.Id, invalidColor);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        _notifier.Version.Should().Be(versionBefore);
+        (await _service.GetAllAsync()).Single(m => m.Id == anna.Id).ColorKey.Should().Be("sage");
+    }
+
+    [Fact]
+    public async Task UpdateColorAsync_WhenUnchangedColor_ShouldNotWriteOrNotify()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        var versionAfterCreate = _notifier.Version;
+        var updatedAtBefore = anna.UpdatedAt;
+
+        var result = await _service.UpdateColorAsync(anna.Id, anna.ColorKey);
+
+        result.ColorKey.Should().Be(anna.ColorKey);
+        result.UpdatedAt.Should().Be(updatedAtBefore);
+        _notifier.Version.Should().Be(versionAfterCreate);
+    }
+
+    [Fact]
+    public async Task RenameDeactivateAndReactivate_ShouldPreserveColorKey()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        await _service.UpdateColorAsync(anna.Id, "turquoise");
+
+        var renamed = await _service.RenameAsync(anna.Id, "Anna-Karin");
+        renamed.ColorKey.Should().Be("turquoise");
+
+        var deactivated = await _service.DeactivateAsync(anna.Id);
+        deactivated.ColorKey.Should().Be("turquoise");
+
+        var reactivated = await _service.ReactivateAsync(anna.Id);
+        reactivated.ColorKey.Should().Be("turquoise");
+    }
 }

@@ -128,9 +128,10 @@
         <section class="detail-card settings-card settings-family-card"
                  aria-label="Familjemedlemmar"
                  data-phew-unsaved="@(editingMemberId != null ? "true" : null)"
-                 data-phew-pending="@(isBusy ? "true" : null)">
+                 data-phew-pending="@((isBusy || isSavingColor) ? "true" : null)">
             <div class="settings-card-header">
                 <h2 class="detail-card-title">👥 Familjemedlemmar (@activeMembers.Count)</h2>
+                <p class="settings-section-desc">Tryck på en färg för att ändra den.</p>
             </div>
 
             <form class="settings-add-member-form" @onsubmit="AddMemberAsync">
@@ -171,9 +172,13 @@
                     @foreach (var member in activeMembers)
                     {
                         var isEditing = editingMemberId == member.Id;
+                        var isColorPickerOpen = expandedColorMemberId == member.Id;
+                        var resolvedColor = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+                        var colorToggleId = $"settings-member-color-btn-{member.Id}";
+                        var colorPickerId = $"settings-member-color-picker-{member.Id}";
 
                         <div @key="member.Id"
-                             class="settings-member-row @(isEditing ? "is-editing" : "")"
+                             class="settings-member-row @(isEditing ? "is-editing" : "") @(isColorPickerOpen ? "is-color-open" : "")"
                              role="listitem"
                              data-member-id="@member.Id">
                             @if (isEditing)
@@ -211,25 +216,111 @@
                             }
                             else
                             {
-                                <span class="settings-member-name">@member.Name</span>
-                                <div class="settings-member-actions">
-                                    <button type="button"
-                                            class="btn-secondary-custom settings-icon-btn settings-member-edit-btn"
-                                            title="Byt namn"
-                                            aria-label="@($"Byt namn på {member.Name}")"
-                                            disabled="@isBusy"
-                                            @onclick="@(() => StartEdit(member))">
-                                        <FluentIcon Value="@(new Icons.Regular.Size20.Edit())" Color="Color.Custom" CustomColor="currentColor" />
-                                    </button>
-                                    <button type="button"
-                                            class="btn-danger-custom settings-icon-btn settings-member-delete-btn"
-                                            title="Ta bort"
-                                            aria-label="@($"Ta bort {member.Name}")"
-                                            disabled="@isBusy"
-                                            @onclick="@(() => PromptDelete(member))">
-                                        <FluentIcon Value="@(new Icons.Regular.Size20.Delete())" Color="Color.Custom" CustomColor="currentColor" />
-                                    </button>
+                                <div class="settings-member-row-main">
+                                    <FamilyMemberLabel Name="@member.Name"
+                                                       ColorKey="@member.ColorKey"
+                                                       CssClass="settings-member-label"
+                                                       TextCssClass="settings-member-name" />
+                                    <div class="settings-member-actions">
+                                        <button type="button"
+                                                id="@colorToggleId"
+                                                class="btn-secondary-custom settings-icon-btn settings-member-color-btn @(isColorPickerOpen ? "is-open" : "")"
+                                                title="@($"Ändra färg för {member.Name}")"
+                                                aria-label="@($"Ändra färg för {member.Name}")"
+                                                aria-expanded="@(isColorPickerOpen ? "true" : "false")"
+                                                aria-controls="@colorPickerId"
+                                                disabled="@(isBusy || isSavingColor)"
+                                                @onclick="@(() => ToggleColorPicker(member))"
+                                                @onkeydown="@(e => HandleColorPickerKeyDown(e, member.Id))">
+                                            <span class="settings-color-swatch"
+                                                  style="@($"--member-color: {resolvedColor.Hex};")"
+                                                  data-color-key="@resolvedColor.Key"
+                                                  aria-hidden="true"></span>
+                                            <span class="settings-color-chevron" aria-hidden="true">
+                                                @if (isColorPickerOpen)
+                                                {
+                                                    <FluentIcon Value="@(new Icons.Regular.Size12.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                                                }
+                                                else
+                                                {
+                                                    <FluentIcon Value="@(new Icons.Regular.Size12.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                                                }
+                                            </span>
+                                        </button>
+                                        <button type="button"
+                                                class="btn-secondary-custom settings-icon-btn settings-member-edit-btn"
+                                                title="Byt namn"
+                                                aria-label="@($"Byt namn på {member.Name}")"
+                                                disabled="@(isBusy || isSavingColor)"
+                                                @onclick="@(() => StartEdit(member))">
+                                            <FluentIcon Value="@(new Icons.Regular.Size20.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </button>
+                                        <button type="button"
+                                                class="btn-danger-custom settings-icon-btn settings-member-delete-btn"
+                                                title="Ta bort"
+                                                aria-label="@($"Ta bort {member.Name}")"
+                                                disabled="@(isBusy || isSavingColor)"
+                                                @onclick="@(() => PromptDelete(member))">
+                                            <FluentIcon Value="@(new Icons.Regular.Size20.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </button>
+                                    </div>
                                 </div>
+
+                                @if (isColorPickerOpen)
+                                {
+                                    <div id="@colorPickerId"
+                                         class="settings-color-picker"
+                                         role="region"
+                                         aria-label="@($"Välj färg för {member.Name}")"
+                                         @onkeydown="@(e => HandleColorPickerKeyDown(e, member.Id))">
+                                        <div class="settings-color-picker-header">
+                                            <div class="settings-color-picker-heading-group">
+                                                <span class="settings-color-picker-title">Välj färg för @member.Name</span>
+                                                <span class="settings-color-picker-subtitle">Ditt färgval sparas direkt.</span>
+                                            </div>
+                                            <button type="button"
+                                                    class="settings-color-picker-close"
+                                                    title="Stäng färgval"
+                                                    aria-label="Stäng färgval"
+                                                    disabled="@isSavingColor"
+                                                    @onclick="@(() => CloseColorPicker(restoreFocus: true, member.Id))">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </button>
+                                        </div>
+
+                                        @if (!string.IsNullOrWhiteSpace(colorPickerErrorMessage))
+                                        {
+                                            <div class="settings-color-picker-error" role="alert">
+                                                <span aria-hidden="true">⚠️</span>
+                                                <span>@colorPickerErrorMessage</span>
+                                            </div>
+                                        }
+
+                                        <div class="settings-color-grid" role="group" aria-label="@($"Färgpalett för {member.Name}")">
+                                            @foreach (var option in FamilyMemberColorPalette.Options)
+                                            {
+                                                var isSelected = string.Equals(resolvedColor.Key, option.Key, StringComparison.Ordinal);
+                                                <button type="button"
+                                                        class="settings-color-option @(isSelected ? "is-selected" : "")"
+                                                        data-color-option="@option.Key"
+                                                        aria-label="@option.SwedishName"
+                                                        aria-pressed="@(isSelected ? "true" : "false")"
+                                                        disabled="@isSavingColor"
+                                                        @onclick="@(() => SelectMemberColorAsync(member, option))">
+                                                    <span class="settings-color-option-swatch"
+                                                          style="@($"--member-color: {option.Hex};")"
+                                                          aria-hidden="true">
+                                                        @if (isSelected)
+                                                        {
+                                                            <span class="settings-color-option-check" aria-hidden="true">✓</span>
+                                                        }
+                                                    </span>
+                                                    <span class="settings-color-option-label">@option.SwedishName</span>
+                                                </button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
                             }
                         </div>
                     }
@@ -318,6 +409,9 @@
     }
 
     private FamilyMember? memberToDelete;
+    private int? expandedColorMemberId;
+    private bool isSavingColor;
+    private string? colorPickerErrorMessage;
     private CalendarPushSettingsCard? _pushSettingsCard;
     private AppThemeService? _themeService;
     private ElementReference _themeLightBtnRef;
@@ -468,10 +562,86 @@
 
     private void StartEdit(FamilyMember member)
     {
+        expandedColorMemberId = null;
+        colorPickerErrorMessage = null;
         editingMemberId = member.Id;
         editingName = member.Name;
         familyErrorFeedback.Clear();
         renameErrorFeedback.Clear();
+    }
+
+    private void ToggleColorPicker(FamilyMember member)
+    {
+        if (isBusy || isSavingColor)
+            return;
+
+        familyErrorFeedback.Clear();
+        colorPickerErrorMessage = null;
+
+        if (expandedColorMemberId == member.Id)
+        {
+            expandedColorMemberId = null;
+        }
+        else
+        {
+            editingMemberId = null;
+            editingName = string.Empty;
+            renameErrorFeedback.Clear();
+            expandedColorMemberId = member.Id;
+        }
+    }
+
+    private void CloseColorPicker(bool restoreFocus, int memberId)
+    {
+        expandedColorMemberId = null;
+        colorPickerErrorMessage = null;
+        if (restoreFocus)
+        {
+            _pendingFocusElementId = $"settings-member-color-btn-{memberId}";
+        }
+    }
+
+    private void HandleColorPickerKeyDown(KeyboardEventArgs e, int memberId)
+    {
+        if (e.Key == "Escape" && expandedColorMemberId == memberId && !isSavingColor)
+        {
+            CloseColorPicker(restoreFocus: true, memberId);
+        }
+    }
+
+    private async Task SelectMemberColorAsync(FamilyMember member, FamilyMemberColorOption option)
+    {
+        if (isSavingColor || isBusy)
+            return;
+
+        var currentResolved = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+        if (string.Equals(currentResolved.Key, option.Key, StringComparison.Ordinal))
+        {
+            CloseColorPicker(restoreFocus: true, member.Id);
+            return;
+        }
+
+        isSavingColor = true;
+        colorPickerErrorMessage = null;
+
+        try
+        {
+            var updated = await FamilyMemberService.UpdateColorAsync(member.Id, option.Key);
+            await LoadMembersAsync();
+            expandedColorMemberId = null;
+            _pendingFocusElementId = $"settings-member-color-btn-{member.Id}";
+            _pushSettingsCard?.ClearSuccessFeedback();
+            familySuccessFeedback.ShowSuccess($"Färgen för \"{updated.Name}\" uppdaterades till {option.SwedishName}.");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Fel vid sparande av färg för familjemedlem {MemberId}.", member.Id);
+            colorPickerErrorMessage = "Färgen kunde inte sparas. Försök igen.";
+        }
+        finally
+        {
+            isSavingColor = false;
+        }
     }
 
     private void CancelEdit()
@@ -551,6 +721,11 @@
             if (editingMemberId == target.Id)
             {
                 CancelEdit();
+            }
+            if (expandedColorMemberId == target.Id)
+            {
+                expandedColorMemberId = null;
+                colorPickerErrorMessage = null;
             }
             await LoadMembersAsync();
             _pushSettingsCard?.ClearSuccessFeedback();

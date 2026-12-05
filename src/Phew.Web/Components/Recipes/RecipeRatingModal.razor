@@ -77,7 +77,11 @@
                     {
                         var currentStars = row.Stars ?? 0;
                         <div class="rating-member-row" role="listitem">
-                            <span class="rating-member-name" title="@row.FamilyMemberName">@row.FamilyMemberName</span>
+                            <FamilyMemberLabel Name="@row.FamilyMemberName"
+                                               ColorKey="@row.ColorKey"
+                                               CssClass="rating-member-label"
+                                               TextCssClass="rating-member-name"
+                                               SingleLine="true" />
                             <div class="rating-stars-group"
                                  role="group"
                                  aria-label="@($"Betyg för {row.FamilyMemberName}")">

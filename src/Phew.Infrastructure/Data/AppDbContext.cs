@@ -415,6 +415,10 @@ public class AppDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(FamilyMember.MaxNameLength)
                 .UseCollation("NOCASE");
+            entity.Property(e => e.ColorKey)
+                .IsRequired()
+                .HasMaxLength(FamilyMember.MaxColorKeyLength)
+                .HasDefaultValue(FamilyMemberColorPalette.DefaultKey);
             entity.Property(e => e.IsActive).HasDefaultValue(true);
             entity.Property(e => e.SortOrder).HasDefaultValue(0);
 

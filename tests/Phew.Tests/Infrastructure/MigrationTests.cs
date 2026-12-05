@@ -242,5 +242,56 @@ public class MigrationTests : IDisposable
 
         (await context.RecipeRatings.CountAsync()).Should().Be(0);
     }
+
+    [Fact]
+    public async Task Migrate_AddFamilyMemberColorKey_WhenPopulatedDatabase_ShouldAssignDeterministicDistinctColorsAndPreserveRelationships()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_dbPath}")
+            .Options;
+
+        await using var context = new AppDbContext(options);
+
+        var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261121145852_AddRecipeRatings");
+
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO FamilyMembers (Id, Name, IsActive, SortOrder, CreatedAt, UpdatedAt)
+            VALUES
+                (1, 'Anna', 1, 2, 639297000000000000, 639297000000000000),
+                (2, 'Erik', 1, 1, 639297000000000000, 639297000000000000),
+                (3, 'Lisa', 0, 0, 639297000000000000, 639297000000000000);
+
+            INSERT INTO Recipes (Id, Title, Servings, ServingsUnit, IsFavorite, CreatedAt, UpdatedAt)
+            VALUES (1, 'Pannkakor', 4, 'portioner', 0, 639297000000000000, 639297000000000000);
+
+            INSERT INTO RecipeRatings (RecipeId, FamilyMemberId, Stars, CreatedAt, UpdatedAt)
+            VALUES (1, 1, 5, 639297000000000000, 639297000000000000);
+
+            INSERT INTO CalendarEvents (Id, Title, StartDate, IsAllDay, RecurrenceIntervalWeeks, RecurrenceDaysOfWeekMask, CreatedAt, UpdatedAt)
+            VALUES (1, 'Träning', '2026-11-21', 1, 0, 0, 639297000000000000, 639297000000000000);
+
+            INSERT INTO CalendarEventParticipants (CalendarEventId, FamilyMemberId)
+            VALUES (1, 2);
+            """);
+
+        await context.Database.MigrateAsync();
+
+        var appliedAfter = (await context.Database.GetAppliedMigrationsAsync()).ToList();
+        appliedAfter.Should().Contain(m => m.Contains("AddFamilyMemberColorKey"));
+
+        var members = await context.FamilyMembers.AsNoTracking().OrderBy(m => m.Id).ToListAsync();
+        members.Should().HaveCount(3);
+        members[0].ColorKey.Should().Be("sage");
+        members[1].ColorKey.Should().Be("lavender");
+        members[2].ColorKey.Should().Be("dusty-blue");
+
+        var rating = await context.RecipeRatings.AsNoTracking().SingleAsync();
+        rating.FamilyMemberId.Should().Be(1);
+        rating.Stars.Should().Be(5);
+
+        var participant = await context.CalendarEventParticipants.AsNoTracking().SingleAsync();
+        participant.FamilyMemberId.Should().Be(2);
+    }
 }
 

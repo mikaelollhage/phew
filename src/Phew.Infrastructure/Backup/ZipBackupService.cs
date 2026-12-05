@@ -315,6 +315,7 @@ public class ZipBackupService : IBackupService
             {
                 Id = m.Id,
                 Name = m.Name,
+                ColorKey = FamilyMemberColorPalette.ResolveOrDefault(m.ColorKey).Key,
                 IsActive = m.IsActive,
                 SortOrder = m.SortOrder,
                 CreatedAt = m.CreatedAt,
@@ -766,18 +767,31 @@ public class ZipBackupService : IBackupService
                 if (familyMembersToRestore.Count > 0)
                 {
                     var seenMemberNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var usedColorKeys = new List<string?>();
                     if (!replaceExisting)
                     {
-                        var existingNames = await db.FamilyMembers
+                        var existingMembers = await db.FamilyMembers
                             .AsNoTracking()
-                            .Select(m => m.Name)
+                            .Select(m => new { m.Name, m.ColorKey })
                             .ToListAsync(cancellationToken);
-                        foreach (var existingName in existingNames)
+                        foreach (var existing in existingMembers)
                         {
-                            seenMemberNames.Add(existingName);
+                            seenMemberNames.Add(existing.Name);
+                            usedColorKeys.Add(existing.ColorKey);
                         }
                     }
 
+                    // Reserve valid explicit colors from the backup first so legacy/missing
+                    // members do not unnecessarily duplicate explicit colors.
+                    foreach (var dto in familyMembersToRestore)
+                    {
+                        if (FamilyMemberColorPalette.TryNormalizeKey(dto.ColorKey, out var explicitColorKey))
+                        {
+                            usedColorKeys.Add(explicitColorKey);
+                        }
+                    }
+
+                    var legacyFallbackIndex = usedColorKeys.Count;
                     foreach (var memberDto in familyMembersToRestore)
                     {
                         var trimmedName = (memberDto.Name ?? string.Empty).Trim();
@@ -798,9 +812,21 @@ public class ZipBackupService : IBackupService
                                 $"Ogiltig säkerhetskopia: duplicerad familjemedlem \"{trimmedName}\".");
                         }
 
+                        string resolvedColorKey;
+                        if (FamilyMemberColorPalette.TryNormalizeKey(memberDto.ColorKey, out var validColorKey))
+                        {
+                            resolvedColorKey = validColorKey;
+                        }
+                        else
+                        {
+                            resolvedColorKey = FamilyMemberColorPalette.SelectNextColorKey(usedColorKeys, legacyFallbackIndex++);
+                            usedColorKeys.Add(resolvedColorKey);
+                        }
+
                         var member = new FamilyMember
                         {
                             Name = trimmedName,
+                            ColorKey = resolvedColorKey,
                             IsActive = memberDto.IsActive,
                             SortOrder = memberDto.SortOrder,
                             CreatedAt = memberDto.CreatedAt,
@@ -1458,6 +1484,7 @@ public class ZipBackupService : IBackupService
     {
         public int Id { get; set; }
         public string Name { get; set; } = string.Empty;
+        public string? ColorKey { get; set; }
         public bool IsActive { get; set; } = true;
         public int SortOrder { get; set; }
         public DateTimeOffset CreatedAt { get; set; }

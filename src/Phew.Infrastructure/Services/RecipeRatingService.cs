@@ -10,7 +10,8 @@ namespace Phew.Infrastructure.Services;
 public sealed record FamilyMemberRatingRowDto(
     int FamilyMemberId,
     string FamilyMemberName,
-    int? Stars);
+    int? Stars,
+    string ColorKey = FamilyMemberColorPalette.DefaultKey);
 
 public sealed record RecipeRatingModalDataDto(
     int RecipeId,
@@ -109,7 +110,8 @@ public class RecipeRatingService
             .Select(m => new FamilyMemberRatingRowDto(
                 m.Id,
                 m.Name,
-                starsByMemberId.TryGetValue(m.Id, out var stars) ? stars : null))
+                starsByMemberId.TryGetValue(m.Id, out var stars) ? stars : null,
+                FamilyMemberColorPalette.ResolveOrDefault(m.ColorKey).Key))
             .ToList();
 
         var summary = RecipeRatingSummary.FromRatings(ratings);
