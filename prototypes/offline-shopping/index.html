@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="sv" data-theme="light">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" id="theme-color-meta" />
+    <title>Inköpslista (Offline-prototyp) — PHEW!</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('phew.offlineProto.theme');
+                var theme = (saved === 'light' || saved === 'dark')
+                    ? saved
+                    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+                document.documentElement.setAttribute('data-theme', theme);
+                var meta = document.getElementById('theme-color-meta');
+                if (meta) meta.setAttribute('content', theme === 'dark' ? '#141416' : '#ffffff');
+            } catch (e) {}
+        })();
+    </script>
+</head>
+<body>
+    <div class="app-shell">
+        <header class="app-header">
+            <div class="brand-group">
+                <img src="./icon.svg" alt="" class="brand-icon" width="28" height="28" />
+                <span class="brand-name">PHEW!</span>
+                <span class="proto-badge" title="Isolerad lokal prototyp med syntetisk data">Offline-prototyp</span>
+            </div>
+            <button type="button"
+                    id="theme-toggle-btn"
+                    class="icon-btn"
+                    aria-label="Byt tema"
+                    title="Byt ljust eller mörkt tema">
+                <span id="theme-toggle-icon" aria-hidden="true">🌙</span>
+            </button>
+        </header>
+
+        <main class="main-content" id="main-content">
+            <div class="page-head">
+                <div class="page-title-row">
+                    <h1 class="page-title">Inköpslista</h1>
+                    <span id="item-summary" class="item-summary" aria-live="polite"></span>
+                </div>
+                <p id="snapshot-meta" class="snapshot-meta" hidden></p>
+            </div>
+
+            <!-- Discreet availability & pending operations status bar -->
+            <section id="status-bar" class="status-bar" role="status" aria-live="polite">
+                <div class="status-primary-row">
+                    <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+                    <span id="status-primary" class="status-primary">Kontrollerar anslutning…</span>
+                </div>
+                <p id="status-secondary" class="status-secondary" hidden></p>
+                <p id="pending-summary" class="pending-summary" hidden></p>
+            </section>
+
+            <!-- Storage or input error alert -->
+            <div id="error-banner" class="error-banner" role="alert" hidden>
+                <span id="error-message"></span>
+            </div>
+
+            <!-- Missing snapshot state (device has never received a snapshot) -->
+            <section id="missing-snapshot-view" class="empty-snapshot-section" hidden>
+                <p class="missing-title">Ingen inköpslista hämtad ännu</p>
+                <p class="missing-desc">Öppna PHEW! online första gången för att hämta inköpslistan.</p>
+                <div class="proto-init-box">
+                    <p class="proto-init-label">Syntetisk prototypdata (lagras endast lokalt på den här enheten och når aldrig PHEW!-servern):</p>
+                    <div class="proto-init-actions">
+                        <button type="button" id="init-sample-btn" class="btn-primary">
+                            Hämta exempel-snapshot
+                        </button>
+                        <button type="button" id="init-empty-btn" class="btn-secondary">
+                            Hämta tom snapshot
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Initialized shopping list view -->
+            <div id="shopping-view" hidden>
+                <form id="quick-add-form" class="quick-add-form" novalidate>
+                    <label class="sr-only" for="quick-add-input">Lägg till vara</label>
+                    <input id="quick-add-input"
+                           type="text"
+                           class="quick-add-input"
+                           placeholder="Lägg till vara, t.ex. 1,5 l mjölk…"
+                           autocomplete="off"
+                           enterkeyhint="done" />
+                    <button type="submit" id="quick-add-btn" class="btn-primary quick-add-btn">
+                        + Lägg till
+                    </button>
+                </form>
+
+                <!-- Empty initialized snapshot state -->
+                <div id="empty-list-state" class="empty-list-state" hidden>
+                    <p class="empty-list-title">Inköpslistan är tom</p>
+                    <p class="empty-list-desc">Skriv in en vara i fältet ovan för att lägga till den på den här enheten.</p>
+                </div>
+
+                <!-- Unchecked items: "Att handla" -->
+                <section id="unchecked-section" class="list-section" aria-labelledby="unchecked-heading" hidden>
+                    <h2 id="unchecked-heading" class="section-heading">
+                        Att handla <span id="unchecked-count" class="section-count"></span>
+                    </h2>
+                    <div id="all-checked-note" class="all-checked-note" hidden>
+                        Alla varor i listan är klara!
+                    </div>
+                    <ul id="unchecked-list" class="shopping-list" aria-label="Att handla"></ul>
+                </section>
+
+                <!-- Completed items: "Klart" -->
+                <section id="checked-section" class="list-section list-section-completed" aria-labelledby="checked-heading" hidden>
+                    <h2 id="checked-heading" class="section-heading">
+                        Klart <span id="checked-count" class="section-count"></span>
+                    </h2>
+                    <ul id="checked-list" class="shopping-list" aria-label="Klart"></ul>
+                </section>
+
+                <!-- Discreet prototype reset / re-seed controls -->
+                <details class="proto-controls">
+                    <summary class="proto-controls-summary">Prototypverktyg (syntetisk lokal data)</summary>
+                    <div class="proto-controls-body">
+                        <p class="proto-controls-note">
+                            All data är syntetisk testdata lagrad i webbläsarens IndexedDB. Ändringar här påverkar aldrig PHEW!-servern.
+                        </p>
+                        <div class="proto-controls-actions">
+                            <button type="button" id="reseed-sample-btn" class="btn-secondary">
+                                Återställ exempel-snapshot
+                            </button>
+                            <button type="button" id="reseed-empty-btn" class="btn-secondary">
+                                Sätt tom snapshot
+                            </button>
+                            <button type="button" id="clear-data-btn" class="btn-secondary">
+                                Rensa lokal data
+                            </button>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </main>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+</body>
+</html>

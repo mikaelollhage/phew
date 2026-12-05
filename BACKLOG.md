@@ -494,7 +494,7 @@ Långsiktig princip: PHEW! ska knyta ihop information mellan befintliga moduler 
 
 ### BACKUP-2B --- Long-lived Family Data Implementation
 
--   [x] Implementerad och verifierad lokalt (`ShoppingListNotifier.cs`, `TodoNotifier.cs`, `ShoppingListService.cs`, `ZipBackupService.cs`, `BackupPlaceholder.razor`, `RecipeDetail.razor`, `ZipBackupServiceTests.cs`, `WeeklyMenuShoppingServiceTests.cs`, `ContextualFeedbackComponentTests.cs`, `BACKLOG.md`, `ARCHITECTURE.md`, `DESIGN.md`). Förenklad via `BACKUP-2B.1` efter `BACKUP-2C` (`SIMPLIFICATION RECOMMENDED`): oanvänd `OnSourceRestored`/`PublishSourceRestored`/`NotifySourceRestored` samt `CapturedSourceRestoreGeneration` borttagna, `"Ångra"`-valideringen använder auktoritativ låsregistrerad raderingsgeneration och frikopplar osäkra/föråldrade `RecipeId`, samt tydlig svensk varning i `RecipeDetail.razor`. Fysisk enhetsverifiering av ägaren återstår.
+-   [x] Implementerad, driftsatt och **verifierad av ägaren** (`ShoppingListNotifier.cs`, `TodoNotifier.cs`, `ShoppingListService.cs`, `ZipBackupService.cs`, `BackupPlaceholder.razor`, `RecipeDetail.razor`, `ZipBackupServiceTests.cs`, `WeeklyMenuShoppingServiceTests.cs`, `ContextualFeedbackComponentTests.cs`, `BACKLOG.md`, `ARCHITECTURE.md`, `DESIGN.md`). Förenklad via `BACKUP-2B.1` efter `BACKUP-2C` (`SIMPLIFICATION RECOMMENDED`): oanvänd `OnSourceRestored`/`PublishSourceRestored`/`NotifySourceRestored` samt `CapturedSourceRestoreGeneration` borttagna, `"Ångra"`-valideringen använder auktoritativ låsregistrerad raderingsgeneration och frikopplar osäkra/föråldrade `RecipeId`, samt tydlig svensk varning i `RecipeDetail.razor`. Ägaren har bekräftat att portabel ZIP-återställning bevarar aktuell inköpslista.
 -   **Godkänd backup-policy:**
     -   Nya applikationsnivå-ZIP-backuper exkluderar inköpslistan (`ShoppingListItemCount = 0`, tom `shoppingListItems`) och `WeeklyMenuShoppingContributions` (tom `shoppingContributions`) utan att ändra databasen vid export.
     -   ZIP-återställning (`replaceExisting: true` och `false`) bevarar alltid aktuell inköpslista (ID:n, mängder, enheter, kommentarer, avdelningar, kryssstatus, ordning och tidsstämplar) och ignorerar eventuella arkiverade inköpsvaror och bidrag i äldre ZIP-filer.
@@ -505,22 +505,26 @@ Långsiktig princip: PHEW! ska knyta ihop information mellan befintliga moduler 
 -   **Kända begränsningar & kvarstående risker:**
     -   Efter ZIP-återställning saknas historisk bidragsspårning för veckomenyer, vilket innebär att ingredienser som redan finns på inköpslistan är markerade som valda som standard (`IsSelectedByDefault = true`, med synlig överlappningsstatus) och ökar mängden om användaren bekräftar på nytt.
     -   Allmän prenumerantundantagsisolering i `ShoppingListNotifier.NotifyChanged()` kvarstår som förutsättning för `OFFLINE-1C`.
-    -   Fysisk enhetsverifiering och live webbläsarverifiering av ägaren återstår.
 
-### OFFLINE-1 --- Offline-inköpslista (framtida paket)
+### OFFLINE-1 --- Offline-inköpslista
 
 -   `OFFLINE-1A` (arkitekturgranskning) uppdaterad med konsekvenser från `BACKUP-2B`: portabel ZIP-återställning ersätter inte längre inköpslistans identiteter och kräver inte blankettogiltigförklaring av vanliga manuella offline-operationer; framtida synk-metadata ska hållas utanför portabla ZIP-backuper.
--   `OFFLINE-1B` och `OFFLINE-1C` är **ej implementerade**. Uttryckliga kvarstående krav för `OFFLINE-1C`:
-    -   Tillförlitlig `SyncEpoch`/synkidentitetsrotation vid teknisk databas- eller volymåterställning (eftersom enbart revisionsjämförelse inte kan upptäcka en rollback t.ex. från revision 100 till 80 för en klient på revision 70).
-    -   Idempotent synkronisering.
-    -   Säker hantering av mängdändringar under offline-inköp.
-    -   Stabil lokal-till-server-identitetsmappning.
+-   [x] `OFFLINE-1B` (Fristående interaktiv offline-prototyp) implementerad och verifierad lokalt (`prototypes/offline-shopping/*`, `tests/Phew.Tests/js/offline-shopping-proto.test.js`, `BACKLOG.md`). Ägarens interaktiva granskning och fysiska enhetsverifiering återstår.
+    -   **Isoleringsstrategi:** Fristående HTML/CSS/JS-prototyp på egen lokal origin (`http://127.0.0.1:4173/` via `prototypes/offline-shopping/server.mjs`), egen Service Worker (`prototypes/offline-shopping/sw.js`, cache `phew-offline-proto-v1`), egen IndexedDB-databas (`phew_offline_shopping_proto_v1` med separata object stores `snapshot`, `pendingOps`, `meta`) och `localStorage['phew.offlineProto.theme']`. Rör inte produktions-`sw.js`, `Phew.Web`, databas eller riktig familjedata.
+    -   **Verifiering:** `5` nya JS-enhetstester för operationsmodell och IndexedDB-felhantering, samt headless Edge CDP-verifiering av saknad vs tom snapshot, exempel-snapshot, offline-omladdning, avbockning/avmarkering/snabbtillägg offline, väntande-räknare, lagringsfel, stängning/omöppning av webbläsaren med nedstängd server (online webbläsare + onåbar server), isolering och `8/8` vyports-/temakombinationer (`320–1280 px`, ljust & mörkt tema).
+-   `OFFLINE-1C` (produktionssynkronisering) är **ej implementerad**. Uttryckliga kvarstående arkitekturförutsättningar för `OFFLINE-1C`:
+    -   Hållbar operationsidempotens och kvittenshantering (*acknowledgement*).
+    -   Tillförlitlig synkidentitetsrotation (`SyncEpoch`) efter teknisk databas- eller volymåterställning (eftersom enbart revisionsjämförelse inte kan upptäcka en rollback t.ex. från revision 100 till 80 för en klient på revision 70).
+    -   Säker hantering av mängdändringar och sammanslagna varor under offline-inköp.
+    -   Monoton snapshot-acceptans och stabil lokal-till-server-identitetsmappning.
     -   Prenumerantundantagsisolering i `ShoppingListNotifier.NotifyChanged()`.
-    -   Lämpligt API-åtkomstskydd.
+    -   Verifiering av applikationens nätverksåtkomst och säkerhetsgräns.
 
 ---
 
 ## Ändringslogg
+
+-   2026-12-05: `BACKUP-2B` & `BACKUP-2B.1` markerade som driftsatta och verifierade av ägaren (portabel ZIP-återställning bevarar aktuell inköpslista). `OFFLINE-1B` (isolerad offline-inköpslisteprototyp i `prototypes/offline-shopping/` med IndexedDB, fristående Service Worker, syntetisk snapshot-initiering och mobil-först ljust/mörkt UI) implementerad och verifierad med `5` nya JS-enhetstester och headless Edge CDP; `OFFLINE-1C`-förutsättningar bevarade.
 
 -   2026-12-05: `BACKUP-2A`, `BACKUP-2B` & `BACKUP-2B.1` registrerade, implementerade, förenklade och verifierade lokalt (`ShoppingListNotifier.cs`, `TodoNotifier.cs`, `ShoppingListService.cs`, `ZipBackupService.cs`, `BackupPlaceholder.razor`, `RecipeDetail.razor`, `ZipBackupServiceTests.cs`, `WeeklyMenuShoppingServiceTests.cs`, `ContextualFeedbackComponentTests.cs`, `BACKLOG.md`, `ARCHITECTURE.md`, `DESIGN.md`): inköpslistan och `WeeklyMenuShoppingContributions` exkluderas ur portabla ZIP-exporter, aktuell inköpslista bevaras vid återställning med transaktionell `RecipeId`-frikoppling, legacy-ZIP-kompatibilitet bibehålls, global låsordning `TodoService.WriteLock -> ShoppingListService.WriteLock`, auktoritativ `SourceRestoreGeneration`-validering för `"Ångra"` och förhandsgranskningar samt svensk varning vid ogiltigförklarat receptunderlag. Tekniska volym-/DB-backuper oförändrade; fysisk enhetsverifiering återstår.
 
