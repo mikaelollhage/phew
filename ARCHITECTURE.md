@@ -24,7 +24,7 @@ Applikationen omfattar följande funktionella områden:
 
 - **Språkoberoende tekniska identifierare**: PHEW! ska använda engelska, språkoberoende tekniska identifierare och URL-sökvägar i lowercase `kebab-case`, oavsett vilket språk som är valt i användargränssnittet. Användarsynliga texter och etiketter förblir lokaliserade.
 - **Målexempel**: `/inkopslista` → `/shopping-list`, `/hemekonomi-poc` → `/household-finances-poc`.
-- **Migreringsstatus**: Befintliga produktionsrutter ovan gäller tills `ROUTING-1` genomförs efter ägarens verifiering av `OFFLINE-1F`. Framtida migrering ska bevara bakåtkompatibilitet där det behövs, undvika onödiga ändringar av redan etablerade engelska rutter/API-kontrakt och aldrig ogiltigförklara lokalt lagrad offlinedata eller väntande operationer.
+- **Migreringsstatus**: Befintliga produktionsrutter ovan gäller tills `ROUTING-1` genomförs. `ROUTING-1` är uppskjuten till efter utvärdering av `ARCH-OFFLINE-1B` (isolerad Blazor WebAssembly-POC) så att eventuell ruttmigrering samordnas med den valda klientarkitekturen. Framtida migrering ska bevara bakåtkompatibilitet där det behövs, undvika onödiga ändringar av redan etablerade engelska rutter/API-kontrakt och aldrig ogiltigförklara lokalt lagrad offlinedata eller väntande operationer.
 
 ---
 
@@ -426,3 +426,20 @@ Testprojektet `tests/Phew.Tests` omfattar **79 C#-testfiler** och **4 Node.js-te
 - **Integrationstester (`Infrastructure/`, `Integration/`)**: Riktig SQLite i minnet/temp, `ZipBackupService`-transaktioner och Zip-Slip/Zip-Bomb, SSRF-blockering, Web Push-kryptering och `WebApplicationFactory<Program>`-tester (inklusive `/api/voice/shopping-list/add`, `/health` och `deploy.ps1 -DryRun -SkipTests`).
 - **UI-komponenttester (`Components/`)**: `bUnit`-tester för Blazor-sidor, kalender, inköpsimport, matlagningsläge och återanslutningsbanner.
 - **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js`, `swipe-gesture.test.js`, `local-date.test.js` och `quick-nav.test.js` körs direkt med `node`.
+
+---
+
+## 21. Provisorisk Målarkitektur och Isolerad WebAssembly-POC (`ARCH-OFFLINE-1A` / `ARCH-OFFLINE-1B`)
+
+> [!NOTE]
+> **Nuvarande produktion vs. provisorisk målarkitektur:** Avsnitt 1–20 ovan beskriver den **nuvarande produktionsarkitekturen** (Blazor Interactive Server + fristående `/offline-shopping.html`-skal för `/inkopslista`, där vidare `OFFLINE-1F`-övergångsjusteringar nu är frysta utom vid bekräftade dataintegritetsfel). Nedanstående målarkitektur är **provisorisk** och inväntar fysisk utvärdering av POC:n samt separat godkännande före produktionsmigrering.
+
+- **Provisoriskt långsiktigt mål (Alternativ D via Alternativ C):** Ett enhetligt **Blazor WebAssembly SPA-skal (`Phew.Client`)** med klientbaserad routing och layout som kommunicerar med den befintliga ASP.NET Core-servern (`Phew.Web` + `Phew.Infrastructure` + SQLite WAL) via versionerade Minimal API:er (`/api/v1/*`) och tillståndslös Server-Sent Events (SSE). Övergången planeras stegvis via modulvis ruttmigrering (Alternativ C som övergångsmekanism).
+- **Vägledande princip — *Local First, Server Authoritative*:**
+  - **Tier 1 (Lokal läsning + Outbox-skrivning):** Inköpslista, Att göra-listor, Kalender-snabbtillägg — omedelbar rendering från IndexedDB och lokal utlåda (`pendingOps`) med bakgrundssynk mot serverauktoritativ konflikthantering.
+  - **Tier 2 (Offline-lässnapshot + Online-skrivning):** Recept, Matlagningsläge, Veckomeny, Startsidans sammanfattning — full läsbarhet offline från lokal snapshot.
+  - **Tier 3 (Online-exklusiva serverkommandon):** Webbreceptimport (`SsrfValidator`), kvitto-OCR (`Tesseract`), ZIP-backup/återställning, bilduppladdning, menygenerator och inställningar — körs i samma gränssnitt med lugnt lokalt tillgänglighetsbesked offline.
+- **Isolerad POC (`ARCH-OFFLINE-1B`):**
+  - Projektet `src/Phew.Client` kompileras till WebAssembly med `StaticWebAssetBasePath = poc` och serveras isolerat på `/poc/shopping` (`wwwroot/poc/index.html`, `/poc/manifest.webmanifest`, `/poc/sw.js` med scope `/poc/` och cacheprefix `phew-poc-wasm-`).
+  - Återanvänder `Phew.Core.ServingCalculator`, Fluent UI-ikoner, `app.css` och befintliga offline-JS-moduler (`phew-offline-db.js`, `shopping-sync-model.js`, `shopping-offline-store.js`, `shopping-sync-engine.js`) via den tunna bryggan `wwwroot/poc/poc-shopping-bridge.js` mot den isolerade IndexedDB-databasen `phew_offline_poc_v1` och separat `BroadcastChannel` (`phew_offline_poc_sync_v1`).
+  - Minimal realtidsuppdatering via `GET /api/v1/poc/shopping-events` (`text/event-stream` kopplad till `ShoppingListNotifier`). Produktionsrutter, `NavMenu`, `/sw.js`, `phew_offline_v1`, databasschema och driftsättning är orörda.

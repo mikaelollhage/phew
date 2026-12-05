@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" id="theme-color-meta" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PHEW! POC" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <base href="/" />
+    <script>
+        (function () {
+            var key = 'phew.theme';
+            var pref = 'system';
+            try {
+                var stored = window.localStorage ? window.localStorage.getItem(key) : null;
+                if (stored) {
+                    var norm = String(stored).trim().toLowerCase();
+                    if (norm === 'light' || norm === 'dark' || norm === 'system') {
+                        pref = norm;
+                    }
+                }
+            } catch (e) {}
+            var sysDark = true;
+            try {
+                if (window.matchMedia) {
+                    sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                }
+            } catch (e) {}
+            var resolved = pref === 'light' ? 'light' : (pref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light'));
+            var root = document.documentElement;
+            root.setAttribute('data-theme', resolved);
+            root.setAttribute('data-theme-preference', pref);
+            root.style.colorScheme = resolved;
+            var meta = document.getElementById('theme-color-meta');
+            if (meta) {
+                meta.setAttribute('content', resolved === 'light' ? '#FFFFFF' : '#000000');
+            }
+        })();
+    </script>
+    <link rel="manifest" href="/poc/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/css/offline-shopping.css" />
+    <title>Inköpslista (WASM POC) — PHEW!</title>
+</head>
+<body>
+    <div id="app">
+        <div class="app-container">
+            <div class="app-main">
+                <div class="app-top-chrome">
+                    <header class="app-mobile-header offline-app-header">
+                        <div class="offline-header-spacer" aria-hidden="true"></div>
+                        <div class="brand-compact">
+                            <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                            <div class="brand-text">
+                                <div class="brand-title">PHEW<span>!</span></div>
+                                <div class="brand-subtitle">WASM POC</div>
+                            </div>
+                        </div>
+                        <div class="offline-header-spacer" aria-hidden="true"></div>
+                    </header>
+                    <div class="rb-reconnect-modal offline-status-banner is-offline" role="status">
+                        <div class="rb-reconnect-status">
+                            <span class="offline-status-dot" aria-hidden="true"></span>
+                            <div class="rb-reconnect-copy">
+                                <span class="rb-reconnect-text">Startar…</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <main class="app-content">
+                    <div class="shopping-page-container">
+                        <div class="page-header shopping-page-header">
+                            <div>
+                                <h1 class="page-title">🛒 Inköpslista</h1>
+                                <p class="page-subtitle shopping-page-subtitle">Läser in WebAssembly-POC…</p>
+                            </div>
+                        </div>
+                    </div>
+                </main>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="/poc/poc-shopping-bridge.js"></script>
+    <script src="/_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module"></script>
+    <script src="/poc/_framework/blazor.webassembly.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/poc/sw.js', { scope: '/poc/' }).catch(function () {});
+        }
+    </script>
+</body>
+</html>

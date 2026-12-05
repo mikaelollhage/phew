@@ -18,6 +18,19 @@ export const SYNC_ENDPOINTS = Object.freeze({
     OPERATIONS: '/api/v1/shopping-list/sync/operations'
 });
 
+export const SYNC_EVENTS = Object.freeze({
+    STARTED: 'sync_started',
+    COMPLETED: 'sync_completed',
+    IDLE: 'sync_idle',
+    FAILED: 'sync_failed',
+    RATE_LIMITED: 'sync_rate_limited',
+    HTTP_ERROR: 'sync_http_error',
+    BLOCKED: 'sync_blocked',
+    IDENTITY_MISMATCH: 'identity_mismatch',
+    PARTIAL_STORAGE_LOSS: 'partial_storage_loss',
+    STALE_CONTEXT: 'sync_stale_context'
+});
+
 export const DEFAULT_RETRY_DELAYS_MS = [2000, 5000, 15000, 30000];
 export const DEFAULT_REQUEST_TIMEOUT_MS = 6000;
 export const DEFAULT_PROBE_TIMEOUT_MS = 2500;
@@ -187,14 +200,14 @@ export class ShoppingSyncEngine {
         }
 
         this._inFlightPromise = withOfflineLock(SYNC_LOCK_NAME, async () => {
-            this._emit({ type: 'sync_started' });
+            this._emit({ type: SYNC_EVENTS.STARTED });
             try {
                 let state = await this._store.readState();
 
                 if (detectPartialStorageLoss(state)) {
                     this._clearRetryTimer();
                     this._emit({
-                        type: 'partial_storage_loss',
+                        type: SYNC_EVENTS.PARTIAL_STORAGE_LOSS,
                         pendingOps: state.pendingOps
                     });
                     return {
@@ -208,16 +221,16 @@ export class ShoppingSyncEngine {
                         const res = await this.refreshSnapshot();
                         this._retryIndex = 0;
                         this._clearRetryTimer();
-                        this._emit({ type: 'sync_completed', serverReachable: true, conflicts: [] });
+                        this._emit({ type: SYNC_EVENTS.COMPLETED, serverReachable: true, conflicts: [] });
                         return { status: res.accepted ? 'synced' : res.reason, serverReachable: true };
                     }
-                    this._emit({ type: 'sync_idle', serverReachable: true });
+                    this._emit({ type: SYNC_EVENTS.IDLE, serverReachable: true });
                     return { status: 'no_snapshot' };
                 }
 
                 if (state.meta?.identityMismatch) {
                     this._emit({
-                        type: 'identity_mismatch',
+                        type: SYNC_EVENTS.IDENTITY_MISMATCH,
                         reason: state.meta.identityMismatch.reason,
                         serverReachable: true
                     });
@@ -270,7 +283,7 @@ export class ShoppingSyncEngine {
                             );
                             this._clearRetryTimer();
                             this._emit({
-                                type: 'identity_mismatch',
+                                type: SYNC_EVENTS.IDENTITY_MISMATCH,
                                 reason: mismatchBody.mismatchReason,
                                 serverReachable: true
                             });
@@ -310,7 +323,7 @@ export class ShoppingSyncEngine {
 
                     if (!applied.applied) {
                         this._clearRetryTimer();
-                        this._emit({ type: 'sync_stale_context', serverReachable: true });
+                        this._emit({ type: SYNC_EVENTS.STALE_CONTEXT, serverReachable: true });
                         return { status: 'stale_context', serverReachable: true };
                     }
 
@@ -321,7 +334,7 @@ export class ShoppingSyncEngine {
                     state = await this._store.readState();
                     if (detectPartialStorageLoss(state)) {
                         this._clearRetryTimer();
-                        this._emit({ type: 'partial_storage_loss', pendingOps: state.pendingOps });
+                        this._emit({ type: SYNC_EVENTS.PARTIAL_STORAGE_LOSS, pendingOps: state.pendingOps });
                         return { status: 'partial_storage_loss', pendingCount: state.pendingOps.length };
                     }
 
@@ -332,7 +345,7 @@ export class ShoppingSyncEngine {
                     if (state.pendingOps.length > 0 && !madeProgress) {
                         this._clearRetryTimer();
                         this._emit({
-                            type: 'sync_blocked',
+                            type: SYNC_EVENTS.BLOCKED,
                             reason: 'no_progress',
                             pendingCount: state.pendingOps.length,
                             serverReachable: true
@@ -360,7 +373,7 @@ export class ShoppingSyncEngine {
                     };
                     const snapRes = await this.refreshSnapshot({ expectedContext });
                     if (!snapRes.accepted && (snapRes.reason === 'dataset_mismatch' || snapRes.reason === 'epoch_mismatch')) {
-                        this._emit({ type: 'identity_mismatch', reason: snapRes.reason, serverReachable: true });
+                        this._emit({ type: SYNC_EVENTS.IDENTITY_MISMATCH, reason: snapRes.reason, serverReachable: true });
                         return { status: 'identity_mismatch', reason: snapRes.reason, serverReachable: true };
                     }
                 }
@@ -368,7 +381,7 @@ export class ShoppingSyncEngine {
                 state = await this._store.readState();
                 if (state.pendingOps.length > 0) {
                     this._emit({
-                        type: 'sync_blocked',
+                        type: SYNC_EVENTS.BLOCKED,
                         reason: 'batch_limit',
                         pendingCount: state.pendingOps.length,
                         serverReachable: true
@@ -386,7 +399,7 @@ export class ShoppingSyncEngine {
                 this._pendingRetryDelayOverrideMs = null;
                 this._clearRetryTimer();
                 this._emit({
-                    type: 'sync_completed',
+                    type: SYNC_EVENTS.COMPLETED,
                     serverReachable: true,
                     conflicts: collectedConflicts
                 });
@@ -396,7 +409,7 @@ export class ShoppingSyncEngine {
                     if (err.httpStatus === 429) {
                         this._pendingRetryDelayOverrideMs = err.retryAfterMs;
                         this._emit({
-                            type: 'sync_rate_limited',
+                            type: SYNC_EVENTS.RATE_LIMITED,
                             httpStatus: 429,
                             serverReachable: true,
                             message: err.message
@@ -411,7 +424,7 @@ export class ShoppingSyncEngine {
 
                     this._clearRetryTimer();
                     this._emit({
-                        type: 'sync_http_error',
+                        type: SYNC_EVENTS.HTTP_ERROR,
                         httpStatus: err.httpStatus,
                         serverReachable: true,
                         message: err.message,
@@ -426,7 +439,7 @@ export class ShoppingSyncEngine {
                 }
 
                 this._emit({
-                    type: 'sync_failed',
+                    type: SYNC_EVENTS.FAILED,
                     serverReachable: false,
                     error: err
                 });

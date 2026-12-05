@@ -1,0 +1,19 @@
+<Router AppAssembly="@typeof(PocApp).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Sidan hittades inte — PHEW! POC</PageTitle>
+        <div class="app-container">
+            <div class="app-main">
+                <main class="app-content">
+                    <div class="detail-card">
+                        <p>Sidan hittades inte i POC-skalet.</p>
+                        <a href="/poc/shopping" class="btn-primary-custom">Öppna POC Inköpslista</a>
+                    </div>
+                </main>
+            </div>
+        </div>
+    </NotFound>
+</Router>

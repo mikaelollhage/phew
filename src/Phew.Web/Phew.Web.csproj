@@ -7,11 +7,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Phew.Client\Phew.Client.csproj" />
     <ProjectReference Include="..\Phew.Core\Phew.Core.csproj" />
     <ProjectReference Include="..\Phew.Infrastructure\Phew.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.0" />
     <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components" Version="4.13.2" />
     <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components.Icons" Version="4.13.2" />
   </ItemGroup>
@@ -31,16 +33,33 @@
       <_OfflineShellAsset Include="wwwroot\icons\icon-192.png" />
       <_OfflineShellAsset Include="wwwroot\manifest.webmanifest" />
     </ItemGroup>
+    <ItemGroup>
+      <_PocShellAsset Include="wwwroot\poc\index.html" />
+      <_PocShellAsset Include="wwwroot\poc\poc-shopping-bridge.js" />
+      <_PocShellAsset Include="wwwroot\poc\manifest.webmanifest" />
+      <_PocShellAsset Include="wwwroot\app.css" />
+      <_PocShellAsset Include="wwwroot\css\offline-shopping.css" />
+      <_PocShellAsset Include="wwwroot\js\offline\phew-offline-db.js" />
+      <_PocShellAsset Include="wwwroot\js\offline\shopping-sync-model.js" />
+      <_PocShellAsset Include="wwwroot\js\offline\shopping-offline-store.js" />
+      <_PocShellAsset Include="wwwroot\js\offline\shopping-sync-engine.js" />
+      <_PocShellAsset Include="wwwroot\favicon.svg" />
+      <_PocShellAsset Include="wwwroot\icons\icon-192.png" />
+    </ItemGroup>
     <GetFileHash Files="@(_OfflineShellAsset)" Algorithm="SHA256" HashEncoding="Hex">
       <Output TaskParameter="Items" ItemName="_OfflineShellHashedAsset" />
     </GetFileHash>
+    <GetFileHash Files="@(_PocShellAsset)" Algorithm="SHA256" HashEncoding="Hex">
+      <Output TaskParameter="Items" ItemName="_PocShellHashedAsset" />
+    </GetFileHash>
     <PropertyGroup>
       <_OfflineShellManifest>@(_OfflineShellHashedAsset->'%(Identity)=%(FileHash)', '|')</_OfflineShellManifest>
+      <_PocShellManifest>@(_PocShellHashedAsset->'%(Identity)=%(FileHash)', '|')</_PocShellManifest>
       <_OfflineShellHashFile>$(IntermediateOutputPath)OfflineShellBuildInfo.g.cs</_OfflineShellHashFile>
     </PropertyGroup>
     <WriteLinesToFile
       File="$(_OfflineShellHashFile)"
-      Lines="// &lt;auto-generated /&gt;;namespace Phew.Web%3B;internal static class OfflineShellBuildInfo;{;    internal const string AssetManifest = &quot;$(_OfflineShellManifest.Replace('\', '/'))&quot;%3B;}"
+      Lines="// &lt;auto-generated /&gt;;namespace Phew.Web%3B;internal static class OfflineShellBuildInfo;{;    internal const string AssetManifest = &quot;$(_OfflineShellManifest.Replace('\', '/'))&quot;%3B;    internal const string PocAssetManifest = &quot;$(_PocShellManifest.Replace('\', '/'))&quot;%3B;}"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
     <ItemGroup>

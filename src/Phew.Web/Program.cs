@@ -184,24 +184,45 @@ app.UseRateLimiter();
 var offlineShellCacheHash = Convert.ToHexString(
     System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes(Phew.Web.OfflineShellBuildInfo.AssetManifest)))[..12].ToLowerInvariant();
+var pocShellCacheHash = Convert.ToHexString(
+    System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(Phew.Web.OfflineShellBuildInfo.PocAssetManifest)))[..12].ToLowerInvariant();
 
 app.Use(async (context, next) =>
 {
-    if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
-        string.Equals(context.Request.Path.Value, "/sw.js", StringComparison.Ordinal))
+    if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
     {
-        var swPath = Path.Combine(app.Environment.WebRootPath, "sw.js");
-        if (File.Exists(swPath))
+        if (string.Equals(context.Request.Path.Value, "/sw.js", StringComparison.Ordinal))
         {
-            var swTemplate = await File.ReadAllTextAsync(swPath, context.RequestAborted);
-            var swContent = swTemplate.Replace("__OFFLINE_CACHE_HASH__", offlineShellCacheHash, StringComparison.Ordinal);
-            context.Response.ContentType = "application/javascript; charset=utf-8";
-            context.Response.Headers.CacheControl = "no-cache";
-            if (HttpMethods.IsGet(context.Request.Method))
+            var swPath = Path.Combine(app.Environment.WebRootPath, "sw.js");
+            if (File.Exists(swPath))
             {
-                await context.Response.WriteAsync(swContent, context.RequestAborted);
+                var swTemplate = await File.ReadAllTextAsync(swPath, context.RequestAborted);
+                var swContent = swTemplate.Replace("__OFFLINE_CACHE_HASH__", offlineShellCacheHash, StringComparison.Ordinal);
+                context.Response.ContentType = "application/javascript; charset=utf-8";
+                context.Response.Headers.CacheControl = "no-cache";
+                if (HttpMethods.IsGet(context.Request.Method))
+                {
+                    await context.Response.WriteAsync(swContent, context.RequestAborted);
+                }
+                return;
             }
-            return;
+        }
+        else if (string.Equals(context.Request.Path.Value, "/poc/sw.js", StringComparison.Ordinal))
+        {
+            var pocSwPath = Path.Combine(app.Environment.WebRootPath, "poc", "sw.js");
+            if (File.Exists(pocSwPath))
+            {
+                var swTemplate = await File.ReadAllTextAsync(pocSwPath, context.RequestAborted);
+                var swContent = swTemplate.Replace("__POC_CACHE_HASH__", pocShellCacheHash, StringComparison.Ordinal);
+                context.Response.ContentType = "application/javascript; charset=utf-8";
+                context.Response.Headers.CacheControl = "no-cache";
+                if (HttpMethods.IsGet(context.Request.Method))
+                {
+                    await context.Response.WriteAsync(swContent, context.RequestAborted);
+                }
+                return;
+            }
         }
     }
 
@@ -343,6 +364,77 @@ app.MapPost("/api/v1/shopping-list/sync/operations", async (
         return Results.BadRequest(new { error = ex.Message });
     }
 }).RequireRateLimiting("shopping-sync");
+
+// Isolated ARCH-OFFLINE-1B POC endpoints (does not affect production routes or offline behavior)
+app.MapGet("/api/v1/poc/shopping-events", async (
+    HttpContext httpContext,
+    ShoppingListNotifier notifier,
+    CancellationToken ct) =>
+{
+    SetNoStoreHeaders(httpContext.Response);
+    httpContext.Response.ContentType = "text/event-stream; charset=utf-8";
+    httpContext.Response.Headers["X-Accel-Buffering"] = "no";
+
+    var channel = System.Threading.Channels.Channel.CreateBounded<long>(
+        new System.Threading.Channels.BoundedChannelOptions(1)
+        {
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false
+        });
+
+    void OnChanged(long version) => channel.Writer.TryWrite(version);
+    notifier.OnChanged += OnChanged;
+
+    try
+    {
+        await httpContext.Response.WriteAsync($"event: connected\ndata: {{\"version\":{notifier.Version}}}\n\n", ct);
+        await httpContext.Response.Body.FlushAsync(ct);
+
+        while (!ct.IsCancellationRequested)
+        {
+            using var keepAliveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            keepAliveCts.CancelAfter(TimeSpan.FromSeconds(25));
+            try
+            {
+                if (await channel.Reader.WaitToReadAsync(keepAliveCts.Token))
+                {
+                    while (channel.Reader.TryRead(out var version))
+                    {
+                        await httpContext.Response.WriteAsync($"event: shopping-changed\ndata: {{\"version\":{version}}}\n\n", ct);
+                    }
+                    await httpContext.Response.Body.FlushAsync(ct);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                await httpContext.Response.WriteAsync(": keepalive\n\n", ct);
+                await httpContext.Response.Body.FlushAsync(ct);
+            }
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        // Normal client disconnect
+    }
+    finally
+    {
+        notifier.OnChanged -= OnChanged;
+        channel.Writer.TryComplete();
+    }
+});
+
+app.MapGet("/poc/shopping", async (HttpContext httpContext) =>
+{
+    var pocHtmlPath = Path.Combine(app.Environment.WebRootPath, "poc", "index.html");
+    if (!File.Exists(pocHtmlPath))
+    {
+        return Results.NotFound();
+    }
+
+    httpContext.Response.Headers.CacheControl = "no-cache";
+    return Results.File(pocHtmlPath, "text/html; charset=utf-8");
+});
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

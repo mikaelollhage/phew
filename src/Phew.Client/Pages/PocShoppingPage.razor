@@ -1,0 +1,471 @@
+@page "/poc/shopping"
+@implements IAsyncDisposable
+@inject ServingCalculator ServingCalculator
+@inject IJSRuntime JSRuntime
+@using Phew.Client.Models
+
+<PageTitle>Inköpslista (WASM POC) — PHEW!</PageTitle>
+
+<FluentDesignTheme Mode="@fluentThemeMode" />
+
+<div class="app-container">
+    <div class="app-main">
+        <div class="app-top-chrome">
+            <header class="app-mobile-header offline-app-header">
+                <div class="offline-header-spacer" aria-hidden="true"></div>
+                <div class="brand-compact">
+                    <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                    <div class="brand-text">
+                        <div class="brand-title">PHEW<span>!</span></div>
+                        <div class="brand-subtitle">WASM POC</div>
+                    </div>
+                </div>
+                <div class="offline-header-spacer" aria-hidden="true"></div>
+            </header>
+
+            <div id="poc-status-bar"
+                 class="rb-reconnect-modal offline-status-banner @GetStatusBannerCssClass()"
+                 role="status"
+                 aria-live="polite">
+                <div class="rb-reconnect-status">
+                    <span class="offline-status-dot" aria-hidden="true"></span>
+                    <div class="rb-reconnect-copy">
+                        <span id="poc-status-primary" class="rb-reconnect-text">@GetStatusPrimaryText()</span>
+                    </div>
+                </div>
+                @if (ShowRetrySyncButton)
+                {
+                    <div class="rb-reconnect-actions">
+                        <button type="button"
+                                id="poc-retry-sync-btn"
+                                class="btn-secondary-custom rb-reconnect-btn"
+                                @onclick="SyncNowAsync">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Synkronisera</span>
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <main class="app-content" id="main-content">
+            <div class="shopping-page-container">
+                <div class="page-header shopping-page-header">
+                    <div>
+                        <h1 class="page-title">🛒 Inköpslista</h1>
+                        @if (state.HasSnapshot)
+                        {
+                            <p class="shopping-header-counts" aria-live="polite">
+                                <strong>@state.UncheckedItems.Count</strong> kvar att handla · <span>@state.CheckedItems.Count klara</span>
+                            </p>
+                        }
+                        else
+                        {
+                            <p class="page-subtitle shopping-page-subtitle">Isolerad WebAssembly-POC (`phew_offline_poc_v1`).</p>
+                        }
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(localActionError) || !string.IsNullOrWhiteSpace(state.LastError))
+                {
+                    <div id="poc-error-banner" class="detail-card offline-error-banner" role="alert">
+                        <span>@(localActionError ?? state.LastError)</span>
+                    </div>
+                }
+
+                @if (state.HasIdentityMismatch)
+                {
+                    <section id="poc-identity-mismatch-banner" class="detail-card shopping-offline-notice" role="alert">
+                        <p class="shopping-offline-notice-title">Inköpslistan på servern har återställts</p>
+                        <p class="shopping-offline-notice-desc">
+                            Serverns inköpslista har bytts ut eller återställts sedan din senaste synkronisering. Dina osparade ändringar finns kvar nedan så att ingenting går förlorat.
+                        </p>
+                        @if (state.PendingMismatchLabels.Count > 0)
+                        {
+                            <ul class="shopping-offline-conflict-list">
+                                @foreach (var label in state.PendingMismatchLabels)
+                                {
+                                    <li>@label</li>
+                                }
+                            </ul>
+                        }
+                        <div class="shopping-offline-notice-actions">
+                            <button type="button"
+                                    id="poc-accept-server-reset-btn"
+                                    class="btn-primary-custom"
+                                    @onclick="AcceptServerResetAsync">
+                                Hämta ny lista från servern
+                            </button>
+                        </div>
+                    </section>
+                }
+
+                @if (state.Conflicts.Count > 0)
+                {
+                    <section id="poc-conflict-banner" class="detail-card shopping-offline-notice" role="status" aria-live="polite">
+                        <p class="shopping-offline-notice-title">Ändringar att granska</p>
+                        <ul class="shopping-offline-conflict-list">
+                            @foreach (var conflict in state.Conflicts)
+                            {
+                                <li class="shopping-offline-conflict-item">
+                                    <span>@conflict.Message</span>
+                                    <button type="button"
+                                            class="btn-secondary-custom shopping-offline-dismiss-btn"
+                                            @onclick="@(() => DismissConflictAsync(conflict.ReviewId))">
+                                        OK, stäng
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (isInitializing)
+                {
+                    <div class="detail-card shopping-list-card">
+                        <div class="shopping-loading-wrap">
+                            <FluentProgressRing />
+                        </div>
+                    </div>
+                }
+                else if (!state.HasSnapshot)
+                {
+                    <section id="poc-missing-snapshot" class="detail-card shopping-list-card">
+                        <div class="shopping-empty-state">
+                            <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
+                            <p class="shopping-empty-title">Ingen inköpslista hämtad ännu</p>
+                            <p class="shopping-empty-desc">
+                                Anslut till testservern en gång så hämtas listan till den här enheten.
+                            </p>
+                            <div class="offline-missing-actions">
+                                <button type="button"
+                                        id="poc-fetch-snapshot-btn"
+                                        class="btn-primary-custom"
+                                        @onclick="SyncNowAsync">
+                                    Hämta lista
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                }
+                else
+                {
+                    <form class="detail-card shopping-quick-add-card" @onsubmit="AddManualItemAsync" @onsubmit:preventDefault="true" novalidate>
+                        <div class="shopping-quick-add-row">
+                            <input id="poc-shopping-input"
+                                   type="text"
+                                   class="form-input-custom shopping-manual-input"
+                                   placeholder="Lägg till vara, t.ex. 1,5 l mjölk..."
+                                   autocomplete="off"
+                                   maxlength="200"
+                                   enterkeyhint="done"
+                                   aria-label="Lägg till vara manuellt"
+                                   @bind="manualInput"
+                                   @bind:event="oninput" />
+                            <button type="submit"
+                                    id="poc-shopping-add-btn"
+                                    class="btn-primary-custom shopping-add-btn">
+                                + Lägg till
+                            </button>
+                        </div>
+                    </form>
+
+                    <div class="detail-card shopping-list-card">
+                        <div class="detail-card-title shopping-section-header">
+                            <span>Att handla (@state.UncheckedItems.Count)</span>
+                            @if (TotalItemCount > 0)
+                            {
+                                <span class="shopping-section-subcount">
+                                    @state.CheckedItems.Count av @TotalItemCount klara
+                                </span>
+                            }
+                        </div>
+
+                        @if (TotalItemCount == 0)
+                        {
+                            <div class="shopping-empty-state">
+                                <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
+                                <p class="shopping-empty-title">Inköpslistan är tom</p>
+                                <p class="shopping-empty-desc">Skriv in en vara i fältet ovan för att lägga till den.</p>
+                            </div>
+                        }
+                        else if (state.UncheckedItems.Count == 0)
+                        {
+                            <div class="shopping-all-checked-banner" role="status">
+                                <span>🎉 Alla varor i listan är klara!</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <ul id="poc-unchecked-list" class="ingredient-list shopping-items-list shopping-unchecked-list" aria-label="Att handla">
+                                @foreach (var item in state.UncheckedItems)
+                                {
+                                    <li @key="item.Key"
+                                        class="ingredient-item shopping-item-row"
+                                        data-item-key="@item.Key">
+                                        <div class="shopping-row-main-line">
+                                            <div class="shopping-row-check-target"
+                                                 role="checkbox"
+                                                 aria-checked="false"
+                                                 tabindex="0"
+                                                 aria-label="@($"Markera {item.DisplayText} som klar")"
+                                                 @onclick="@(() => ToggleItemCheckedAsync(item, true))"
+                                                 @onkeydown="@(e => HandleRowKeyDownAsync(e, item, true))">
+                                                <div class="shopping-item-body">
+                                                    <div class="shopping-item-text">
+                                                        @if (item.Quantity.HasValue)
+                                                        {
+                                                            <span class="shopping-item-qty">@($"{ServingCalculator.FormatQuantityRange(item.Quantity, item.QuantityMax)} ")</span>
+                                                        }
+                                                        @if (!string.IsNullOrWhiteSpace(item.Unit))
+                                                        {
+                                                            <span class="shopping-item-unit">@($"{item.Unit.Trim()} ")</span>
+                                                        }
+                                                        <span class="shopping-item-name">@item.Name</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </li>
+                                }
+                            </ul>
+                        }
+
+                        @if (state.CheckedItems.Count > 0)
+                        {
+                            <div class="shopping-checked-section">
+                                <div class="shopping-checked-header">
+                                    <h3 class="shopping-checked-title">
+                                        Klart (@state.CheckedItems.Count)
+                                    </h3>
+                                </div>
+                                <ul id="poc-checked-list" class="ingredient-list shopping-items-list shopping-checked-list" aria-label="Klart">
+                                    @foreach (var item in state.CheckedItems)
+                                    {
+                                        <li @key="item.Key"
+                                            class="ingredient-item checked shopping-item-row"
+                                            data-item-key="@item.Key">
+                                            <div class="shopping-row-check-target"
+                                                 role="checkbox"
+                                                 aria-checked="true"
+                                                 tabindex="0"
+                                                 aria-label="@($"Återställ {item.DisplayText} till att handla")"
+                                                 @onclick="@(() => ToggleItemCheckedAsync(item, false))"
+                                                 @onkeydown="@(e => HandleRowKeyDownAsync(e, item, false))">
+                                                <div class="shopping-item-body">
+                                                    <span class="shopping-checked-text">@item.DisplayText</span>
+                                                </div>
+                                            </div>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </main>
+    </div>
+</div>
+
+@code {
+    private PocShoppingStateDto state = new();
+    private string manualInput = string.Empty;
+    private string? localActionError;
+    private bool isInitializing = true;
+    private bool _isDisposed;
+    private DesignThemeModes fluentThemeMode = DesignThemeModes.System;
+    private DotNetObjectReference<PocShoppingPage>? _dotNetRef;
+
+    private int TotalItemCount => state.UncheckedItems.Count + state.CheckedItems.Count;
+
+    private bool IsOfflineMode => !state.BrowserOnline || !state.ServerReachable;
+
+    private bool ShowRetrySyncButton =>
+        state.HasSnapshot &&
+        !state.IsSyncing &&
+        !state.HasIdentityMismatch &&
+        (!string.IsNullOrWhiteSpace(state.LastError) || !string.IsNullOrWhiteSpace(localActionError));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _isDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            var themePref = await JSRuntime.InvokeAsync<string>("phewPocShopping.getThemePreference");
+            fluentThemeMode = themePref switch
+            {
+                "light" => DesignThemeModes.Light,
+                "dark" => DesignThemeModes.Dark,
+                _ => DesignThemeModes.System
+            };
+
+            _dotNetRef = DotNetObjectReference.Create(this);
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>("phewPocShopping.initialize", _dotNetRef);
+        }
+        catch (Exception ex)
+        {
+            localActionError = $"Kunde inte initiera lokal lagring: {ex.Message}";
+        }
+        finally
+        {
+            isInitializing = false;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public Task OnBridgeStateUpdatedAsync(PocShoppingStateDto updatedState)
+    {
+        if (_isDisposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        state = updatedState;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task AddManualItemAsync()
+    {
+        localActionError = null;
+        var trimmed = manualInput?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return;
+        }
+
+        manualInput = string.Empty;
+        try
+        {
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>("phewPocShopping.enqueueAddItem", trimmed);
+        }
+        catch (Exception ex)
+        {
+            manualInput = trimmed;
+            localActionError = ex.Message;
+        }
+    }
+
+    private async Task ToggleItemCheckedAsync(PocShoppingItemDto item, bool desiredChecked)
+    {
+        localActionError = null;
+        try
+        {
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>(
+                "phewPocShopping.enqueueSetChecked",
+                item.Key,
+                desiredChecked);
+        }
+        catch (Exception ex)
+        {
+            localActionError = ex.Message;
+        }
+    }
+
+    private async Task HandleRowKeyDownAsync(KeyboardEventArgs e, PocShoppingItemDto item, bool desiredChecked)
+    {
+        if (e.Key == " " || e.Key == "Enter")
+        {
+            await ToggleItemCheckedAsync(item, desiredChecked);
+        }
+    }
+
+    private async Task SyncNowAsync()
+    {
+        localActionError = null;
+        try
+        {
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>("phewPocShopping.syncNow");
+        }
+        catch (Exception ex)
+        {
+            localActionError = ex.Message;
+        }
+    }
+
+    private async Task DismissConflictAsync(string reviewId)
+    {
+        localActionError = null;
+        try
+        {
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>("phewPocShopping.dismissConflict", reviewId);
+        }
+        catch (Exception ex)
+        {
+            localActionError = ex.Message;
+        }
+    }
+
+    private async Task AcceptServerResetAsync()
+    {
+        localActionError = null;
+        try
+        {
+            state = await JSRuntime.InvokeAsync<PocShoppingStateDto>("phewPocShopping.acceptServerReset");
+        }
+        catch (Exception ex)
+        {
+            localActionError = ex.Message;
+        }
+    }
+
+    private string GetStatusBannerCssClass()
+    {
+        if (state.IsSyncing)
+        {
+            return "is-syncing";
+        }
+        if (!string.IsNullOrWhiteSpace(localActionError) || !string.IsNullOrWhiteSpace(state.LastError) || state.HasIdentityMismatch)
+        {
+            return "is-warning";
+        }
+        if (!state.CheckedServerOnce || IsOfflineMode)
+        {
+            return "is-offline";
+        }
+        return "is-online";
+    }
+
+    private string GetStatusPrimaryText()
+    {
+        if (state.IsSyncing)
+        {
+            return state.PendingCount > 0
+                ? $"Synkroniserar · {state.PendingCount} kvar…"
+                : "Synkroniserar…";
+        }
+        if (!string.IsNullOrWhiteSpace(localActionError) || !string.IsNullOrWhiteSpace(state.LastError) || state.HasIdentityMismatch)
+        {
+            return "Kunde inte synkronisera";
+        }
+        if (!state.CheckedServerOnce || IsOfflineMode)
+        {
+            return state.PendingCount > 0
+                ? $"Handlar offline · {state.PendingCount} väntar på synk"
+                : "Handlar offline";
+        }
+        return state.PendingCount > 0
+            ? $"Synkroniserar · {state.PendingCount} kvar…"
+            : "Synkroniserad";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _isDisposed = true;
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phewPocShopping.dispose");
+        }
+        catch
+        {
+            // Ignore JS interop errors during teardown
+        }
+        _dotNetRef?.Dispose();
+    }
+}
