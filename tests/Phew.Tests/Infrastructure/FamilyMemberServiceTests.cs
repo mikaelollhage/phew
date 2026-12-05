@@ -337,4 +337,108 @@ public class FamilyMemberServiceTests : IDisposable
         var reactivated = await _service.ReactivateAsync(anna.Id);
         reactivated.ColorKey.Should().Be("turquoise");
     }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldSupportNameOnly_ColorOnly_AndCombinedUpdates_WithSingleNotification()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        var v0 = _notifier.Version;
+
+        // Name-only
+        var nameUpdated = await _service.UpdateAsync(anna.Id, "Anna-Karin", anna.ColorKey, anna.Name, anna.ColorKey);
+        nameUpdated.Name.Should().Be("Anna-Karin");
+        nameUpdated.ColorKey.Should().Be("sage");
+        _notifier.Version.Should().Be(v0 + 1);
+
+        // Color-only
+        var colorUpdated = await _service.UpdateAsync(anna.Id, "Anna-Karin", "lavender", "Anna-Karin", "sage");
+        colorUpdated.Name.Should().Be("Anna-Karin");
+        colorUpdated.ColorKey.Should().Be("lavender");
+        _notifier.Version.Should().Be(v0 + 2);
+
+        // Combined
+        var bothUpdated = await _service.UpdateAsync(anna.Id, "Anneli", "turquoise", "Anna-Karin", "lavender");
+        bothUpdated.Id.Should().Be(anna.Id);
+        bothUpdated.Name.Should().Be("Anneli");
+        bothUpdated.ColorKey.Should().Be("turquoise");
+        _notifier.Version.Should().Be(v0 + 3);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenValidationFails_ShouldPreventBothChanges()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        await _service.CreateAsync("Erik");
+        var versionBefore = _notifier.Version;
+
+        // Invalid name prevents color change
+        var emptyAct = () => _service.UpdateAsync(anna.Id, "   ", "turquoise", "Anna", "sage");
+        await emptyAct.Should().ThrowAsync<ArgumentException>();
+
+        // Duplicate name prevents color change
+        var dupAct = () => _service.UpdateAsync(anna.Id, "erik", "turquoise", "Anna", "sage");
+        await dupAct.Should().ThrowAsync<InvalidOperationException>();
+
+        // Invalid color prevents name change
+        var badColorAct = () => _service.UpdateAsync(anna.Id, "Anneli", "copper", "Anna", "sage");
+        await badColorAct.Should().ThrowAsync<ArgumentException>();
+
+        _notifier.Version.Should().Be(versionBefore);
+        var persisted = (await _service.GetAllAsync()).Single(m => m.Id == anna.Id);
+        persisted.Name.Should().Be("Anna");
+        persisted.ColorKey.Should().Be("sage");
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenNoOp_ShouldNotWriteOrNotify()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        var versionBefore = _notifier.Version;
+        var updatedAtBefore = anna.UpdatedAt;
+
+        var result = await _service.UpdateAsync(anna.Id, "  Anna  ", "sage", "Anna", "sage");
+
+        result.UpdatedAt.Should().Be(updatedAtBefore);
+        _notifier.Version.Should().Be(versionBefore);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_Concurrency_ShouldPreserveNonConflictingExternalChanges_AndRejectOverlappingConflicts()
+    {
+        var anna = await _service.CreateAsync("Anna");
+
+        // Session B changes name to "Anna B" while Session A still had original ("Anna", "sage")
+        await _service.UpdateAsync(anna.Id, "Anna B", "sage", "Anna", "sage");
+
+        // Session A changes only color to "rose" -> must NOT overwrite "Anna B"
+        var colorResult = await _service.UpdateAsync(anna.Id, "Anna", "rose", "Anna", "sage");
+        colorResult.Name.Should().Be("Anna B");
+        colorResult.ColorKey.Should().Be("rose");
+
+        // Now Session C changes color to "teal" while Session D had ("Anna B", "rose")
+        await _service.UpdateAsync(anna.Id, "Anna B", "teal", "Anna B", "rose");
+
+        // Session D changes only name to "Anna D" -> must NOT overwrite "teal"
+        var nameResult = await _service.UpdateAsync(anna.Id, "Anna D", "rose", "Anna B", "rose");
+        nameResult.Name.Should().Be("Anna D");
+        nameResult.ColorKey.Should().Be("teal");
+
+        // Overlapping conflict: Session E had ("Anna D", "teal"), Session F changes name to "Anna F",
+        // then Session E tries to change both name ("Anna E") and color ("ochre") -> rejected without partial save
+        await _service.UpdateAsync(anna.Id, "Anna F", "teal", "Anna D", "teal");
+        var conflictAct = () => _service.UpdateAsync(anna.Id, "Anna E", "ochre", "Anna D", "teal");
+        await conflictAct.Should().ThrowAsync<FamilyMemberConcurrencyException>()
+            .WithMessage("*annan enhet*");
+
+        var finalMember = (await _service.GetAllAsync()).Single(m => m.Id == anna.Id);
+        finalMember.Name.Should().Be("Anna F");
+        finalMember.ColorKey.Should().Be("teal");
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenMemberMissing_ShouldThrowKeyNotFound()
+    {
+        var act = () => _service.UpdateAsync(99999, "Ny", "sage");
+        await act.Should().ThrowAsync<KeyNotFoundException>();
+    }
 }

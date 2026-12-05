@@ -169,16 +169,17 @@ public class SettingsPageTests : TestContext
             inlineError.ClassList.Should().NotContain("rb-feedback-floating");
         });
 
-        // Compact row actions: edit and delete icon buttons with accessible labels/tooltips
+        // Collapsed row exposes a single edit button; separate color and delete buttons are absent
+        cut.FindAll(".settings-member-color-btn").Should().BeEmpty();
+        cut.FindAll(".settings-member-delete-btn").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Tryck på en färg för att ändra den.");
+
         var editBtn = cut.Find(".settings-member-edit-btn");
-        editBtn.GetAttribute("aria-label").Should().Contain("Erik");
-        editBtn.GetAttribute("title").Should().Be("Byt namn");
+        editBtn.GetAttribute("aria-label").Should().Be("Redigera Erik");
+        editBtn.GetAttribute("title").Should().Be("Redigera Erik");
+        editBtn.GetAttribute("aria-expanded").Should().Be("false");
 
-        var deleteBtn = cut.Find(".settings-member-delete-btn");
-        deleteBtn.GetAttribute("aria-label").Should().Contain("Erik");
-        deleteBtn.GetAttribute("title").Should().Be("Ta bort");
-
-        // Inline rename validation error stays inline in edit form, then valid rename succeeds
+        // Open unified inline editor
         editBtn.Click();
         await service.CreateAsync("Anna");
         cut.Find(".settings-member-edit-input").Input("anna");
@@ -198,10 +199,14 @@ public class SettingsPageTests : TestContext
                 .Select(el => el.TextContent.Trim())
                 .ToList();
             names.Should().Equal("Anna", "Beatrice");
+            cut.FindAll(".settings-member-editor").Should().BeEmpty();
         });
 
-        // Permanent delete confirmation dialog: cancel preserves member, confirm deletes permanently
-        cut.FindAll(".settings-member-delete-btn").Last().Click();
+        // Permanent delete confirmation dialog is inside the expanded editor
+        var beatriceRow = cut.FindAll(".settings-member-row").Last();
+        beatriceRow.QuerySelector(".settings-member-edit-btn")!.Click();
+        cut.WaitForAssertion(() => cut.Find(".settings-editor-delete-btn").Should().NotBeNull());
+        cut.Find(".settings-editor-delete-btn").Click();
         cut.WaitForAssertion(() => cut.Find(".modal-dialog-custom").Should().NotBeNull());
 
         var dialogText = cut.Find(".modal-dialog-custom").TextContent;
@@ -211,13 +216,17 @@ public class SettingsPageTests : TestContext
         dialogText.Should().Contain("finns kvar");
         dialogText.Should().Contain("säkerhetskopia");
 
-        // Cancel keeps Beatrice
+        // Cancel keeps Beatrice and keeps the editor open
         cut.Find(".modal-dialog-custom button.btn-secondary-custom").Click();
-        cut.WaitForAssertion(() => cut.FindAll(".modal-dialog-custom").Should().BeEmpty());
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".modal-dialog-custom").Should().BeEmpty();
+            cut.FindAll(".settings-member-editor").Should().ContainSingle();
+        });
         (await service.GetAllAsync(includeInactive: true)).Should().HaveCount(2);
 
-        // Confirm permanently removes Beatrice
-        cut.FindAll(".settings-member-delete-btn").Last().Click();
+        // Confirm permanently removes Beatrice and closes editor
+        cut.Find(".settings-editor-delete-btn").Click();
         cut.WaitForAssertion(() => cut.Find(".modal-dialog-custom button.btn-danger-custom").Should().NotBeNull());
         cut.Find(".modal-dialog-custom button.btn-danger-custom").Click();
 
@@ -227,6 +236,7 @@ public class SettingsPageTests : TestContext
                 .Select(el => el.TextContent.Trim())
                 .ToList();
             names.Should().Equal("Anna");
+            cut.FindAll(".settings-member-editor").Should().BeEmpty();
         });
 
         var remaining = await service.GetAllAsync(includeInactive: true);
@@ -499,14 +509,14 @@ public class SettingsPageTests : TestContext
         }
     }
 
-    private sealed class ControllableColorFamilyMemberService : FamilyMemberService
+    private sealed class ControllableMemberService : FamilyMemberService
     {
         private readonly TaskCompletionSource<bool>? _gate;
 
-        public bool ShouldFailColorUpdate { get; set; }
-        public int UpdateColorCallCount { get; private set; }
+        public bool ShouldFailUpdate { get; set; }
+        public int UpdateCallCount { get; private set; }
 
-        public ControllableColorFamilyMemberService(
+        public ControllableMemberService(
             IDbContextFactory<AppDbContext> dbFactory,
             FamilyMemberNotifier notifier,
             TaskCompletionSource<bool>? gate = null)
@@ -515,28 +525,37 @@ public class SettingsPageTests : TestContext
             _gate = gate;
         }
 
-        public override async Task<FamilyMember> UpdateColorAsync(
+        public override async Task<FamilyMember> UpdateAsync(
             int id,
+            string name,
             string colorKey,
+            string? expectedOriginalName = null,
+            string? expectedOriginalColorKey = null,
             CancellationToken cancellationToken = default)
         {
-            UpdateColorCallCount++;
+            UpdateCallCount++;
             if (_gate != null)
             {
                 await _gate.Task;
             }
 
-            if (ShouldFailColorUpdate)
+            if (ShouldFailUpdate)
             {
-                throw new InvalidOperationException("Simulated database failure");
+                throw new TimeoutException("Simulated database failure");
             }
 
-            return await base.UpdateColorAsync(id, colorKey, cancellationToken);
+            return await base.UpdateAsync(
+                id,
+                name,
+                colorKey,
+                expectedOriginalName,
+                expectedOriginalColorKey,
+                cancellationToken);
         }
     }
 
     [Fact]
-    public async Task SettingsPage_ColorPicker_ShouldExpandInline_OnlyOneAtATime_PersistAndCollapse_AndHandleEscapeAndUnchanged()
+    public async Task SettingsPage_UnifiedEditor_ShouldDraftChangesWithoutSaving_ClearDirtyOnRevert_AndSaveOrCancel()
     {
         var (dbFactory, notifier, service) = SetupServices();
         using var _ = dbFactory;
@@ -547,77 +566,153 @@ public class SettingsPageTests : TestContext
         var cut = RenderComponent<SettingsPage>();
         cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(2));
 
-        // Instruction text and member color dots
-        cut.Markup.Should().Contain("Tryck på en färg för att ändra den.");
-        var rows = cut.FindAll(".settings-member-row").ToList();
-        rows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("sage");
-        rows[1].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("lavender");
-
-        // Open Anna's picker
-        var annaToggle = cut.Find($"#settings-member-color-btn-{anna.Id}");
-        annaToggle.GetAttribute("aria-label").Should().Be("Ändra färg för Anna");
-        annaToggle.GetAttribute("aria-expanded").Should().Be("false");
+        // Open Anna's editor
+        var annaToggle = cut.Find($"#settings-member-edit-btn-{anna.Id}");
         annaToggle.Click();
 
         cut.WaitForAssertion(() =>
         {
-            cut.Find($"#settings-member-color-btn-{anna.Id}").GetAttribute("aria-expanded").Should().Be("true");
-            var picker = cut.Find($"#settings-member-color-picker-{anna.Id}");
-            picker.TextContent.Should().Contain("Välj färg för Anna");
-            picker.TextContent.Should().Contain("Ditt färgval sparas direkt.");
-            picker.QuerySelectorAll(".settings-color-option").Should().HaveCount(12);
-            picker.QuerySelector(".settings-color-option[data-color-option='sage']")!
+            var editor = cut.Find($"#settings-member-editor-{anna.Id}");
+            editor.TextContent.Should().Contain("Namn");
+            editor.TextContent.Should().Contain("Personlig färg");
+            editor.TextContent.Should().Contain("Avbryt");
+            editor.TextContent.Should().Contain("Spara");
+            editor.TextContent.Should().Contain("Ta bort familjemedlem");
+            editor.TextContent.Should().NotContain("Ditt färgval sparas direkt.");
+            cut.Find($"#settings-member-name-input-{anna.Id}").GetAttribute("value").Should().Be("Anna");
+            editor.QuerySelector(".settings-color-option[data-color-option='sage']")!
                 .GetAttribute("aria-pressed").Should().Be("true");
+            cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeTrue();
         });
 
-        // Opening Erik's picker closes Anna's picker
-        cut.Find($"#settings-member-color-btn-{erik.Id}").Click();
-        cut.WaitForAssertion(() =>
-        {
-            cut.FindAll($"#settings-member-color-picker-{anna.Id}").Should().BeEmpty();
-            cut.Find($"#settings-member-color-picker-{erik.Id}").Should().NotBeNull();
-            cut.Find($"#settings-member-color-btn-{anna.Id}").GetAttribute("aria-expanded").Should().Be("false");
-            cut.Find($"#settings-member-color-btn-{erik.Id}").GetAttribute("aria-expanded").Should().Be("true");
-        });
-
-        // Pressing Escape closes Erik's picker without changing saved color
-        cut.Find($"#settings-member-color-picker-{erik.Id}").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        cut.WaitForAssertion(() =>
-        {
-            cut.FindAll(".settings-color-picker").Should().BeEmpty();
-            cut.Find($"#settings-member-color-btn-{erik.Id}").GetAttribute("aria-expanded").Should().Be("false");
-        });
-        (await service.GetAllAsync()).Single(m => m.Id == erik.Id).ColorKey.Should().Be("lavender");
-
-        // Re-open Anna's picker and click already-selected color -> collapses without write/notification
+        // Selecting a draft color does NOT persist, notify, or close editor
         var versionBefore = notifier.Version;
-        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
-        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='sage']").Click();
-        cut.WaitForAssertion(() => cut.FindAll(".settings-color-picker").Should().BeEmpty());
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='turquoise']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find($"#settings-member-editor-{anna.Id}").Should().NotBeNull();
+            cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='turquoise']")
+                .GetAttribute("aria-pressed").Should().Be("true");
+            cut.Find(".settings-family-card").GetAttribute("data-phew-unsaved").Should().Be("true");
+            cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeFalse();
+            cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot")
+                .GetAttribute("data-color-key").Should().Be("sage");
+        });
         notifier.Version.Should().Be(versionBefore);
 
-        // Open Anna's picker and select Turquoise -> persists and collapses
-        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
-        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='turquoise']").Click();
+        // Returning to original color clears dirty state and disables Save
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='sage']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".settings-family-card").HasAttribute("data-phew-unsaved").Should().BeFalse();
+            cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeTrue();
+        });
+
+        // Clean switch to Erik works immediately without confirmation
+        cut.Find($"#settings-member-edit-btn-{erik.Id}").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll($"#settings-member-editor-{anna.Id}").Should().BeEmpty();
+            cut.Find($"#settings-member-editor-{erik.Id}").Should().NotBeNull();
+        });
+
+        // Escape on clean editor closes immediately
+        cut.Find($"#settings-member-editor-{erik.Id}").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-editor").Should().BeEmpty());
+
+        // Edit Anna: change both name and color, then Cancel -> discards without confirmation
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-name-input-{anna.Id}").Input("Anna-Temp");
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-editor-cancel-btn").Click();
 
         cut.WaitForAssertion(() =>
         {
-            cut.FindAll(".settings-color-picker").Should().BeEmpty();
-            var updatedAnnaDot = cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot");
-            updatedAnnaDot.GetAttribute("data-color-key").Should().Be("turquoise");
+            cut.FindAll(".settings-member-editor").Should().BeEmpty();
+            cut.FindAll(".modal-dialog-custom").Should().BeEmpty();
         });
-        (await service.GetAllAsync()).Single(m => m.Id == anna.Id).ColorKey.Should().Be("turquoise");
+        var reloadedAnna = (await service.GetAllAsync()).Single(m => m.Id == anna.Id);
+        reloadedAnna.Name.Should().Be("Anna");
+        reloadedAnna.ColorKey.Should().Be("sage");
+
+        // Edit Anna again: change both name and color, then Save -> atomic update & collapses
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-name-input-{anna.Id}").Input("Anneli");
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='turquoise']").Click();
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-member-edit-form").Submit();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".settings-member-editor").Should().BeEmpty();
+            var row = cut.Find($".settings-member-row[data-member-id='{anna.Id}']");
+            row.QuerySelector(".settings-member-name")!.TextContent.Should().Be("Anneli");
+            row.QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("turquoise");
+        });
     }
 
     [Fact]
-    public async Task SettingsPage_ColorPicker_WhenSaveFails_ShouldPreserveColorKeepPickerOpenAndAllowRetry()
+    public async Task SettingsPage_UnifiedEditor_DirtySwitchProtection_AndExternalRefreshPreservesDraft()
+    {
+        var (dbFactory, _, service) = SetupServices();
+        using var _ = dbFactory;
+
+        var anna = await service.CreateAsync("Anna");
+        var erik = await service.CreateAsync("Erik");
+
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(2));
+
+        // Open Anna and make dirty
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-name-input-{anna.Id}").Input("Anna-Utkast");
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='ochre']").Click();
+
+        // External refresh (e.g. another session) must NOT overwrite Anna's active local draft
+        await service.CreateAsync("Lisa");
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(3));
+        cut.Find($"#settings-member-name-input-{anna.Id}").GetAttribute("value").Should().Be("Anna-Utkast");
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='ochre']")
+            .GetAttribute("aria-pressed").Should().Be("true");
+
+        // Attempting to switch to Erik prompts dirty-draft confirmation
+        cut.Find($"#settings-member-edit-btn-{erik.Id}").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var dialog = cut.Find(".modal-dialog-custom");
+            dialog.TextContent.Should().Contain("Vill du lämna redigeringen?");
+            dialog.TextContent.Should().Contain("Dina osparade ändringar försvinner.");
+        });
+
+        // "Fortsätt redigera" keeps Anna's draft
+        cut.Find(".modal-dialog-custom button.btn-secondary-custom").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".modal-dialog-custom").Should().BeEmpty();
+            cut.Find($"#settings-member-editor-{anna.Id}").Should().NotBeNull();
+            cut.Find($"#settings-member-name-input-{anna.Id}").GetAttribute("value").Should().Be("Anna-Utkast");
+        });
+
+        // Try switching again and choose "Lämna utan att spara" -> opens Erik's editor
+        cut.Find($"#settings-member-edit-btn-{erik.Id}").Click();
+        cut.WaitForAssertion(() => cut.Find(".modal-dialog-custom button.btn-danger-custom").Should().NotBeNull());
+        cut.Find(".modal-dialog-custom button.btn-danger-custom").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll($"#settings-member-editor-{anna.Id}").Should().BeEmpty();
+            cut.Find($"#settings-member-editor-{erik.Id}").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public async Task SettingsPage_UnifiedEditor_WhenSaveFails_ShouldPreserveDraftAndAllowRetry_AndPreventConcurrentSaves()
     {
         var dbFactory = new TestDbContextFactory();
         using var _ = dbFactory;
         var notifier = new FamilyMemberNotifier();
-        var controllableService = new ControllableColorFamilyMemberService(dbFactory, notifier)
+        var controllableService = new ControllableMemberService(dbFactory, notifier)
         {
-            ShouldFailColorUpdate = true
+            ShouldFailUpdate = true
         };
 
         Services.AddFluentUIComponents();
@@ -634,42 +729,43 @@ public class SettingsPageTests : TestContext
         var cut = RenderComponent<SettingsPage>();
         cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(1));
 
-        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
-        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-name-input-{anna.Id}").Input("Anna-Ny");
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-member-edit-form").Submit();
 
         cut.WaitForAssertion(() =>
         {
-            var picker = cut.Find($"#settings-member-color-picker-{anna.Id}");
-            var alert = picker.QuerySelector(".settings-color-picker-error[role='alert']");
-            alert.Should().NotBeNull();
-            alert!.TextContent.Should().Contain("Färgen kunde inte sparas. Försök igen.");
-            alert.TextContent.Should().NotContain("Simulated database failure");
+            var err = cut.Find($"#settings-member-editor-{anna.Id} .settings-inline-error");
+            err.TextContent.Should().Contain("Familjemedlemmen kunde inte sparas. Försök igen.");
+            err.TextContent.Should().NotContain("Simulated database failure");
+            cut.Find($"#settings-member-name-input-{anna.Id}").GetAttribute("value").Should().Be("Anna-Ny");
+            cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='rose']")
+                .GetAttribute("aria-pressed").Should().Be("true");
+            cut.Find(".settings-family-card").GetAttribute("data-phew-unsaved").Should().Be("true");
         });
 
-        // Color remains unchanged
-        cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot")
-            .GetAttribute("data-color-key").Should().Be("sage");
-
-        // Retry succeeds when backend recovers
-        controllableService.ShouldFailColorUpdate = false;
-        cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='rose']").Click();
-
+        // Retry succeeds
+        controllableService.ShouldFailUpdate = false;
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-member-edit-form").Submit();
         cut.WaitForAssertion(() =>
         {
-            cut.FindAll(".settings-color-picker").Should().BeEmpty();
+            cut.FindAll(".settings-member-editor").Should().BeEmpty();
+            cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .settings-member-name")
+                .TextContent.Should().Be("Anna-Ny");
             cut.Find($".settings-member-row[data-member-id='{anna.Id}'] .family-member-color-dot")
                 .GetAttribute("data-color-key").Should().Be("rose");
         });
     }
 
     [Fact]
-    public async Task SettingsPage_ColorPicker_RapidRepeatedTaps_ShouldNotSubmitDuplicateWrites()
+    public async Task SettingsPage_UnifiedEditor_RapidRepeatedSubmit_ShouldNotDuplicateWrites()
     {
         var dbFactory = new TestDbContextFactory();
         using var _ = dbFactory;
         var notifier = new FamilyMemberNotifier();
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var controllableService = new ControllableColorFamilyMemberService(dbFactory, notifier, gate);
+        var controllableService = new ControllableMemberService(dbFactory, notifier, gate);
 
         Services.AddFluentUIComponents();
         Services.AddScoped<AppThemeService>();
@@ -685,15 +781,17 @@ public class SettingsPageTests : TestContext
         var cut = RenderComponent<SettingsPage>();
         cut.WaitForAssertion(() => cut.FindAll(".settings-member-row").Should().HaveCount(1));
 
-        cut.Find($"#settings-member-color-btn-{anna.Id}").Click();
-        var firstOption = cut.Find($"#settings-member-color-picker-{anna.Id} .settings-color-option[data-color-option='ochre']");
-        var firstTask = cut.InvokeAsync(() => firstOption.Click());
-        var secondTask = cut.InvokeAsync(() => firstOption.Click());
+        cut.Find($"#settings-member-edit-btn-{anna.Id}").Click();
+        cut.Find($"#settings-member-editor-{anna.Id} .settings-color-option[data-color-option='ochre']").Click();
+
+        var form = cut.Find($"#settings-member-editor-{anna.Id} .settings-member-edit-form");
+        var t1 = cut.InvokeAsync(() => form.Submit());
+        var t2 = cut.InvokeAsync(() => form.Submit());
 
         gate.SetResult(true);
-        await Task.WhenAll(firstTask, secondTask);
+        await Task.WhenAll(t1, t2);
 
-        controllableService.UpdateColorCallCount.Should().Be(1);
-        cut.WaitForAssertion(() => cut.FindAll(".settings-color-picker").Should().BeEmpty());
+        controllableService.UpdateCallCount.Should().Be(1);
+        cut.WaitForAssertion(() => cut.FindAll(".settings-member-editor").Should().BeEmpty());
     }
 }

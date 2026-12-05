@@ -8953,115 +8953,99 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   overflow-wrap: normal;
 }
 
-/* Settings inline color picker (FAM-COLOR-1) */
-.settings-member-color-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 8px;
-}
-
-.settings-member-color-btn.is-open {
+/* Settings unified inline family member editor (FAM-COLOR-1.1) */
+.settings-member-edit-btn.is-open {
   border-color: var(--rb-accent);
   background-color: var(--rb-accent-subtle);
 }
 
-.settings-color-swatch {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background-color: var(--member-color, #7B9C85);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-  flex-shrink: 0;
-}
-
-[data-theme="light"] .settings-color-swatch {
-  box-shadow: inset 0 0 0 1px rgba(23, 70, 56, 0.18);
-}
-
-.settings-color-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--rb-text-secondary);
-  line-height: 1;
-}
-
-.settings-color-picker {
+.settings-member-editor {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 10px 12px;
+  gap: 12px;
+  padding: 12px 10px 10px;
   border-top: 1px solid var(--rb-border-subtle);
   background-color: var(--rb-bg-card);
   border-radius: var(--rb-radius-sm);
 }
 
-.settings-color-picker-header {
+.settings-member-edit-form {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.settings-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-editor-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rb-text-secondary);
+}
+
+.settings-member-editor-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
-.settings-color-picker-heading-group {
+.settings-editor-cancel-btn,
+.settings-editor-save-btn {
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+.settings-editor-save-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-editor-separator {
+  border: 0;
+  border-top: 1px solid var(--rb-border-subtle);
+  margin: 0;
+}
+
+.settings-editor-danger-zone {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  justify-content: flex-start;
 }
 
-.settings-color-picker-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--rb-text-primary);
-  overflow-wrap: anywhere;
-}
-
-.settings-color-picker-subtitle {
-  font-size: 12px;
-  color: var(--rb-text-muted);
-}
-
-.settings-color-picker-close {
+.settings-editor-delete-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 44px;
+  gap: 8px;
   min-height: 44px;
-  margin: -6px -6px -6px 0;
-  padding: 0;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--rb-radius-sm);
   background: transparent;
-  color: var(--rb-text-secondary);
+  color: var(--rb-danger);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
-  flex-shrink: 0;
 }
 
-.settings-color-picker-close:hover:not(:disabled) {
-  background-color: var(--rb-bg-elevated);
-  color: var(--rb-text-primary);
+.settings-editor-delete-btn:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.1);
 }
 
-.settings-color-picker-close:focus-visible {
+.settings-editor-delete-btn:focus-visible {
   outline: 2px solid var(--rb-focus-ring);
   outline-offset: 2px;
 }
 
-.settings-color-picker-error {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--rb-radius-sm);
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  background-color: rgba(239, 68, 68, 0.12);
-  color: var(--rb-text-primary);
-  font-size: 13px;
+.settings-editor-delete-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .settings-color-grid {
@@ -9155,30 +9139,10 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   flex-shrink: 0;
 }
 
-.settings-member-edit-form {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-
-.settings-member-edit-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-
 .settings-member-edit-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 44px;
-}
-
-.settings-member-edit-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
 }
 
 .settings-notifications-card .calendar-push-info-card {

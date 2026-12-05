@@ -410,11 +410,12 @@ public class RecipeRatingComponentTests : TestContext
         rows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("aria-hidden").Should().Be("true");
         rows[1].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("turquoise");
 
-        // Live refresh when Anna's color changes via FamilyMemberService
-        await bundle.FamilyMemberService.UpdateColorAsync(anna.Id, "raspberry");
+        // Live refresh when Anna's name and color change together via FamilyMemberService.UpdateAsync
+        await bundle.FamilyMemberService.UpdateAsync(anna.Id, "Anna-Karin", "raspberry", anna.Name, anna.ColorKey);
         cut.WaitForAssertion(() =>
         {
             var refreshedRows = cut.FindAll(".rating-member-row").ToList();
+            refreshedRows[0].QuerySelector(".rating-member-name")!.TextContent.Should().Be("Anna-Karin");
             refreshedRows[0].QuerySelector(".family-member-color-dot")!.GetAttribute("data-color-key").Should().Be("raspberry");
         });
     }

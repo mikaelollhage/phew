@@ -5,6 +5,13 @@ using Phew.Infrastructure.Data;
 
 namespace Phew.Infrastructure.Services;
 
+public sealed class FamilyMemberConcurrencyException : InvalidOperationException
+{
+    public FamilyMemberConcurrencyException(string message) : base(message)
+    {
+    }
+}
+
 /// <summary>
 /// Manages persistent family members, enforcing trimmed non-empty names, case-insensitive
 /// uniqueness, soft deactivation, predictable ordering, and cross-client change notifications.
@@ -198,6 +205,116 @@ public class FamilyMemberService
 
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
+            return member;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Atomically updates a family member's name and personal color with field-level optimistic
+    /// concurrency checks when expected original values are supplied.
+    /// </summary>
+    public virtual async Task<FamilyMember> UpdateAsync(
+        int id,
+        string name,
+        string colorKey,
+        string? expectedOriginalName = null,
+        string? expectedOriginalColorKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedName = NormalizeName(name);
+        if (!FamilyMemberColorPalette.TryNormalizeKey(colorKey, out var normalizedColorKey))
+        {
+            throw new ArgumentException("Ogiltig färg för familjemedlem.", nameof(colorKey));
+        }
+
+        string? normalizedExpectedName = expectedOriginalName == null
+            ? null
+            : expectedOriginalName.Trim();
+        string? normalizedExpectedColorKey = null;
+        if (expectedOriginalColorKey != null)
+        {
+            if (!FamilyMemberColorPalette.TryNormalizeKey(expectedOriginalColorKey, out var parsedExpectedColor))
+            {
+                throw new ArgumentException("Ogiltig ursprungsfärg för familjemedlem.", nameof(expectedOriginalColorKey));
+            }
+            normalizedExpectedColorKey = parsedExpectedColor;
+        }
+
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var allMembers = await db.FamilyMembers.ToListAsync(cancellationToken);
+
+            var member = allMembers.FirstOrDefault(m => m.Id == id)
+                ?? throw new KeyNotFoundException($"Familjemedlem med ID {id} hittades inte.");
+
+            var targetName = normalizedName;
+            var targetColorKey = normalizedColorKey;
+
+            if (normalizedExpectedName != null && normalizedExpectedColorKey != null)
+            {
+                var localEditedName = !string.Equals(normalizedName, normalizedExpectedName, StringComparison.Ordinal);
+                var localEditedColor = !string.Equals(normalizedColorKey, normalizedExpectedColorKey, StringComparison.Ordinal);
+                var externalChangedName = !string.Equals(member.Name, normalizedExpectedName, StringComparison.Ordinal);
+                var externalChangedColor = !string.Equals(member.ColorKey, normalizedExpectedColorKey, StringComparison.Ordinal);
+
+                if ((localEditedName && externalChangedName) || (localEditedColor && externalChangedColor))
+                {
+                    throw new FamilyMemberConcurrencyException(
+                        "Familjemedlemmen har ändrats på en annan enhet. Kontrollera uppgifterna innan du sparar igen.");
+                }
+
+                // Preserve externally updated fields that the local user did not modify.
+                if (!localEditedName && externalChangedName)
+                {
+                    targetName = member.Name;
+                }
+
+                if (!localEditedColor && externalChangedColor)
+                {
+                    targetColorKey = member.ColorKey;
+                }
+            }
+
+            var duplicate = allMembers.FirstOrDefault(
+                m => m.Id != id && string.Equals(m.Name, targetName, StringComparison.OrdinalIgnoreCase));
+
+            if (duplicate != null)
+            {
+                if (!duplicate.IsActive)
+                {
+                    throw new InvalidOperationException(
+                        $"Det finns redan en inaktiv familjemedlem som heter \"{duplicate.Name}\".");
+                }
+
+                throw new InvalidOperationException(
+                    $"Det finns redan en familjemedlem som heter \"{duplicate.Name}\".");
+            }
+
+            var nameChanged = !string.Equals(member.Name, targetName, StringComparison.Ordinal);
+            var colorChanged = !string.Equals(member.ColorKey, targetColorKey, StringComparison.Ordinal);
+
+            if (!nameChanged && !colorChanged)
+            {
+                return member;
+            }
+
+            member.Name = targetName;
+            member.ColorKey = targetColorKey;
+            member.UpdatedAt = _timeProvider.GetUtcNow();
+
+            await SaveWithUniqueConstraintTranslationAsync(db, targetName, cancellationToken);
+            _notifier.NotifyChanged();
+            if (nameChanged)
+            {
+                _calendarNotifier?.NotifyChanged();
+            }
+
             return member;
         }
         finally
