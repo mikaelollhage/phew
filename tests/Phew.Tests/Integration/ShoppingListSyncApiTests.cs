@@ -246,4 +246,84 @@ public class ShoppingListSyncApiTests : IDisposable
 
         File.Exists(sentinelPath).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task OfflineShoppingShellAndServiceWorker_ShouldBeServedSuccessfully()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        var requiredPaths = new[]
+        {
+            "/offline-shopping.html",
+            "/css/offline-shopping.css",
+            "/js/offline/phew-offline-db.js",
+            "/js/offline/shopping-sync-model.js",
+            "/js/offline/shopping-offline-store.js",
+            "/js/offline/shopping-sync-engine.js",
+            "/js/offline/offline-shopping-app.js",
+            "/js/offline/shopping-online-bridge.js",
+            "/sw.js"
+        };
+
+        foreach (var path in requiredPaths)
+        {
+            var resp = await client.GetAsync(path);
+            resp.StatusCode.Should().Be(HttpStatusCode.OK, $"Expected {path} to be served with 200 OK");
+        }
+
+        var swResp = await client.GetAsync("/sw.js");
+        swResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        swResp.Headers.CacheControl?.NoCache.Should().BeTrue();
+        var swText = await swResp.Content.ReadAsStringAsync();
+        swText.Should().Contain("addEventListener('push'");
+        swText.Should().Contain("addEventListener('notificationclick'");
+        swText.Should().NotContain("__OFFLINE_CACHE_HASH__");
+        swText.Should().MatchRegex(@"phew-offline-shell-[0-9a-f]{12}");
+    }
+
+    [Fact]
+    public async Task PostOperations_OriginPortValidation_ShouldAllowReverseProxyDefaultPortAndRejectMismatch()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        var snap = await (await client.GetAsync("/api/v1/shopping-list/sync/snapshot"))
+            .Content.ReadFromJsonAsync<ShoppingListSyncSnapshotDto>();
+
+        var payload = new ShoppingListSyncBatchRequest
+        {
+            ContractVersion = 1,
+            ClientId = "proxy-origin-client",
+            DatasetId = snap!.DatasetId,
+            SyncEpoch = snap.SyncEpoch,
+            Operations = new List<ShoppingListSyncOperationDto>
+            {
+                new()
+                {
+                    OpId = "op-proxy-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-proxy-1",
+                    RawText = "Mjölk"
+                }
+            }
+        };
+
+        // Caddy TLS termination: Host has no port, Origin is https://phew.ollhage.home (default port 443)
+        using var validProxyReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations");
+        validProxyReq.Headers.Host = "phew.ollhage.home";
+        validProxyReq.Headers.Add("Origin", "https://phew.ollhage.home");
+        validProxyReq.Content = JsonContent.Create(payload);
+        var validResp = await client.SendAsync(validProxyReq);
+        validResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Non-default port mismatch when Host has no port must be rejected with 403 Forbidden
+        using var badPortReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations");
+        badPortReq.Headers.Host = "phew.ollhage.home";
+        badPortReq.Headers.Add("Origin", "https://phew.ollhage.home:9999");
+        badPortReq.Content = JsonContent.Create(payload);
+        var badResp = await client.SendAsync(badPortReq);
+        badResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
 }

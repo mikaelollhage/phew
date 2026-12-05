@@ -100,6 +100,42 @@
                                OnCancel="@(() => showRecipePreview = false)"
                                OnConfirmed="HandleRecipeShoppingAdditionsConfirmedAsync" />
 
+    @if (hasOfflineIdentityMismatch)
+    {
+        <div class="detail-card shopping-offline-notice" role="alert">
+            <p class="shopping-offline-notice-title">Offlineändringar väntar efter återställning</p>
+            <p class="shopping-offline-notice-desc">
+                Inköpslistan på servern har återställts eller bytts ut. Det finns @offlinePendingCount sparad(e) offlineändring(ar) på den här enheten.
+            </p>
+            <div class="shopping-offline-notice-actions">
+                <a href="/offline-shopping.html" class="btn-secondary-custom">Granska offline</a>
+                <button type="button" class="btn-primary-custom" @onclick="AcceptOfflineServerResetAsync">
+                    Uppdatera med serverns lista
+                </button>
+            </div>
+        </div>
+    }
+
+    @if (offlineConflicts.Count > 0)
+    {
+        <div class="detail-card shopping-offline-notice" role="status" aria-live="polite">
+            <p class="shopping-offline-notice-title">Offlineändringar att granska</p>
+            <ul class="shopping-offline-conflict-list">
+                @foreach (var conflict in offlineConflicts)
+                {
+                    <li class="shopping-offline-conflict-item">
+                        <span>@conflict.Message</span>
+                        <button type="button"
+                                class="btn-secondary-custom shopping-offline-dismiss-btn"
+                                @onclick="@(() => DismissOfflineConflictAsync(conflict.ReviewId))">
+                            OK, stäng
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+
     <div class="detail-card shopping-quick-add-card">
         <div class="shopping-quick-add-row">
             <input id="shopping-manual-input"
@@ -415,6 +451,10 @@
     private bool _isDisposed;
     private bool _isDragging;
     private bool _hasPendingRealtimeUpdate;
+    private bool _needsOfflineSnapshotSync;
+    private bool hasOfflineIdentityMismatch;
+    private int offlinePendingCount;
+    private List<OfflineConflictNotice> offlineConflicts = new();
     private long _lastLoadedVersion;
     private long _lastLoadedOrderingVersion;
     private long? _dragStartOrderingVersion;
@@ -473,11 +513,18 @@
                 _dotNetRef = DotNetObjectReference.Create(this);
                 await JSRuntime.InvokeVoidAsync("phew.registerShoppingSyncListeners", _dotNetRef);
                 await JSRuntime.InvokeVoidAsync("phew.registerRowMenuHost", _dotNetRef);
+                _needsOfflineSnapshotSync = true;
             }
             catch
             {
                 // Ignored when running in test host or if circuit disconnects before JS interop completes.
             }
+        }
+
+        if (_needsOfflineSnapshotSync && !_isDisposed)
+        {
+            _needsOfflineSnapshotSync = false;
+            await SyncOfflineSnapshotAsync();
         }
 
         if (!string.IsNullOrEmpty(_pendingMenuButtonFocusId) && !_isDisposed)
@@ -563,6 +610,7 @@
         _lastLoadedVersion = ShoppingListService.CurrentVersion;
         _lastLoadedOrderingVersion = ShoppingListService.CurrentOrderingVersion;
         items = await ShoppingListService.GetItemsAsync();
+        _needsOfflineSnapshotSync = true;
 
         if (editingItemId.HasValue && items.All(x => x.Id != editingItemId.Value || x.IsChecked))
         {
@@ -1577,6 +1625,98 @@
         {
             Logger.LogError(ex, "Fel vid tömning av inköpslistan.");
             listFeedback.ShowError("Kunde inte tömma inköpslistan. Försök igen.");
+        }
+    }
+
+    private sealed class OfflineConflictNotice
+    {
+        public string ReviewId { get; set; } = string.Empty;
+        public string Outcome { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+    }
+
+    private sealed class OfflineSyncSummary
+    {
+        public string? SyncStatus { get; set; }
+        public bool HasSnapshot { get; set; }
+        public int PendingCount { get; set; }
+        public int ConflictCount { get; set; }
+        public List<OfflineConflictNotice>? Conflicts { get; set; }
+        public bool HasIdentityMismatch { get; set; }
+    }
+
+    private void ApplyOfflineSyncSummary(OfflineSyncSummary? summary)
+    {
+        if (summary == null)
+            return;
+
+        var nextConflicts = summary.Conflicts ?? new List<OfflineConflictNotice>();
+        bool changed =
+            hasOfflineIdentityMismatch != summary.HasIdentityMismatch ||
+            offlinePendingCount != summary.PendingCount ||
+            offlineConflicts.Count != nextConflicts.Count;
+
+        hasOfflineIdentityMismatch = summary.HasIdentityMismatch;
+        offlinePendingCount = summary.PendingCount;
+        offlineConflicts = nextConflicts;
+
+        if (changed && !_isDisposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task SyncOfflineSnapshotAsync()
+    {
+        if (_isDisposed)
+            return;
+
+        try
+        {
+            var summary = await JSRuntime.InvokeAsync<OfflineSyncSummary?>("phew.syncOfflineShoppingSnapshot");
+            ApplyOfflineSyncSummary(summary);
+            if (!_isDisposed && ShoppingListService.CurrentVersion > _lastLoadedVersion)
+            {
+                await ReloadItemsAsync();
+                _needsOfflineSnapshotSync = false;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+            // Ignored when running in test host or if offline bridge is unavailable.
+        }
+    }
+
+    private async Task DismissOfflineConflictAsync(string reviewId)
+    {
+        if (_isDisposed || string.IsNullOrWhiteSpace(reviewId))
+            return;
+
+        try
+        {
+            var summary = await JSRuntime.InvokeAsync<OfflineSyncSummary?>("phewOfflineShopping.dismissConflict", reviewId);
+            ApplyOfflineSyncSummary(summary);
+        }
+        catch
+        {
+            // Ignored
+        }
+    }
+
+    private async Task AcceptOfflineServerResetAsync()
+    {
+        if (_isDisposed)
+            return;
+
+        try
+        {
+            var summary = await JSRuntime.InvokeAsync<OfflineSyncSummary?>("phewOfflineShopping.acceptServerReset");
+            ApplyOfflineSyncSummary(summary);
+        }
+        catch
+        {
+            // Ignored
         }
     }
 

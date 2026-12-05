@@ -360,6 +360,25 @@ window.phew = {
         }
     },
 
+    syncOfflineShoppingSnapshot: function () {
+        if (window.phewOfflineShopping && typeof window.phewOfflineShopping.syncAndRefreshSnapshot === 'function') {
+            return window.phewOfflineShopping.syncAndRefreshSnapshot();
+        }
+        return new Promise(function (resolve) {
+            var prev = window._onPhewOfflineShoppingReady;
+            window._onPhewOfflineShoppingReady = function () {
+                if (typeof prev === 'function') {
+                    try { prev(); } catch (_) {}
+                }
+                if (window.phewOfflineShopping && typeof window.phewOfflineShopping.syncAndRefreshSnapshot === 'function') {
+                    window.phewOfflineShopping.syncAndRefreshSnapshot().then(resolve, function () { resolve(null); });
+                } else {
+                    resolve(null);
+                }
+            };
+        });
+    },
+
     registerShoppingSyncListeners: function (dotNetRef) {
         try {
             this.unregisterShoppingSyncListeners();

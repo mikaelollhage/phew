@@ -181,6 +181,33 @@ if (enableHttpsRedirection)
 app.UseAntiforgery();
 app.UseRateLimiter();
 
+var offlineShellCacheHash = Convert.ToHexString(
+    System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(Phew.Web.OfflineShellBuildInfo.AssetManifest)))[..12].ToLowerInvariant();
+
+app.Use(async (context, next) =>
+{
+    if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
+        string.Equals(context.Request.Path.Value, "/sw.js", StringComparison.Ordinal))
+    {
+        var swPath = Path.Combine(app.Environment.WebRootPath, "sw.js");
+        if (File.Exists(swPath))
+        {
+            var swTemplate = await File.ReadAllTextAsync(swPath, context.RequestAborted);
+            var swContent = swTemplate.Replace("__OFFLINE_CACHE_HASH__", offlineShellCacheHash, StringComparison.Ordinal);
+            context.Response.ContentType = "application/javascript; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            if (HttpMethods.IsGet(context.Request.Method))
+            {
+                await context.Response.WriteAsync(swContent, context.RequestAborted);
+            }
+            return;
+        }
+    }
+
+    await next();
+});
+
 // Serve optimized static web assets (.NET 10 MapStaticAssets) and standard static files
 app.MapStaticAssets();
 app.UseStaticFiles();
@@ -363,7 +390,9 @@ public partial class Program
         if (request.Headers.TryGetValue("Origin", out var originValues))
         {
             var origin = originValues.ToString().Trim();
-            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri) ||
+                (!string.Equals(originUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(originUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }
@@ -378,7 +407,14 @@ public partial class Program
                 return false;
             }
 
-            if (request.Host.Port.HasValue && originUri.Port != request.Host.Port.Value)
+            if (request.Host.Port.HasValue)
+            {
+                if (originUri.Port != request.Host.Port.Value)
+                {
+                    return false;
+                }
+            }
+            else if (!originUri.IsDefaultPort)
             {
                 return false;
             }

@@ -293,7 +293,7 @@ public class WebAppIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task ProductionEnvironment_ShouldServeMinimalServiceWorkerWithoutOfflineCachingOrFetchInterception()
+    public async Task ProductionEnvironment_ShouldServeScopedServiceWorkerForOfflineShoppingShell()
     {
         var prodDataPath = Path.Combine(_tempDataPath, "pwa_sw_data");
         var previousEnv = Environment.GetEnvironmentVariable("Storage__DataPath");
@@ -309,7 +309,7 @@ public class WebAppIntegrationTests : IDisposable
 
             using var client = factory.CreateClient();
 
-            // Verify minimal service worker has no Cache API or fetch interception
+            // Verify production service worker caches only the offline shopping shell and bypasses API/Blazor/SignalR
             using var swResponse = await client.GetAsync("/sw.js");
             swResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             swResponse.Content.Headers.ContentType?.MediaType.Should().Contain("javascript");
@@ -317,10 +317,12 @@ public class WebAppIntegrationTests : IDisposable
             var swContent = await swResponse.Content.ReadAsStringAsync();
             swContent.Should().Contain("skipWaiting");
             swContent.Should().Contain("clients.claim");
-            swContent.Should().NotContain("caches.");
-            swContent.Should().NotContain("respondWith");
-            swContent.Should().NotContain("addEventListener('fetch'");
-            swContent.Should().NotContain("addEventListener(\"fetch\"");
+            swContent.Should().Contain("phew-offline-shell-");
+            swContent.Should().Contain("/offline-shopping.html");
+            swContent.Should().Contain("url.pathname.startsWith('/api/')");
+            swContent.Should().Contain("url.pathname.startsWith('/_blazor')");
+            swContent.Should().Contain("url.pathname.startsWith('/_framework/')");
+            swContent.Should().Contain("url.pathname.startsWith('/images/')");
 
             // Verify registration script is served and registers /sw.js
             using var pwaJsResponse = await client.GetAsync("/js/pwa.js");

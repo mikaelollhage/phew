@@ -10581,3 +10581,63 @@ fluent-dialog.rating-modal-dialog::part(control) {
     transition: none !important;
   }
 }
+
+
+/* OFFLINE-1D: Offline conflict & identity mismatch notices on ShoppingPlaceholder */
+.shopping-offline-notice {
+  margin-bottom: 16px;
+  border-left: 3px solid var(--accent-warning, #d97706);
+}
+
+.shopping-offline-notice-title {
+  margin: 0 0 6px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.shopping-offline-notice-desc {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.shopping-offline-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shopping-offline-conflict-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shopping-offline-conflict-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.9rem;
+}
+
+.shopping-offline-dismiss-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+@media (max-width: 420px) {
+  .shopping-offline-conflict-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .shopping-offline-dismiss-btn,
+  .shopping-offline-notice-actions .btn-primary-custom,
+  .shopping-offline-notice-actions .btn-secondary-custom {
+    width: 100%;
+  }
+}

@@ -1,13 +1,109 @@
-// Minimal service worker for PWA installability and Web Push notifications.
-// Intentionally omits Cache API usage and fetch interception so Blazor Interactive Server,
-// SignalR circuits, API endpoints, and uploaded images always bypass the service worker.
+// Production Service Worker for PHEW!
+// Provides Web Push notifications, PWA installability, and explicit offline-shopping shell caching.
+// Intentionally NEVER caches server-rendered Blazor pages, SignalR circuits, API/sync responses, or uploaded images.
 
-self.addEventListener('install', () => {
-    self.skipWaiting();
+const OFFLINE_CACHE_NAME = 'phew-offline-shell-__OFFLINE_CACHE_HASH__';
+const NAVIGATE_TIMEOUT_MS = 2500;
+
+const OFFLINE_SHELL_ASSETS = [
+    '/offline-shopping.html',
+    '/css/offline-shopping.css',
+    '/js/offline/phew-offline-db.js',
+    '/js/offline/shopping-sync-model.js',
+    '/js/offline/shopping-offline-store.js',
+    '/js/offline/shopping-sync-engine.js',
+    '/js/offline/offline-shopping-app.js',
+    '/favicon.svg',
+    '/icons/icon-192.png',
+    '/manifest.webmanifest'
+];
+
+const OFFLINE_SHELL_ASSET_SET = new Set(OFFLINE_SHELL_ASSETS);
+
+self.addEventListener('install', (event) => {
+    event.waitUntil((async () => {
+        const cache = await caches.open(OFFLINE_CACHE_NAME);
+        await cache.addAll(OFFLINE_SHELL_ASSETS);
+        await self.skipWaiting();
+    })());
 });
 
 self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim());
+    event.waitUntil((async () => {
+        const keys = await caches.keys();
+        await Promise.all(
+            keys
+                .filter((key) => key.startsWith('phew-offline-shell-') && key !== OFFLINE_CACHE_NAME)
+                .map((key) => caches.delete(key))
+        );
+        await self.clients.claim();
+    })());
+});
+
+async function fetchWithBoundedTimeout(request, timeoutMs) {
+    if (typeof AbortController !== 'function') {
+        return fetch(request);
+    }
+    const controller = new AbortController();
+    const timerId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(request, { signal: controller.signal });
+    } finally {
+        clearTimeout(timerId);
+    }
+}
+
+self.addEventListener('fetch', (event) => {
+    const { request } = event;
+    if (request.method !== 'GET') {
+        return;
+    }
+
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) {
+        return;
+    }
+
+    // Never intercept API, SignalR, Blazor framework, or uploaded image requests.
+    if (url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/_blazor') ||
+        url.pathname.startsWith('/_framework/') ||
+        url.pathname.startsWith('/images/')) {
+        return;
+    }
+
+    if (request.mode === 'navigate') {
+        event.respondWith((async () => {
+            try {
+                const networkResp = await fetchWithBoundedTimeout(request, NAVIGATE_TIMEOUT_MS);
+                if (networkResp && networkResp.status < 502) {
+                    return networkResp;
+                }
+            } catch (_) {
+                // Server unreachable, timed out, or browser offline -> fall through to offline shell
+            }
+
+            const cachedShell = await caches.match('/offline-shopping.html');
+            return cachedShell || new Response('Offline', {
+                status: 503,
+                statusText: 'Offline',
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+            });
+        })());
+        return;
+    }
+
+    if (!OFFLINE_SHELL_ASSET_SET.has(url.pathname)) {
+        return;
+    }
+
+    event.respondWith((async () => {
+        const cached = await caches.match(request, { ignoreSearch: true });
+        if (cached) {
+            return cached;
+        }
+        return fetch(request);
+    })());
 });
 
 function sanitizeInternalUrl(rawUrl) {

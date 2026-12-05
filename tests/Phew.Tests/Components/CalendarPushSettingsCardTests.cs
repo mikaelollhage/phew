@@ -254,8 +254,11 @@ public class CalendarPushSettingsCardTests : TestContext
         swContent.Should().Contain("addEventListener('push'");
         swContent.Should().Contain("addEventListener('notificationclick'");
         swContent.Should().Contain("'/kalender'");
-        swContent.Should().NotContain("addEventListener('fetch'");
-        swContent.Should().NotContain("caches.");
+        swContent.Should().Contain("phew-offline-shell-");
+        swContent.Should().Contain("url.pathname.startsWith('/api/')");
+        swContent.Should().Contain("url.pathname.startsWith('/_blazor')");
+        swContent.Should().Contain("url.pathname.startsWith('/_framework/')");
+        swContent.Should().Contain("url.pathname.startsWith('/images/')");
 
         var pushJsContent = File.ReadAllText(pushJsPath);
         pushJsContent.Should().Contain("buttonEl.addEventListener('click'");

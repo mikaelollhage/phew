@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="sv" data-theme="light">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" id="theme-color-meta" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PHEW!" />
+    <title>Inköpslista (Offline) — PHEW!</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/css/offline-shopping.css" />
+    <script>
+        (function () {
+            var key = 'phew.theme';
+            var pref = 'system';
+            try {
+                var stored = window.localStorage ? window.localStorage.getItem(key) : null;
+                if (stored) {
+                    var norm = String(stored).trim().toLowerCase();
+                    if (norm === 'light' || norm === 'dark' || norm === 'system') {
+                        pref = norm;
+                    }
+                }
+            } catch (e) {}
+            var sysDark = true;
+            try {
+                if (window.matchMedia) {
+                    sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                }
+            } catch (e) {}
+            var resolved = pref === 'light' ? 'light' : (pref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light'));
+            var root = document.documentElement;
+            root.setAttribute('data-theme', resolved);
+            root.setAttribute('data-theme-preference', pref);
+            root.style.colorScheme = resolved;
+            var meta = document.getElementById('theme-color-meta');
+            if (meta) {
+                meta.setAttribute('content', resolved === 'light' ? '#FFFFFF' : '#000000');
+            }
+        })();
+    </script>
+</head>
+<body>
+    <div class="app-shell">
+        <header class="app-header">
+            <div class="brand-group">
+                <img src="/favicon.svg" alt="" class="brand-icon" width="28" height="28" />
+                <span class="brand-name">PHEW!</span>
+                <span class="offline-badge">Offline</span>
+            </div>
+            <div class="header-actions">
+                <a href="/inkopslista" id="return-online-link" class="btn-secondary header-online-btn" hidden>
+                    Öppna PHEW! online
+                </a>
+                <button type="button"
+                        id="theme-toggle-btn"
+                        class="icon-btn"
+                        aria-label="Byt tema"
+                        title="Byt ljust eller mörkt tema">
+                    <span id="theme-toggle-icon" aria-hidden="true">🌙</span>
+                </button>
+            </div>
+        </header>
+
+        <main class="main-content" id="main-content">
+            <div class="page-head">
+                <div class="page-title-row">
+                    <h1 class="page-title">🛒 Inköpslista</h1>
+                    <span id="item-summary" class="item-summary" aria-live="polite"></span>
+                </div>
+                <p id="snapshot-meta" class="snapshot-meta" hidden></p>
+            </div>
+
+            <section id="status-bar" class="status-bar" role="status" aria-live="polite">
+                <div class="status-primary-row">
+                    <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+                    <span id="status-primary" class="status-primary">Kontrollerar anslutning…</span>
+                </div>
+                <p id="status-secondary" class="status-secondary" hidden></p>
+                <p id="pending-summary" class="pending-summary" hidden></p>
+                <div id="status-actions" class="status-actions" hidden>
+                    <button type="button" id="retry-sync-btn" class="btn-secondary">
+                        Försök synkronisera nu
+                    </button>
+                    <a href="/inkopslista" id="status-online-link" class="btn-primary">
+                        Tillbaka till fullständiga PHEW!
+                    </a>
+                </div>
+            </section>
+
+            <div id="error-banner" class="error-banner" role="alert" hidden>
+                <span id="error-message"></span>
+            </div>
+
+            <section id="identity-mismatch-banner" class="conflict-banner" role="alert" hidden>
+                <h2 class="conflict-heading">Inköpslistan på servern har återställts</h2>
+                <p id="mismatch-desc" class="conflict-desc">
+                    Serverns inköpslista har bytts ut eller återställts sedan din senaste synkronisering. Dina osparade ändringar finns kvar nedan så att ingenting går förlorat.
+                </p>
+                <ul id="mismatch-pending-list" class="conflict-list"></ul>
+                <div class="conflict-actions">
+                    <button type="button" id="accept-server-reset-btn" class="btn-primary">
+                        Hämta ny lista från servern
+                    </button>
+                </div>
+            </section>
+
+            <section id="conflict-review-banner" class="conflict-banner" role="status" aria-live="polite" hidden>
+                <h2 class="conflict-heading">Ändringar att granska</h2>
+                <p class="conflict-desc">
+                    Vissa ändringar kunde inte synkroniseras automatiskt eftersom listan ändrats på servern.
+                </p>
+                <ul id="conflict-review-list" class="conflict-list"></ul>
+            </section>
+
+            <section id="missing-snapshot-view" class="empty-snapshot-section" hidden>
+                <p class="missing-title">Ingen inköpslista hämtad ännu</p>
+                <p class="missing-desc">
+                    Öppna PHEW! och besök inköpslistan online första gången så att listan sparas på den här enheten.
+                </p>
+                <div class="missing-actions">
+                    <a href="/inkopslista" id="open-online-init-link" class="btn-primary">
+                        Öppna inköpslistan online
+                    </a>
+                </div>
+            </section>
+
+            <div id="shopping-view" hidden>
+                <form id="quick-add-form" class="quick-add-form" novalidate>
+                    <label class="sr-only" for="quick-add-input">Lägg till vara</label>
+                    <input id="quick-add-input"
+                           type="text"
+                           class="quick-add-input"
+                           placeholder="Lägg till vara, t.ex. 1,5 l mjölk…"
+                           autocomplete="off"
+                           maxlength="200"
+                           enterkeyhint="done" />
+                    <button type="submit" id="quick-add-btn" class="btn-primary quick-add-btn">
+                        + Lägg till
+                    </button>
+                </form>
+
+                <div id="empty-list-state" class="empty-list-state" hidden>
+                    <p class="empty-list-title">Inköpslistan är tom</p>
+                    <p class="empty-list-desc">Skriv in en vara i fältet ovan för att lägga till den på den här enheten.</p>
+                </div>
+
+                <section id="unchecked-section" class="list-section" aria-labelledby="unchecked-heading" hidden>
+                    <h2 id="unchecked-heading" class="section-heading">
+                        Att handla <span id="unchecked-count" class="section-count"></span>
+                    </h2>
+                    <div id="all-checked-note" class="all-checked-note" hidden>
+                        Alla varor i listan är klara!
+                    </div>
+                    <ul id="unchecked-list" class="shopping-list" aria-label="Att handla"></ul>
+                </section>
+
+                <section id="checked-section" class="list-section list-section-completed" aria-labelledby="checked-heading" hidden>
+                    <h2 id="checked-heading" class="section-heading">
+                        Klart <span id="checked-count" class="section-count"></span>
+                    </h2>
+                    <ul id="checked-list" class="shopping-list" aria-label="Klart"></ul>
+                </section>
+
+                <p class="offline-scope-note">
+                    I offlineläge kan du bocka av, avmarkera och lägga till varor. Övriga funktioner kräver anslutning till servern.
+                </p>
+            </div>
+        </main>
+    </div>
+
+    <script type="module" src="/js/offline/offline-shopping-app.js"></script>
+</body>
+</html>

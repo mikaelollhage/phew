@@ -18,7 +18,10 @@
             setTimeoutFn: setTimeout,
             clearTimeoutFn: clearTimeout,
             nowFn: function () { return Date.now(); },
-            reloadFn: null
+            reloadFn: null,
+            hasOfflineShoppingFn: null,
+            navigateOfflineFn: null,
+            confirmFn: null
         }, customDeps || {});
 
         const win = deps.windowObj;
@@ -38,6 +41,74 @@
         let dirtyByInput = false;
         let disposed = false;
         let lastUiSignature = null;
+        let offlineCheckToken = 0;
+
+        function setOfflineButtonsVisible(show) {
+            const modal = getModal();
+            if (!modal || typeof modal.querySelectorAll !== 'function') {
+                return;
+            }
+            const btns = modal.querySelectorAll('[data-reconnect-action="offline-shopping"]');
+            for (let i = 0; i < btns.length; i++) {
+                btns[i].hidden = !show;
+            }
+        }
+
+        function refreshOfflineButtonAvailability(visible, uiState) {
+            const eligible = Boolean(visible) &&
+                (uiState === 'retrying' || uiState === 'offline' || uiState === 'failed' || uiState === 'rejected');
+            if (!eligible) {
+                offlineCheckToken += 1;
+                setOfflineButtonsVisible(false);
+                return;
+            }
+
+            const checkFn = typeof deps.hasOfflineShoppingFn === 'function'
+                ? deps.hasOfflineShoppingFn
+                : (win && win.phewOfflineShopping && typeof win.phewOfflineShopping.hasUsableSnapshot === 'function'
+                    ? function () { return win.phewOfflineShopping.hasUsableSnapshot(); }
+                    : null);
+
+            if (!checkFn) {
+                setOfflineButtonsVisible(false);
+                return;
+            }
+
+            const token = ++offlineCheckToken;
+            Promise.resolve()
+                .then(function () { return checkFn(); })
+                .then(function (hasSnapshot) {
+                    if (disposed || token !== offlineCheckToken) {
+                        return;
+                    }
+                    setOfflineButtonsVisible(Boolean(hasSnapshot));
+                })
+                .catch(function () {
+                    if (!disposed && token === offlineCheckToken) {
+                        setOfflineButtonsVisible(false);
+                    }
+                });
+        }
+
+        function handleOfflineShoppingClick() {
+            const safety = getReloadSafetyResult();
+            if (!safety.safe) {
+                const confirmDialog = typeof deps.confirmFn === 'function'
+                    ? deps.confirmFn
+                    : (win && typeof win.confirm === 'function' ? function (msg) { return win.confirm(msg); } : null);
+                if (confirmDialog && !confirmDialog('Du har osparade ändringar eller en pågående åtgärd som kan gå förlorad om du lämnar sidan. Vill du ändå fortsätta till offline-inköpslistan?')) {
+                    return;
+                }
+            }
+
+            if (typeof deps.navigateOfflineFn === 'function') {
+                deps.navigateOfflineFn();
+                return;
+            }
+            if (win && win.location) {
+                win.location.href = '/offline-shopping.html';
+            }
+        }
 
         function getBlazor() {
             if (deps.blazorObj) {
@@ -277,6 +348,7 @@
             }
 
             setDisconnectedInteractionLock(Boolean(visible));
+            refreshOfflineButtonAvailability(visible, uiState);
         }
 
         function hideBanner() {
@@ -567,6 +639,9 @@
         const retryBtnEl = modalEl && typeof modalEl.querySelector === 'function'
             ? modalEl.querySelector('[data-reconnect-action="retry"]')
             : null;
+        const offlineBtnEls = modalEl && typeof modalEl.querySelectorAll === 'function'
+            ? modalEl.querySelectorAll('[data-reconnect-action="offline-shopping"]')
+            : [];
 
         if (modalEl && typeof modalEl.addEventListener === 'function') {
             modalEl.addEventListener('components-reconnect-state-changed', handleReconnectStateChanged);
@@ -574,6 +649,11 @@
         }
         if (retryBtnEl && typeof retryBtnEl.addEventListener === 'function') {
             retryBtnEl.addEventListener('click', handleManualRetryClick);
+        }
+        for (let i = 0; i < offlineBtnEls.length; i++) {
+            if (typeof offlineBtnEls[i].addEventListener === 'function') {
+                offlineBtnEls[i].addEventListener('click', handleOfflineShoppingClick);
+            }
         }
         if (doc && typeof doc.addEventListener === 'function') {
             doc.addEventListener('visibilitychange', handleVisibilityChange);
@@ -621,6 +701,11 @@
                 }
                 if (retryBtnEl && typeof retryBtnEl.removeEventListener === 'function') {
                     retryBtnEl.removeEventListener('click', handleManualRetryClick);
+                }
+                for (let i = 0; i < offlineBtnEls.length; i++) {
+                    if (typeof offlineBtnEls[i].removeEventListener === 'function') {
+                        offlineBtnEls[i].removeEventListener('click', handleOfflineShoppingClick);
+                    }
                 }
                 if (doc && typeof doc.removeEventListener === 'function') {
                     doc.removeEventListener('visibilitychange', handleVisibilityChange);
