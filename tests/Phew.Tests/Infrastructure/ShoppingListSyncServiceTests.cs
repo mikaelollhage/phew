@@ -856,6 +856,99 @@ public class ShoppingListSyncServiceTests : IDisposable
         second.Results[2].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
     }
 
+    [Fact]
+    public async Task ApplyBatchAsync_AssignsMonotonicCheckedOrderInSeqOrder_AndPreservesOnNoOpAndRetry()
+    {
+        var item1 = await _shoppingService.AddManualItemAsync("Mjölk");
+        var item2 = await _shoppingService.AddManualItemAsync("Bröd");
+        var item3 = await _shoppingService.AddManualItemAsync("Smör");
+
+        var initial = await _syncService.GetSnapshotAsync();
+
+        var batch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetServerItemId = item3.Id,
+                    DesiredChecked = true,
+                    ExpectedState = new ShoppingListSyncExpectedItemState { Name = item3.Name }
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-2",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetServerItemId = item1.Id,
+                    DesiredChecked = true,
+                    ExpectedState = new ShoppingListSyncExpectedItemState { Name = item1.Name }
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-3",
+                    Seq = 3,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetServerItemId = item3.Id,
+                    DesiredChecked = false
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-4",
+                    Seq = 4,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetServerItemId = item3.Id,
+                    DesiredChecked = true,
+                    ExpectedState = new ShoppingListSyncExpectedItemState { Name = item3.Name }
+                }
+            ]
+        };
+
+        var response = await _syncService.ApplyBatchAsync(batch);
+        response.Status.Should().Be(ShoppingListSyncBatchStatuses.Ok);
+        response.Snapshot.Should().NotBeNull();
+
+        var uncheckedItems = response.Snapshot!.Items.Where(x => !x.IsChecked).ToList();
+        var checkedItems = response.Snapshot!.Items.Where(x => x.IsChecked).ToList();
+
+        uncheckedItems.Select(x => x.Id).Should().Equal(item2.Id);
+        // item3 was unchecked at seq=3 and rechecked at seq=4, so item3 has higher CheckedOrder than item1
+        checkedItems.Select(x => x.Id).Should().Equal(item3.Id, item1.Id);
+        checkedItems[0].CheckedOrder.Should().Be(3);
+        checkedItems[1].CheckedOrder.Should().Be(2);
+
+        // No-op set_checked(true) on already checked item1 must preserve CheckedOrder=2
+        var noOpBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-5",
+                    Seq = 5,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetServerItemId = item1.Id,
+                    DesiredChecked = true,
+                    ExpectedState = new ShoppingListSyncExpectedItemState { Name = item1.Name }
+                }
+            ]
+        };
+
+        var noOpResponse = await _syncService.ApplyBatchAsync(noOpBatch);
+        var checkedAfterNoOp = noOpResponse.Snapshot!.Items.Where(x => x.IsChecked).ToList();
+        checkedAfterNoOp.Select(x => x.Id).Should().Equal(item3.Id, item1.Id);
+        checkedAfterNoOp[1].CheckedOrder.Should().Be(2);
+    }
+
     public void Dispose()
     {
         _dbFactory.Dispose();

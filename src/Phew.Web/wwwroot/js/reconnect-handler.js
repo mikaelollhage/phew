@@ -7,6 +7,13 @@
     const RELOAD_WINDOW_MS = 30000;
     const MAX_RELOADS_IN_WINDOW = 2;
     const STABLE_CONNECTION_CLEAR_MS = 5000;
+    const OFFLINE_GRACE_MS = 1500;
+    const RECONNECT_REACHABILITY_GRACE_MS = 2000;
+    const OFFLINE_AUTO_SWITCH_RETRY_INDEX = 2;
+    const OFFLINE_TRANSITION_HISTORY_KEY = 'phew.offline.transitionHistory';
+    const OFFLINE_TRANSITION_WINDOW_MS = 60000;
+    const MAX_OFFLINE_TRANSITIONS_IN_WINDOW = 2;
+    const OFFLINE_TRANSITION_COOLDOWN_MS = 10000;
 
     function createReconnectController(customDeps) {
         const deps = Object.assign({
@@ -20,6 +27,7 @@
             nowFn: function () { return Date.now(); },
             reloadFn: null,
             hasOfflineShoppingFn: null,
+            checkServerReachabilityFn: null,
             navigateOfflineFn: null,
             confirmFn: null
         }, customDeps || {});
@@ -37,11 +45,240 @@
         let retryTimerId = null;
         let bannerGraceTimerId = null;
         let stabilityTimerId = null;
+        let offlineGraceTimerId = null;
+        let reconnectingProbeTimerId = null;
         let inFlightRecovery = false;
+        let autoOfflineInFlight = false;
         let dirtyByInput = false;
         let disposed = false;
         let lastUiSignature = null;
         let offlineCheckToken = 0;
+
+        function isShoppingRoute() {
+            if (!win || !win.location || typeof win.location.pathname !== 'string') {
+                return false;
+            }
+            const normalized = win.location.pathname.replace(/\/+$/, '').toLowerCase();
+            return normalized === '/inkopslista';
+        }
+
+        function getHasOfflineShoppingFn() {
+            if (typeof deps.hasOfflineShoppingFn === 'function') {
+                return deps.hasOfflineShoppingFn;
+            }
+            if (win && win.phewOfflineShopping && typeof win.phewOfflineShopping.hasUsableSnapshot === 'function') {
+                return function () { return win.phewOfflineShopping.hasUsableSnapshot(); };
+            }
+            return null;
+        }
+
+        function getCheckServerReachabilityFn() {
+            if (typeof deps.checkServerReachabilityFn === 'function') {
+                return deps.checkServerReachabilityFn;
+            }
+            if (win && win.phewOfflineShopping && typeof win.phewOfflineShopping.checkServerReachability === 'function') {
+                return function () { return win.phewOfflineShopping.checkServerReachability(); };
+            }
+            return null;
+        }
+
+        function readOfflineTransitionHistory() {
+            if (!storage) {
+                return [];
+            }
+            const ts = now();
+            try {
+                const raw = storage.getItem(OFFLINE_TRANSITION_HISTORY_KEY);
+                if (!raw) {
+                    return [];
+                }
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) {
+                    return [];
+                }
+                return parsed.filter(function (entry) {
+                    return entry &&
+                        typeof entry.type === 'string' &&
+                        typeof entry.ts === 'number' &&
+                        (ts - entry.ts) >= 0 &&
+                        (ts - entry.ts) <= OFFLINE_TRANSITION_WINDOW_MS;
+                });
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function canAutoTransitionOffline() {
+            if (!storage) {
+                return true;
+            }
+            const ts = now();
+            const history = readOfflineTransitionHistory();
+            if (history.length >= MAX_OFFLINE_TRANSITIONS_IN_WINDOW) {
+                return false;
+            }
+            for (let i = 0; i < history.length; i++) {
+                if (history[i].type === 'to_online' && (ts - history[i].ts) < OFFLINE_TRANSITION_COOLDOWN_MS) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        function recordOfflineTransition(type) {
+            if (!storage) {
+                return;
+            }
+            const history = readOfflineTransitionHistory();
+            history.push({ type: type, ts: now() });
+            try {
+                storage.setItem(OFFLINE_TRANSITION_HISTORY_KEY, JSON.stringify(history));
+            } catch (_) {
+                // Ignore storage quota errors
+            }
+        }
+
+        function navigateOfflineReplace() {
+            if (typeof deps.navigateOfflineFn === 'function') {
+                deps.navigateOfflineFn('replace');
+                return;
+            }
+            if (win && win.location && typeof win.location.replace === 'function') {
+                win.location.replace('/offline-shopping.html');
+                return;
+            }
+            if (win && win.location) {
+                win.location.href = '/offline-shopping.html';
+            }
+        }
+
+        function clearOfflineGraceTimer() {
+            if (offlineGraceTimerId !== null) {
+                clearTimer(offlineGraceTimerId);
+                offlineGraceTimerId = null;
+            }
+        }
+
+        function clearReconnectingProbeTimer() {
+            if (reconnectingProbeTimerId !== null) {
+                clearTimer(reconnectingProbeTimerId);
+                reconnectingProbeTimerId = null;
+            }
+        }
+
+        async function tryAutoTransitionToOffline(reason) {
+            if (disposed || autoOfflineInFlight || !isShoppingRoute() || isHidden()) {
+                return false;
+            }
+            if (circuitState === 'connected' || circuitState === 'reloading') {
+                return false;
+            }
+            if (!getReloadSafetyResult().safe || !canAutoTransitionOffline()) {
+                return false;
+            }
+            const hasSnapshotFn = getHasOfflineShoppingFn();
+            if (!hasSnapshotFn) {
+                return false;
+            }
+
+            autoOfflineInFlight = true;
+            try {
+                const hasSnapshot = await Promise.resolve().then(function () { return hasSnapshotFn(); });
+                if (!hasSnapshot || disposed || !isShoppingRoute() || isHidden()) {
+                    return false;
+                }
+                if (circuitState === 'connected' || circuitState === 'reloading') {
+                    return false;
+                }
+                if (!getReloadSafetyResult().safe || !canAutoTransitionOffline()) {
+                    return false;
+                }
+
+                if (reason === 'rejected' || reason === 'reconnecting_unreachable') {
+                    const probeFn = getCheckServerReachabilityFn();
+                    if (probeFn) {
+                        let reachable = false;
+                        try {
+                            reachable = Boolean(await Promise.resolve().then(function () { return probeFn(); }));
+                        } catch (_) {
+                            reachable = false;
+                        }
+                        if (reachable) {
+                            return false;
+                        }
+                    } else if (reason === 'reconnecting_unreachable') {
+                        return false;
+                    }
+                }
+
+                if (reason === 'offline' && isOnline()) {
+                    return false;
+                }
+
+                if (disposed || !isShoppingRoute() || isHidden() ||
+                    circuitState === 'connected' || circuitState === 'reloading' ||
+                    !getReloadSafetyResult().safe || !canAutoTransitionOffline()) {
+                    return false;
+                }
+
+                circuitState = 'reloading';
+                clearRetryTimer();
+                clearBannerGraceTimer();
+                clearOfflineGraceTimer();
+                clearReconnectingProbeTimer();
+                recordOfflineTransition('to_offline');
+                navigateOfflineReplace();
+                return true;
+            } catch (_) {
+                return false;
+            } finally {
+                autoOfflineInFlight = false;
+            }
+        }
+
+        function scheduleReconnectingReachabilityCheck() {
+            if (disposed || reconnectingProbeTimerId !== null || !isShoppingRoute() || isHidden() || !isOnline()) {
+                return;
+            }
+            if (circuitState !== 'reconnecting') {
+                return;
+            }
+            if (!getCheckServerReachabilityFn()) {
+                return;
+            }
+            if (!getReloadSafetyResult().safe || !canAutoTransitionOffline()) {
+                return;
+            }
+            reconnectingProbeTimerId = setTimer(function () {
+                reconnectingProbeTimerId = null;
+                if (disposed || circuitState !== 'reconnecting' || isHidden() || !isShoppingRoute()) {
+                    return;
+                }
+                if (!isOnline()) {
+                    tryAutoTransitionToOffline('offline');
+                    return;
+                }
+                tryAutoTransitionToOffline('reconnecting_unreachable');
+            }, RECONNECT_REACHABILITY_GRACE_MS);
+        }
+
+        function scheduleOfflineGraceTransition() {
+            if (disposed || offlineGraceTimerId !== null || !isShoppingRoute() || isHidden() || isOnline()) {
+                return;
+            }
+            if (circuitState === 'connected' || circuitState === 'reloading') {
+                return;
+            }
+            if (!getReloadSafetyResult().safe || !canAutoTransitionOffline()) {
+                return;
+            }
+            offlineGraceTimerId = setTimer(function () {
+                offlineGraceTimerId = null;
+                if (!isOnline()) {
+                    tryAutoTransitionToOffline('offline');
+                }
+            }, OFFLINE_GRACE_MS);
+        }
 
         function setOfflineButtonsVisible(show) {
             const modal = getModal();
@@ -386,6 +623,7 @@
 
             if (!isOnline()) {
                 updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
+                scheduleOfflineGraceTransition();
                 return false;
             }
 
@@ -437,10 +675,28 @@
 
             if (!isOnline()) {
                 updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
+                scheduleOfflineGraceTransition();
                 return;
             }
 
             if (isHidden()) {
+                return;
+            }
+
+            if (isShoppingRoute() && retryIndex >= OFFLINE_AUTO_SWITCH_RETRY_INDEX) {
+                tryAutoTransitionToOffline('failed').then(function (didNavigate) {
+                    if (!didNavigate && !disposed && circuitState === 'failed' && !isHidden()) {
+                        scheduleFailedRetryAfterAutoCheck();
+                    }
+                });
+                return;
+            }
+
+            scheduleFailedRetryAfterAutoCheck();
+        }
+
+        function scheduleFailedRetryAfterAutoCheck() {
+            if (disposed || circuitState !== 'failed' || isHidden() || !isOnline()) {
                 return;
             }
 
@@ -464,6 +720,8 @@
             retryIndex = 0;
             inFlightRecovery = false;
             clearRetryTimer();
+            clearOfflineGraceTimer();
+            clearReconnectingProbeTimer();
             hideBanner();
             clearReloadHistory();
         }
@@ -472,6 +730,7 @@
             circuitState = 'rejected';
             clearRetryTimer();
             clearBannerGraceTimer();
+            clearReconnectingProbeTimer();
 
             if (isHidden()) {
                 return;
@@ -493,6 +752,19 @@
                 return;
             }
 
+            if (isShoppingRoute()) {
+                tryAutoTransitionToOffline('rejected').then(function (didNavigate) {
+                    if (!didNavigate && !disposed && circuitState === 'rejected' && !isHidden()) {
+                        performSafeRejectedReload();
+                    }
+                });
+                return;
+            }
+
+            performSafeRejectedReload();
+        }
+
+        function performSafeRejectedReload() {
             if (!canConsumeAutoReloadBudget()) {
                 updateBannerUi(true, 'rejected', 'Kunde inte återansluta', false, 'Automatisk omladdning pausades. Du kan ladda om sidan manuellt.');
                 return;
@@ -515,6 +787,11 @@
                     circuitState = 'reconnecting';
                     clearRetryTimer();
                     showRetryingBannerWithGrace();
+                    if (!isOnline()) {
+                        scheduleOfflineGraceTransition();
+                    } else {
+                        scheduleReconnectingReachabilityCheck();
+                    }
                     break;
 
                 case 'paused':
@@ -545,6 +822,8 @@
         function handleVisibilityChange() {
             if (isHidden()) {
                 clearRetryTimer();
+                clearOfflineGraceTimer();
+                clearReconnectingProbeTimer();
                 return;
             }
 
@@ -585,6 +864,7 @@
         }
 
         function handleOnline() {
+            clearOfflineGraceTimer();
             if (circuitState === 'connected' || circuitState === 'reloading') {
                 return;
             }
@@ -606,9 +886,11 @@
 
         function handleOffline() {
             clearRetryTimer();
-            if (circuitState === 'failed' || circuitState === 'reconnecting') {
+            clearReconnectingProbeTimer();
+            if (circuitState === 'failed' || circuitState === 'reconnecting' || circuitState === 'paused') {
                 clearBannerGraceTimer();
                 updateBannerUi(true, 'offline', 'Ingen nätverksanslutning', false, 'Vi försöker igen när nätverket återkommer.');
+                scheduleOfflineGraceTransition();
             }
         }
 
@@ -694,6 +976,8 @@
                 clearRetryTimer();
                 clearBannerGraceTimer();
                 clearStabilityTimer();
+                clearOfflineGraceTimer();
+                clearReconnectingProbeTimer();
                 setDisconnectedInteractionLock(false);
 
                 if (modalEl && typeof modalEl.removeEventListener === 'function') {
@@ -757,6 +1041,11 @@
             BANNER_GRACE_MS: BANNER_GRACE_MS,
             RELOAD_WINDOW_MS: RELOAD_WINDOW_MS,
             MAX_RELOADS_IN_WINDOW: MAX_RELOADS_IN_WINDOW,
+            OFFLINE_GRACE_MS: OFFLINE_GRACE_MS,
+            OFFLINE_TRANSITION_HISTORY_KEY: OFFLINE_TRANSITION_HISTORY_KEY,
+            OFFLINE_TRANSITION_WINDOW_MS: OFFLINE_TRANSITION_WINDOW_MS,
+            MAX_OFFLINE_TRANSITIONS_IN_WINDOW: MAX_OFFLINE_TRANSITIONS_IN_WINDOW,
+            OFFLINE_TRANSITION_COOLDOWN_MS: OFFLINE_TRANSITION_COOLDOWN_MS,
             createController: createReconnectController,
             init: initBrowserController,
             getController: function () { return activeController; }
@@ -769,6 +1058,11 @@
             BANNER_GRACE_MS: BANNER_GRACE_MS,
             RELOAD_WINDOW_MS: RELOAD_WINDOW_MS,
             MAX_RELOADS_IN_WINDOW: MAX_RELOADS_IN_WINDOW,
+            OFFLINE_GRACE_MS: OFFLINE_GRACE_MS,
+            OFFLINE_TRANSITION_HISTORY_KEY: OFFLINE_TRANSITION_HISTORY_KEY,
+            OFFLINE_TRANSITION_WINDOW_MS: OFFLINE_TRANSITION_WINDOW_MS,
+            MAX_OFFLINE_TRANSITIONS_IN_WINDOW: MAX_OFFLINE_TRANSITIONS_IN_WINDOW,
+            OFFLINE_TRANSITION_COOLDOWN_MS: OFFLINE_TRANSITION_COOLDOWN_MS,
             createReconnectController: createReconnectController
         };
     }

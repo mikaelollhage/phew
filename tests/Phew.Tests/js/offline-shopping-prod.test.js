@@ -852,3 +852,148 @@ test('reconnect-handler protects unsaved drafts with confirmation before navigat
 
     ctrl.dispose();
 });
+
+test('deriveShoppingListState orders checked items by CheckedOrder DESC with zero jump after sync', async () => {
+    const { modelMod } = await loadModules();
+    const snapshot = modelMod.normalizeServerSnapshot({
+        datasetId: 'ds-1',
+        syncEpoch: 'ep-1',
+        serverRevision: 10,
+        items: [
+            { id: 1, name: 'Mjölk', displayText: '1 l mjölk', isChecked: false, checkedOrder: null, sortOrder: 1 },
+            { id: 2, name: 'Bröd', displayText: 'Bröd', isChecked: false, checkedOrder: null, sortOrder: 2 },
+            { id: 3, name: 'Smör', displayText: 'Smör', isChecked: true, checkedOrder: 5, sortOrder: 3 },
+            { id: 4, name: 'Ägg', displayText: 'Ägg', isChecked: true, checkedOrder: null, sortOrder: 4 }
+        ]
+    });
+
+    const pendingOps = [
+        { opId: 'op-1', seq: 1, type: 'add_item', localItemId: 'loc-kaffe', rawText: 'Kaffe' },
+        { opId: 'op-2', seq: 2, type: 'set_checked', targetServerItemId: 2, desiredChecked: true },
+        { opId: 'op-3', seq: 3, type: 'set_checked', targetLocalItemId: 'loc-kaffe', desiredChecked: true },
+        { opId: 'op-4', seq: 4, type: 'set_checked', targetServerItemId: 3, desiredChecked: false }
+    ];
+
+    const optimistic = modelMod.deriveShoppingListState(snapshot, pendingOps, [], []);
+    // Unchecked: Mjölk (1) and Smör (3, unchecked by op-4) in original SortOrder
+    assert.deepEqual(optimistic.uncheckedItems.map((i) => i.name), ['Mjölk', 'Smör']);
+    // Checked: Kaffe (checkedOrder 7) -> Bröd (checkedOrder 6) -> Ägg (legacy null)
+    assert.deepEqual(optimistic.checkedItems.map((i) => i.name), ['Kaffe', 'Bröd', 'Ägg']);
+
+    // Authoritative server snapshot after sync must produce the exact same order
+    const syncedSnapshot = modelMod.normalizeServerSnapshot({
+        datasetId: 'ds-1',
+        syncEpoch: 'ep-1',
+        serverRevision: 11,
+        items: [
+            { id: 1, name: 'Mjölk', displayText: '1 l mjölk', isChecked: false, checkedOrder: null, sortOrder: 1 },
+            { id: 3, name: 'Smör', displayText: 'Smör', isChecked: false, checkedOrder: null, sortOrder: 3 },
+            { id: 5, name: 'Kaffe', displayText: 'Kaffe', isChecked: true, checkedOrder: 7, sortOrder: 5 },
+            { id: 2, name: 'Bröd', displayText: 'Bröd', isChecked: true, checkedOrder: 6, sortOrder: 2 },
+            { id: 4, name: 'Ägg', displayText: 'Ägg', isChecked: true, checkedOrder: null, sortOrder: 4 }
+        ]
+    });
+
+    const synced = modelMod.deriveShoppingListState(syncedSnapshot, [], [], []);
+    assert.deepEqual(synced.uncheckedItems.map((i) => i.name), optimistic.uncheckedItems.map((i) => i.name));
+    assert.deepEqual(synced.checkedItems.map((i) => i.name), optimistic.checkedItems.map((i) => i.name));
+});
+
+test('offline transition coordinator handles guarded auto-return, conflict blocking, interaction debounce, and prolonged outage recovery', async () => {
+    const coordUrl = pathToFileURL(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline/offline-transition-coordinator.js')).href;
+    const { createOfflineTransitionCoordinator } = await import(coordUrl);
+
+    let nowMs = 100000;
+    let nextId = 1;
+    const timers = new Map();
+    const storageMap = new Map();
+    const storage = {
+        getItem: (k) => storageMap.has(k) ? storageMap.get(k) : null,
+        setItem: (k, v) => storageMap.set(k, String(v))
+    };
+
+    const setTimeoutFn = (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, runAt: nowMs + ms });
+        return id;
+    };
+    const clearTimeoutFn = (id) => timers.delete(id);
+    const advanceBy = async (ms) => {
+        nowMs += ms;
+        const due = [...timers.entries()].filter(([, t]) => t.runAt <= nowMs).sort((a, b) => a[1].runAt - b[1].runAt);
+        for (const [id, t] of due) {
+            timers.delete(id);
+            await t.fn();
+        }
+    };
+
+    let ctx = {
+        isVisible: true,
+        checkedOnce: true,
+        browserOnline: true,
+        serverReachable: false,
+        isSyncing: false,
+        hasSnapshot: true,
+        pendingCount: 0,
+        conflictCount: 1,
+        hasIdentityMismatch: false,
+        hasPartialStorageLoss: false,
+        hasActiveError: false,
+        hasUnsavedQuickAdd: false
+    };
+
+    let probeCount = 0;
+    let navigatedUrl = null;
+
+    const coord = createOfflineTransitionCoordinator({
+        storageObj: storage,
+        setTimeoutFn,
+        clearTimeoutFn,
+        nowFn: () => nowMs,
+        getContextFn: () => ctx,
+        runRecoveryProbeFn: async () => {
+            probeCount++;
+            if (probeCount === 2) {
+                ctx.serverReachable = true;
+            }
+        },
+        navigateOnlineFn: (url) => { navigatedUrl = url; }
+    });
+
+    // 1. Prolonged server outage while navigator.onLine=true: probes at 10s then 20s
+    coord.evaluate();
+    await advanceBy(9999);
+    assert.equal(probeCount, 0);
+    await advanceBy(1);
+    assert.equal(probeCount, 1);
+
+    await advanceBy(19999);
+    assert.equal(probeCount, 1);
+    await advanceBy(1);
+    assert.equal(probeCount, 2);
+    assert.equal(ctx.serverReachable, true);
+
+    // 2. Conflict blocks automatic return even when server is reachable
+    coord.evaluate();
+    await advanceBy(5000);
+    assert.equal(navigatedUrl, null);
+
+    // 3. Unsaved quick-add input blocks automatic return
+    ctx.conflictCount = 0;
+    ctx.hasUnsavedQuickAdd = true;
+    coord.evaluate();
+    await advanceBy(5000);
+    assert.equal(navigatedUrl, null);
+
+    // 4. Clearing quick-add starts 2500ms stability debounce; user tap resets it
+    ctx.hasUnsavedQuickAdd = false;
+    coord.evaluate();
+    await advanceBy(2000);
+    coord.noteUserInteraction();
+    await advanceBy(1000);
+    assert.equal(navigatedUrl, null, 'Interaction must reset 2500ms stability debounce');
+    await advanceBy(1500);
+    assert.equal(navigatedUrl, '/inkopslista');
+
+    coord.dispose();
+});

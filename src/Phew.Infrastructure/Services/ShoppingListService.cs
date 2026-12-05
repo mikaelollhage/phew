@@ -391,6 +391,9 @@ public class ShoppingListService
             if (existing.IsChecked != isChecked)
             {
                 existing.IsChecked = isChecked;
+                existing.CheckedOrder = isChecked
+                    ? await GetNextCheckedOrderAsync(db, cancellationToken)
+                    : null;
                 await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _notifier.NotifyChanged();
@@ -414,6 +417,9 @@ public class ShoppingListService
                 ?? throw new KeyNotFoundException("Varan hittades inte i inköpslistan.");
 
             existing.IsChecked = !existing.IsChecked;
+            existing.CheckedOrder = existing.IsChecked
+                ? await GetNextCheckedOrderAsync(db, cancellationToken)
+                : null;
             await ShoppingListSyncStateHelper.IncrementRevisionAsync(db, cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
@@ -515,6 +521,7 @@ public class ShoppingListService
                 RecipeId = validRecipeId,
                 Department = string.IsNullOrWhiteSpace(snapshot.Department) ? null : snapshot.Department.Trim(),
                 IsChecked = snapshot.IsChecked,
+                CheckedOrder = snapshot.IsChecked ? snapshot.CheckedOrder : null,
                 SortOrder = sortOrder,
                 CreatedAt = snapshot.CreatedAt != default ? snapshot.CreatedAt : DateTimeOffset.UtcNow
             };
@@ -844,6 +851,14 @@ public class ShoppingListService
         }
     }
 
+    private static async Task<long> GetNextCheckedOrderAsync(AppDbContext db, CancellationToken cancellationToken)
+    {
+        var maxCheckedOrder = await db.ShoppingListItems
+            .Select(x => x.CheckedOrder)
+            .MaxAsync(cancellationToken) ?? 0L;
+        return maxCheckedOrder + 1L;
+    }
+
     private static Task<List<ShoppingListItem>> QueryOrderedItemsNoTrackingAsync(
         AppDbContext db,
         CancellationToken cancellationToken)
@@ -852,6 +867,7 @@ public class ShoppingListService
             .AsNoTracking()
             .Include(x => x.Recipe)
             .OrderBy(x => x.IsChecked)
+            .ThenByDescending(x => x.IsChecked ? (x.CheckedOrder ?? 0L) : 0L)
             .ThenBy(x => x.SortOrder)
             .ThenBy(x => x.CreatedAt)
             .ThenBy(x => x.Id)

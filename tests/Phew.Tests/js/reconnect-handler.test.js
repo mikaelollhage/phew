@@ -519,3 +519,227 @@ test('rejected circuit blocks auto-reload for unsaved changes, cooking mode, pen
         controller.dispose();
     }
 });
+
+test('auto-transitions from /inkopslista to offline after 1500ms offline grace, but never from other routes', async () => {
+    // 1. On /inkopslista with navigator.onLine=false and usable snapshot -> navigates after 1500ms
+    const timers1 = createFakeTimerHarness();
+    const dom1 = createFakeDom({ pathname: '/inkopslista', onLine: false });
+    let offlineNav1 = 0;
+    const c1 = createReconnectController({
+        windowObj: dom1.windowObj,
+        documentObj: dom1.documentObj,
+        navigatorObj: dom1.navigatorObj,
+        storageObj: dom1.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers1.setTimeout,
+        clearTimeoutFn: timers1.clearTimeout,
+        nowFn: timers1.now,
+        hasOfflineShoppingFn: async () => true,
+        navigateOfflineFn: () => { offlineNav1++; }
+    });
+
+    fireState(c1, 'show');
+    await timers1.advanceBy(1499);
+    await Promise.resolve();
+    assert.equal(offlineNav1, 0);
+
+    await timers1.advanceBy(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(offlineNav1, 1);
+    c1.dispose();
+
+    // 2. On unrelated route (/recept) -> never auto-navigates
+    const timers2 = createFakeTimerHarness();
+    const dom2 = createFakeDom({ pathname: '/recept', onLine: false });
+    let offlineNav2 = 0;
+    const c2 = createReconnectController({
+        windowObj: dom2.windowObj,
+        documentObj: dom2.documentObj,
+        navigatorObj: dom2.navigatorObj,
+        storageObj: dom2.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers2.setTimeout,
+        clearTimeoutFn: timers2.clearTimeout,
+        nowFn: timers2.now,
+        hasOfflineShoppingFn: async () => true,
+        navigateOfflineFn: () => { offlineNav2++; }
+    });
+
+    fireState(c2, 'show');
+    await timers2.advanceBy(5000);
+    await Promise.resolve();
+    assert.equal(offlineNav2, 0);
+    c2.dispose();
+});
+
+test('on /inkopslista with navigator.onLine=true, switches offline after bounded retries fail or rejected+unreachable, but reloads if rejected+reachable', async () => {
+    // 1. failed state with onLine=true -> switches offline after retryIndex >= 2
+    const timers1 = createFakeTimerHarness();
+    const dom1 = createFakeDom({ pathname: '/inkopslista', onLine: true });
+    let offlineNav1 = 0;
+    const c1 = createReconnectController({
+        windowObj: dom1.windowObj,
+        documentObj: dom1.documentObj,
+        navigatorObj: dom1.navigatorObj,
+        storageObj: dom1.storageObj,
+        blazorObj: { reconnect: async () => false },
+        setTimeoutFn: timers1.setTimeout,
+        clearTimeoutFn: timers1.clearTimeout,
+        nowFn: timers1.now,
+        hasOfflineShoppingFn: async () => true,
+        navigateOfflineFn: () => { offlineNav1++; }
+    });
+
+    fireState(c1, 'failed');
+    await timers1.advanceBy(0); // retry 0ms
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(offlineNav1, 0);
+
+    await timers1.advanceBy(2000); // retry 2000ms
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(offlineNav1, 1);
+    c1.dispose();
+
+    // 2. rejected + reachable -> reloads /inkopslista instead of switching offline
+    const timers2 = createFakeTimerHarness();
+    const dom2 = createFakeDom({ pathname: '/inkopslista', onLine: true });
+    let offlineNav2 = 0;
+    let reload2 = 0;
+    const c2 = createReconnectController({
+        windowObj: dom2.windowObj,
+        documentObj: dom2.documentObj,
+        navigatorObj: dom2.navigatorObj,
+        storageObj: dom2.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers2.setTimeout,
+        clearTimeoutFn: timers2.clearTimeout,
+        nowFn: timers2.now,
+        hasOfflineShoppingFn: async () => true,
+        checkServerReachabilityFn: async () => true,
+        reloadFn: () => { reload2++; },
+        navigateOfflineFn: () => { offlineNav2++; }
+    });
+
+    fireState(c2, 'rejected');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(offlineNav2, 0);
+    assert.equal(reload2, 1);
+    c2.dispose();
+});
+
+test('auto-transition on /inkopslista respects unsaved drafts and shared transition-loop budget + cooldown', async () => {
+    const timers = createFakeTimerHarness();
+    const dom = createFakeDom({
+        pathname: '/inkopslista',
+        onLine: false,
+        selectors: [['[data-phew-unsaved="true"]', {}]]
+    });
+    let offlineNav = 0;
+    const c = createReconnectController({
+        windowObj: dom.windowObj,
+        documentObj: dom.documentObj,
+        navigatorObj: dom.navigatorObj,
+        storageObj: dom.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers.setTimeout,
+        clearTimeoutFn: timers.clearTimeout,
+        nowFn: timers.now,
+        hasOfflineShoppingFn: async () => true,
+        navigateOfflineFn: () => { offlineNav++; }
+    });
+
+    fireState(c, 'show');
+    await timers.advanceBy(3000);
+    await Promise.resolve();
+    assert.equal(offlineNav, 0, 'Unsaved input must block auto-transition');
+    c.dispose();
+
+    // Cooldown after recent to_online must block auto-transition
+    const timers2 = createFakeTimerHarness();
+    const dom2 = createFakeDom({ pathname: '/inkopslista', onLine: false });
+    dom2.storageObj.setItem('phew.offline.transitionHistory', JSON.stringify([
+        { type: 'to_online', ts: timers2.now() - 2000 }
+    ]));
+    let offlineNav2 = 0;
+    const c2 = createReconnectController({
+        windowObj: dom2.windowObj,
+        documentObj: dom2.documentObj,
+        navigatorObj: dom2.navigatorObj,
+        storageObj: dom2.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers2.setTimeout,
+        clearTimeoutFn: timers2.clearTimeout,
+        nowFn: timers2.now,
+        hasOfflineShoppingFn: async () => true,
+        navigateOfflineFn: () => { offlineNav2++; }
+    });
+
+    fireState(c2, 'show');
+    await timers2.advanceBy(3000);
+    await Promise.resolve();
+    assert.equal(offlineNav2, 0, '10s cooldown after return must block auto-transition');
+    c2.dispose();
+});
+
+test('on /inkopslista with navigator.onLine=true, switches offline during reconnecting state when reachability probe confirms server is down', async () => {
+    // 1. Server unreachable during Blazor show/retrying -> transitions without waiting for failed
+    const timers1 = createFakeTimerHarness();
+    const dom1 = createFakeDom({ pathname: '/inkopslista', onLine: true });
+    let offlineNav1 = 0;
+    let probeCalls1 = 0;
+    const c1 = createReconnectController({
+        windowObj: dom1.windowObj,
+        documentObj: dom1.documentObj,
+        navigatorObj: dom1.navigatorObj,
+        storageObj: dom1.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers1.setTimeout,
+        clearTimeoutFn: timers1.clearTimeout,
+        nowFn: timers1.now,
+        hasOfflineShoppingFn: async () => true,
+        checkServerReachabilityFn: async () => { probeCalls1++; return false; },
+        navigateOfflineFn: () => { offlineNav1++; }
+    });
+
+    fireState(c1, 'show');
+    await timers1.advanceBy(1999);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(offlineNav1, 0);
+
+    // Repeated Blazor 'retrying' events must not reset the 2000ms grace timer
+    fireState(c1, 'retrying');
+    await timers1.advanceBy(1);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(probeCalls1, 1);
+    assert.equal(offlineNav1, 1);
+    c1.dispose();
+
+    // 2. Server IS reachable during Blazor show/retrying -> stays online to let Blazor reconnect
+    const timers2 = createFakeTimerHarness();
+    const dom2 = createFakeDom({ pathname: '/inkopslista', onLine: true });
+    let offlineNav2 = 0;
+    const c2 = createReconnectController({
+        windowObj: dom2.windowObj,
+        documentObj: dom2.documentObj,
+        navigatorObj: dom2.navigatorObj,
+        storageObj: dom2.storageObj,
+        blazorObj: {},
+        setTimeoutFn: timers2.setTimeout,
+        clearTimeoutFn: timers2.clearTimeout,
+        nowFn: timers2.now,
+        hasOfflineShoppingFn: async () => true,
+        checkServerReachabilityFn: async () => true,
+        navigateOfflineFn: () => { offlineNav2++; }
+    });
+
+    fireState(c2, 'show');
+    await timers2.advanceBy(2500);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(offlineNav2, 0);
+    c2.dispose();
+});

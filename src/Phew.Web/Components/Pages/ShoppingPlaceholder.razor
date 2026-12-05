@@ -14,7 +14,10 @@
     var checkedItems = items.Where(x => x.IsChecked).ToList();
 }
 
-<div class="shopping-page-container @(isShoppingMode ? "is-shopping-mode" : "")">
+<div class="shopping-page-container @(isShoppingMode ? "is-shopping-mode" : "")"
+     data-phew-unsaved="@(HasUnsavedShoppingState() ? "true" : null)"
+     data-phew-dirty-on-input="shopping"
+     data-phew-pending="@(isPendingMutation ? "true" : null)">
     @if (isShoppingMode)
     {
         <div class="shopping-mode-topbar" role="region" aria-label="Handlingsläge">
@@ -440,6 +443,7 @@
     private List<Recipe> recipes = new();
     private List<Category> categories = new();
     private bool isLoading = true;
+    private bool isPendingMutation = false;
     private bool isShoppingMode = false;
     private bool showClearAllConfirm = false;
     private bool showRecipePicker = false;
@@ -1196,6 +1200,28 @@
         selectedRecipe = null;
         showRecipePreview = false;
         recipeAddFeedback.Clear();
+        _ = ClearReconnectDirtyIfCleanAsync();
+    }
+
+    private bool HasUnsavedShoppingState() =>
+        !string.IsNullOrWhiteSpace(manualInput) ||
+        editingItemId.HasValue ||
+        selectedRecipe != null;
+
+    private async Task ClearReconnectDirtyIfCleanAsync()
+    {
+        if (HasUnsavedShoppingState())
+        {
+            return;
+        }
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.clearReconnectDirty");
+        }
+        catch
+        {
+            // Ignore in test environments or when JS helper is unavailable.
+        }
     }
 
     private DateOnly GetReferenceToday()
@@ -1267,10 +1293,12 @@
         openMenuItemId = null;
         manualAddFeedback.Clear();
         listFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             await ShoppingListService.AddManualItemAsync(manualInput);
             manualInput = string.Empty;
+            await ClearReconnectDirtyIfCleanAsync();
             await ReloadItemsAsync();
 
             try
@@ -1290,6 +1318,10 @@
         {
             Logger.LogError(ex, "Fel vid manuellt tillägg i inköpslistan.");
             manualAddFeedback.ShowError("Kunde inte lägga till varan i inköpslistan. Försök igen.");
+        }
+        finally
+        {
+            isPendingMutation = false;
         }
     }
 
@@ -1326,6 +1358,7 @@
     {
         openMenuItemId = null;
         listFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             var itemName = item.Name;
@@ -1364,6 +1397,10 @@
         {
             Logger.LogError(ex, "Fel vid markering av vara i inköpslistan.");
             listFeedback.ShowError("Kunde inte uppdatera varan. Kontrollera anslutningen och försök igen.");
+        }
+        finally
+        {
+            isPendingMutation = false;
         }
     }
 
@@ -1438,6 +1475,7 @@
         openMenuItemId = null;
         editingItemId = null;
         listFeedback.Clear();
+        _ = ClearReconnectDirtyIfCleanAsync();
     }
 
     private async Task SaveEdit(int id)
@@ -1456,6 +1494,7 @@
         }
 
         listFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             var updated = await ShoppingListService.UpdateItemAsync(
@@ -1466,6 +1505,7 @@
                 editName,
                 editComment);
             editingItemId = null;
+            await ClearReconnectDirtyIfCleanAsync();
             await ReloadItemsAsync();
 
             if (!updated)
@@ -1481,6 +1521,10 @@
         {
             Logger.LogError(ex, "Fel vid uppdatering av vara i inköpslistan.");
             listFeedback.ShowError("Kunde inte spara ändringen. Försök igen.");
+        }
+        finally
+        {
+            isPendingMutation = false;
         }
     }
 
@@ -1530,6 +1574,7 @@
     private async Task DeleteItem(int id)
     {
         listFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             var existingItem = items.FirstOrDefault(x => x.Id == id);
@@ -1546,6 +1591,7 @@
                     Name = existingItem.Name,
                     Comment = existingItem.Comment,
                     IsChecked = existingItem.IsChecked,
+                    CheckedOrder = existingItem.CheckedOrder,
                     SortOrder = existingItem.SortOrder,
                     Department = existingItem.Department,
                     CreatedAt = existingItem.CreatedAt
@@ -1585,6 +1631,10 @@
             Logger.LogError(ex, "Fel vid borttagning av vara från inköpslistan.");
             listFeedback.ShowError("Kunde inte ta bort varan. Försök igen.");
         }
+        finally
+        {
+            isPendingMutation = false;
+        }
     }
 
     private async Task ClearCheckedItems()
@@ -1594,6 +1644,7 @@
         undoCheckedItemId = null;
         undoDeletedItemSnapshot = null;
         undoCheckFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             await ShoppingListService.ClearCheckedItemsAsync();
@@ -1603,6 +1654,10 @@
         {
             Logger.LogError(ex, "Fel vid rensning av köpta varor i inköpslistan.");
             listFeedback.ShowError("Kunde inte rensa klara varor. Försök igen.");
+        }
+        finally
+        {
+            isPendingMutation = false;
         }
     }
 
@@ -1616,6 +1671,7 @@
         undoDeletedItemSnapshot = null;
         undoCheckFeedback.Clear();
         listFeedback.Clear();
+        isPendingMutation = true;
         try
         {
             await ShoppingListService.ClearAllItemsAsync();
@@ -1625,6 +1681,10 @@
         {
             Logger.LogError(ex, "Fel vid tömning av inköpslistan.");
             listFeedback.ShowError("Kunde inte tömma inköpslistan. Försök igen.");
+        }
+        finally
+        {
+            isPendingMutation = false;
         }
     }
 

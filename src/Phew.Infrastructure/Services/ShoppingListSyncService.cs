@@ -146,6 +146,7 @@ public partial class ShoppingListSyncService
                 .ToListAsync(cancellationToken);
 
             int maxSortOrder = EnsureDeterministicSortOrder(trackedItems);
+            long maxCheckedOrder = trackedItems.Count == 0 ? 0L : trackedItems.Max(x => x.CheckedOrder ?? 0L);
 
             var requestedOpIds = request.Operations
                 .Where(o => !string.IsNullOrWhiteSpace(o.OpId))
@@ -248,6 +249,7 @@ public partial class ShoppingListSyncService
                         clientId,
                         op,
                         () => ++maxSortOrder,
+                        () => ++maxCheckedOrder,
                         now,
                         cancellationToken);
 
@@ -363,6 +365,7 @@ public partial class ShoppingListSyncService
         string clientId,
         ShoppingListSyncOperationDto op,
         Func<int> nextSortOrder,
+        Func<long> nextCheckedOrder,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -547,6 +550,7 @@ public partial class ShoppingListSyncService
         if (changed)
         {
             serverItem.IsChecked = desiredChecked;
+            serverItem.CheckedOrder = desiredChecked ? nextCheckedOrder() : null;
         }
 
         return (new ShoppingListSyncOperationResultDto
@@ -785,6 +789,7 @@ public partial class ShoppingListSyncService
         return await db.ShoppingListItems
             .AsNoTracking()
             .OrderBy(x => x.IsChecked)
+            .ThenByDescending(x => x.IsChecked ? (x.CheckedOrder ?? 0L) : 0L)
             .ThenBy(x => x.SortOrder)
             .ThenBy(x => x.CreatedAt)
             .ThenBy(x => x.Id)
@@ -814,6 +819,7 @@ public partial class ShoppingListSyncService
                 Comment = x.Comment,
                 Department = x.Department,
                 IsChecked = x.IsChecked,
+                CheckedOrder = x.CheckedOrder,
                 SortOrder = x.SortOrder,
                 CreatedAtUtc = x.CreatedAt
             }).ToList()

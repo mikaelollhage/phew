@@ -184,6 +184,7 @@ export function normalizeServerSnapshot(rawSnapshot, downloadedAt = new Date().t
                 comment: item.comment ?? null,
                 department: item.department ?? null,
                 isChecked: Boolean(item.isChecked),
+                checkedOrder: Number.isSafeInteger(item.checkedOrder) && item.checkedOrder > 0 ? item.checkedOrder : null,
                 sortOrder: Number.isFinite(item.sortOrder) ? item.sortOrder : 0,
                 createdAtUtc: item.createdAtUtc || null
             }))
@@ -251,10 +252,17 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
     const itemsByKey = new Map();
     const serverKeyById = new Map();
     const orderedKeys = [];
+    let maxLocalCheckedOrder = 0;
 
     for (const rawItem of snapshot.items) {
         if (!rawItem || !Number.isInteger(rawItem.id)) {
             continue;
+        }
+        const checkedOrder = Number.isSafeInteger(rawItem.checkedOrder) && rawItem.checkedOrder > 0
+            ? rawItem.checkedOrder
+            : null;
+        if (checkedOrder && checkedOrder > maxLocalCheckedOrder) {
+            maxLocalCheckedOrder = checkedOrder;
         }
         const key = `srv:${rawItem.id}`;
         const item = {
@@ -268,6 +276,7 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
             unit: rawItem.unit ?? null,
             category: rawItem.department ? String(rawItem.department) : '',
             isChecked: Boolean(rawItem.isChecked),
+            checkedOrder,
             isLocalOnly: false
         };
         itemsByKey.set(key, item);
@@ -303,6 +312,7 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                 unit: null,
                 category: '',
                 isChecked: false,
+                checkedOrder: null,
                 isLocalOnly: true
             });
             orderedKeys.push(locKey);
@@ -319,7 +329,12 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                 }
             }
             if (targetKey && itemsByKey.has(targetKey)) {
-                itemsByKey.get(targetKey).isChecked = Boolean(op.desiredChecked);
+                const targetItem = itemsByKey.get(targetKey);
+                const desired = Boolean(op.desiredChecked);
+                if (targetItem.isChecked !== desired) {
+                    targetItem.isChecked = desired;
+                    targetItem.checkedOrder = desired ? ++maxLocalCheckedOrder : null;
+                }
             }
         }
     }
@@ -338,6 +353,8 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
             uncheckedItems.push(item);
         }
     }
+
+    checkedItems.sort((a, b) => (b.checkedOrder ?? 0) - (a.checkedOrder ?? 0));
 
     return {
         hasSnapshot: true,

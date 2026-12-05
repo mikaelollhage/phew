@@ -31,6 +31,10 @@ window.phewOfflineShopping = {
         return store.hasUsableSnapshot();
     },
 
+    checkServerReachability: function () {
+        return syncEngine.checkServerReachability();
+    },
+
     syncAndRefreshSnapshot: async function () {
         try {
             const res = await syncEngine.syncNow({ forceSnapshotRefresh: true });

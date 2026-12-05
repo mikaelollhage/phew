@@ -7,11 +7,13 @@ const NAVIGATE_TIMEOUT_MS = 2500;
 
 const OFFLINE_SHELL_ASSETS = [
     '/offline-shopping.html',
+    '/app.css',
     '/css/offline-shopping.css',
     '/js/offline/phew-offline-db.js',
     '/js/offline/shopping-sync-model.js',
     '/js/offline/shopping-offline-store.js',
     '/js/offline/shopping-sync-engine.js',
+    '/js/offline/offline-transition-coordinator.js',
     '/js/offline/offline-shopping-app.js',
     '/favicon.svg',
     '/icons/icon-192.png',

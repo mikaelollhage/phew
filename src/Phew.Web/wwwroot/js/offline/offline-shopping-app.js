@@ -2,11 +2,11 @@ import {
     detectPartialStorageLoss,
     deriveShoppingListState,
     formatConflictMessageSv,
-    formatPendingCountText,
     normalizeQuickAddText
 } from './shopping-sync-model.js';
 import { ShoppingOfflineStore } from './shopping-offline-store.js';
 import { ShoppingSyncEngine } from './shopping-sync-engine.js';
+import { createOfflineTransitionCoordinator } from './offline-transition-coordinator.js';
 
 const THEME_STORAGE_KEY = 'phew.theme';
 
@@ -28,17 +28,14 @@ let availability = {
     isSyncing: false
 };
 
+let transitionCoordinator = null;
+
 const els = {
-    themeToggleBtn: document.getElementById('theme-toggle-btn'),
-    themeToggleIcon: document.getElementById('theme-toggle-icon'),
     themeColorMeta: document.getElementById('theme-color-meta'),
-    returnOnlineLink: document.getElementById('return-online-link'),
     itemSummary: document.getElementById('item-summary'),
-    snapshotMeta: document.getElementById('snapshot-meta'),
+    sectionSubcount: document.getElementById('section-subcount'),
     statusBar: document.getElementById('status-bar'),
     statusPrimary: document.getElementById('status-primary'),
-    statusSecondary: document.getElementById('status-secondary'),
-    pendingSummary: document.getElementById('pending-summary'),
     statusActions: document.getElementById('status-actions'),
     retrySyncBtn: document.getElementById('retry-sync-btn'),
     statusOnlineLink: document.getElementById('status-online-link'),
@@ -54,7 +51,6 @@ const els = {
     quickAddForm: document.getElementById('quick-add-form'),
     quickAddInput: document.getElementById('quick-add-input'),
     emptyListState: document.getElementById('empty-list-state'),
-    uncheckedSection: document.getElementById('unchecked-section'),
     uncheckedCount: document.getElementById('unchecked-count'),
     allCheckedNote: document.getElementById('all-checked-note'),
     uncheckedList: document.getElementById('unchecked-list'),
@@ -73,94 +69,85 @@ function clearError() {
     els.errorBanner.hidden = true;
 }
 
-function applyTheme(theme) {
-    const normalized = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', normalized);
-    document.documentElement.style.colorScheme = normalized;
-    if (els.themeColorMeta) {
-        els.themeColorMeta.setAttribute('content', normalized === 'dark' ? '#000000' : '#FFFFFF');
-    }
-    if (els.themeToggleIcon) {
-        els.themeToggleIcon.textContent = normalized === 'dark' ? '☀️' : '🌙';
-    }
-    if (els.themeToggleBtn) {
-        els.themeToggleBtn.setAttribute(
-            'aria-label',
-            normalized === 'dark' ? 'Byt till ljust tema' : 'Byt till mörkt tema'
-        );
-    }
-}
-
-function toggleTheme() {
-    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    const next = current === 'dark' ? 'light' : 'dark';
-    applyTheme(next);
+function resolveThemePreference() {
+    let pref = 'system';
     try {
-        localStorage.setItem(THEME_STORAGE_KEY, next);
+        const stored = window.localStorage ? window.localStorage.getItem(THEME_STORAGE_KEY) : null;
+        if (stored) {
+            const norm = String(stored).trim().toLowerCase();
+            if (norm === 'light' || norm === 'dark' || norm === 'system') {
+                pref = norm;
+            }
+        }
     } catch (_) {
         // Ignore storage errors
     }
-}
-
-function formatTimestampSv(isoString) {
-    if (!isoString) return '';
-    const date = new Date(isoString);
-    if (Number.isNaN(date.getTime())) return '';
+    let sysDark = true;
     try {
-        return new Intl.DateTimeFormat('sv-SE', {
-            dateStyle: 'short',
-            timeStyle: 'short'
-        }).format(date);
+        if (window.matchMedia) {
+            sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        }
     } catch (_) {
-        return isoString;
+        // Default to dark if matchMedia unavailable
+    }
+    const resolved = pref === 'light' ? 'light' : (pref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light'));
+    document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-theme-preference', pref);
+    document.documentElement.style.colorScheme = resolved;
+    if (els.themeColorMeta) {
+        els.themeColorMeta.setAttribute('content', resolved === 'light' ? '#FFFFFF' : '#000000');
     }
 }
 
 function renderStatus(derived) {
+    const hasError = Boolean(els.errorBanner && !els.errorBanner.hidden);
+    const hasMismatch = Boolean(currentRawState.meta?.identityMismatch) || detectPartialStorageLoss(currentRawState);
     const isOfflineMode = !availability.browserOnline || !availability.serverReachable;
-    els.statusBar.classList.toggle('is-offline', isOfflineMode && !availability.isSyncing);
+    const autoReturnDeferred = Boolean(transitionCoordinator && transitionCoordinator.isAutoReturnDeferred());
+
+    els.statusBar.classList.toggle('is-syncing', availability.isSyncing);
+    els.statusBar.classList.toggle('is-warning', !availability.isSyncing && (hasError || hasMismatch));
+    els.statusBar.classList.toggle('is-offline', !availability.isSyncing && !hasError && !hasMismatch && isOfflineMode);
 
     if (availability.isSyncing) {
-        els.statusPrimary.textContent = 'Synkroniserar ändringar…';
-        els.statusSecondary.hidden = true;
-    } else if (!availability.checkedOnce) {
-        els.statusPrimary.textContent = 'Kontrollerar anslutning…';
-        els.statusSecondary.hidden = true;
-    } else if (!availability.browserOnline) {
-        els.statusPrimary.textContent = 'Du handlar offline';
-        els.statusSecondary.textContent = 'Ingen nätverksanslutning. Ändringarna sparas på den här enheten.';
-        els.statusSecondary.hidden = false;
-    } else if (!availability.serverReachable) {
-        els.statusPrimary.textContent = 'Du handlar offline';
-        els.statusSecondary.textContent = 'Servern kan inte nås just nu. Ändringarna sparas på den här enheten.';
-        els.statusSecondary.hidden = false;
+        els.statusPrimary.textContent = derived.pendingCount > 0
+            ? `Synkroniserar · ${derived.pendingCount} kvar…`
+            : 'Synkroniserar…';
+    } else if (hasError || hasMismatch) {
+        els.statusPrimary.textContent = 'Kunde inte synkronisera';
+    } else if (!availability.checkedOnce || isOfflineMode) {
+        els.statusPrimary.textContent = derived.pendingCount > 0
+            ? `Handlar offline · ${derived.pendingCount} väntar på synk`
+            : 'Handlar offline';
     } else {
-        els.statusPrimary.textContent = 'Ansluten till PHEW!';
-        els.statusSecondary.textContent = derived.pendingCount === 0
-            ? 'Allt är synkroniserat.'
-            : 'Anslutningen är tillbaka.';
-        els.statusSecondary.hidden = false;
+        els.statusPrimary.textContent = derived.pendingCount > 0
+            ? `Synkroniserar · ${derived.pendingCount} kvar…`
+            : 'Synkroniserad';
     }
 
-    if (derived.hasSnapshot) {
-        els.pendingSummary.textContent = formatPendingCountText(derived.pendingCount);
-        els.pendingSummary.hidden = false;
-    } else {
-        els.pendingSummary.hidden = true;
-    }
+    // Normal server unavailability is an expected operating condition, not a failure.
+    // Show manual recovery actions only for genuine exceptional conditions requiring user intervention.
+    const showRetrySync = Boolean(
+        derived.hasSnapshot &&
+        !availability.isSyncing &&
+        !currentRawState.meta?.identityMismatch &&
+        hasError
+    );
+    const showOpenOnline = Boolean(
+        availability.checkedOnce &&
+        availability.browserOnline &&
+        availability.serverReachable &&
+        (autoReturnDeferred || hasError || hasMismatch || (derived.conflicts || []).length > 0)
+    );
 
-    const canReturnOnline = availability.checkedOnce && availability.browserOnline && availability.serverReachable;
-    if (els.returnOnlineLink) {
-        els.returnOnlineLink.hidden = !canReturnOnline;
+    if (els.retrySyncBtn) {
+        els.retrySyncBtn.hidden = !showRetrySync;
     }
     if (els.statusOnlineLink) {
-        els.statusOnlineLink.hidden = !canReturnOnline;
-    }
-    if (els.retrySyncBtn) {
-        els.retrySyncBtn.hidden = !(derived.hasSnapshot && derived.pendingCount > 0 && !availability.isSyncing && !currentRawState.meta?.identityMismatch);
+        els.statusOnlineLink.hidden = !showOpenOnline;
     }
     if (els.statusActions) {
-        els.statusActions.hidden = els.statusOnlineLink.hidden && els.retrySyncBtn.hidden;
+        els.statusActions.hidden = !showRetrySync && !showOpenOnline;
     }
 }
 
@@ -226,45 +213,91 @@ function renderConflictsAndMismatch(derived) {
     }
 }
 
+function formatQuantityText(quantity, quantityMax) {
+    if (quantity === null || quantity === undefined) {
+        return '';
+    }
+    const fmt = (n) => Number(n).toLocaleString('sv-SE', { maximumFractionDigits: 2 });
+    if (quantityMax !== null && quantityMax !== undefined && quantityMax > quantity) {
+        return `${fmt(quantity)}–${fmt(quantityMax)}`;
+    }
+    return fmt(quantity);
+}
+
 function createItemElement(item) {
     const li = document.createElement('li');
-    li.className = `shopping-item${item.isChecked ? ' is-checked' : ''}`;
+    li.className = `ingredient-item${item.isChecked ? ' checked' : ''} shopping-item-row`;
     li.dataset.itemKey = item.key;
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'item-row-btn';
-    btn.setAttribute('aria-pressed', String(item.isChecked));
-    btn.setAttribute(
+    const target = document.createElement('div');
+    target.className = 'shopping-row-check-target';
+    target.setAttribute('role', 'checkbox');
+    target.setAttribute('aria-checked', String(item.isChecked));
+    target.setAttribute('tabindex', '0');
+    target.setAttribute(
         'aria-label',
-        item.isChecked ? `Avmarkera ${item.displayText}` : `Markera ${item.displayText} som klar`
+        item.isChecked
+            ? `Återställ ${item.displayText} till att handla`
+            : `Markera ${item.displayText} som klar`
     );
 
-    const checkbox = document.createElement('span');
-    checkbox.className = 'item-checkbox';
-    checkbox.setAttribute('aria-hidden', 'true');
-    checkbox.textContent = item.isChecked ? '✓' : '';
+    const body = document.createElement('div');
+    body.className = 'shopping-item-body';
 
-    const body = document.createElement('span');
-    body.className = 'item-body';
+    if (item.isChecked) {
+        const checkedSpan = document.createElement('span');
+        checkedSpan.className = 'shopping-checked-text';
+        checkedSpan.textContent = item.displayText;
+        body.appendChild(checkedSpan);
+    } else {
+        const textDiv = document.createElement('div');
+        textDiv.className = 'shopping-item-text';
 
-    const textSpan = document.createElement('span');
-    textSpan.className = 'item-text';
-    textSpan.textContent = item.displayText;
-    body.appendChild(textSpan);
+        if (item.quantity !== null && item.quantity !== undefined) {
+            const qtySpan = document.createElement('span');
+            qtySpan.className = 'shopping-item-qty';
+            qtySpan.textContent = `${formatQuantityText(item.quantity, item.quantityMax)} `;
+            textDiv.appendChild(qtySpan);
+        }
+        if (item.unit && item.unit.trim()) {
+            const unitSpan = document.createElement('span');
+            unitSpan.className = 'shopping-item-unit';
+            unitSpan.textContent = `${item.unit.trim()} `;
+            textDiv.appendChild(unitSpan);
+        }
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'shopping-item-name';
+        nameSpan.textContent = item.name || item.displayText;
+        textDiv.appendChild(nameSpan);
 
-    if (item.isLocalOnly || item.category) {
-        const metaSpan = document.createElement('span');
-        metaSpan.className = 'item-meta';
-        metaSpan.textContent = item.isLocalOnly ? 'Tillagd lokalt' : item.category;
-        body.appendChild(metaSpan);
+        body.appendChild(textDiv);
+
+        if (item.isLocalOnly) {
+            const localSpan = document.createElement('span');
+            localSpan.className = 'offline-item-local-badge';
+            localSpan.textContent = 'Tillagd lokalt';
+            body.appendChild(localSpan);
+        }
     }
 
-    btn.appendChild(checkbox);
-    btn.appendChild(body);
-    btn.addEventListener('click', () => handleToggleItem(item.key, !item.isChecked));
+    target.appendChild(body);
+    target.addEventListener('click', () => handleToggleItem(item.key, !item.isChecked));
+    target.addEventListener('keydown', (e) => {
+        if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') {
+            e.preventDefault();
+            handleToggleItem(item.key, !item.isChecked);
+        }
+    });
 
-    li.appendChild(btn);
+    if (item.isChecked) {
+        li.appendChild(target);
+    } else {
+        const mainLine = document.createElement('div');
+        mainLine.className = 'shopping-row-main-line';
+        mainLine.appendChild(target);
+        li.appendChild(mainLine);
+    }
+
     return li;
 }
 
@@ -288,9 +321,11 @@ function render() {
 
     if (!derived.hasSnapshot) {
         els.itemSummary.textContent = '';
-        els.snapshotMeta.hidden = true;
         els.missingSnapshotView.hidden = false;
         els.shoppingView.hidden = true;
+        if (transitionCoordinator) {
+            transitionCoordinator.evaluate();
+        }
         return;
     }
 
@@ -299,29 +334,31 @@ function render() {
 
     const totalCount = derived.uncheckedItems.length + derived.checkedItems.length;
     if (totalCount > 0) {
-        els.itemSummary.textContent = `${derived.uncheckedItems.length} kvar · ${derived.checkedItems.length} klara`;
+        els.itemSummary.textContent = `${derived.uncheckedItems.length} kvar att handla · ${derived.checkedItems.length} klara`;
+        if (els.sectionSubcount) {
+            els.sectionSubcount.textContent = `${derived.checkedItems.length} av ${totalCount} klara`;
+        }
     } else {
-        els.itemSummary.textContent = '0 varor';
-    }
-
-    const syncedTime = formatTimestampSv(currentRawState.meta?.lastSyncedAt || derived.snapshot.downloadedAt);
-    if (syncedTime) {
-        els.snapshotMeta.textContent = `Senast synkroniserad ${syncedTime}`;
-        els.snapshotMeta.hidden = false;
-    } else {
-        els.snapshotMeta.hidden = true;
+        els.itemSummary.textContent = '';
+        if (els.sectionSubcount) {
+            els.sectionSubcount.textContent = '';
+        }
     }
 
     if (totalCount === 0) {
         els.emptyListState.hidden = false;
-        els.uncheckedSection.hidden = true;
+        els.allCheckedNote.hidden = true;
+        els.uncheckedList.hidden = true;
+        els.uncheckedList.textContent = '';
         els.checkedSection.hidden = true;
+        els.uncheckedCount.textContent = '(0)';
+        if (transitionCoordinator) {
+            transitionCoordinator.evaluate();
+        }
         return;
     }
 
     els.emptyListState.hidden = true;
-
-    els.uncheckedSection.hidden = false;
     els.uncheckedCount.textContent = `(${derived.uncheckedItems.length})`;
     if (derived.uncheckedItems.length === 0) {
         els.allCheckedNote.hidden = false;
@@ -340,6 +377,10 @@ function render() {
         els.checkedSection.hidden = false;
         els.checkedCount.textContent = `(${derived.checkedItems.length})`;
         renderList(els.checkedList, derived.checkedItems);
+    }
+
+    if (transitionCoordinator) {
+        transitionCoordinator.evaluate();
     }
 }
 
@@ -443,9 +484,20 @@ async function runForegroundSyncAndProbe() {
 }
 
 function wireEvents() {
-    if (els.themeToggleBtn) {
-        els.themeToggleBtn.addEventListener('click', toggleTheme);
+    if (window.matchMedia) {
+        const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        const onSystemThemeChange = () => resolveThemePreference();
+        if (typeof mediaQuery.addEventListener === 'function') {
+            mediaQuery.addEventListener('change', onSystemThemeChange);
+        } else if (typeof mediaQuery.addListener === 'function') {
+            mediaQuery.addListener(onSystemThemeChange);
+        }
     }
+    window.addEventListener('storage', (evt) => {
+        if (evt.key === THEME_STORAGE_KEY) {
+            resolveThemePreference();
+        }
+    });
     if (els.quickAddForm) {
         els.quickAddForm.addEventListener('submit', handleQuickAddSubmit);
     }
@@ -494,6 +546,9 @@ function wireEvents() {
 
     window.addEventListener('online', () => {
         availability.browserOnline = true;
+        if (transitionCoordinator) {
+            transitionCoordinator.resetRecoveryBackoff();
+        }
         runForegroundSyncAndProbe();
     });
     window.addEventListener('offline', () => {
@@ -504,16 +559,61 @@ function wireEvents() {
     });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
+            if (transitionCoordinator) {
+                transitionCoordinator.resetRecoveryBackoff();
+            }
             reloadFromStore().then(() => runForegroundSyncAndProbe()).catch(() => {});
+        } else if (transitionCoordinator) {
+            transitionCoordinator.evaluate();
         }
     });
     window.addEventListener('pageshow', () => {
+        if (transitionCoordinator) {
+            transitionCoordinator.resetRecoveryBackoff();
+        }
         reloadFromStore().then(() => runForegroundSyncAndProbe()).catch(() => {});
+    });
+
+    if (els.quickAddInput) {
+        els.quickAddInput.addEventListener('input', () => {
+            if (transitionCoordinator) {
+                transitionCoordinator.evaluate();
+            }
+        });
+    }
+    document.addEventListener('pointerdown', () => {
+        if (transitionCoordinator) {
+            transitionCoordinator.noteUserInteraction();
+        }
+    }, { passive: true });
+    document.addEventListener('keydown', () => {
+        if (transitionCoordinator) {
+            transitionCoordinator.noteUserInteraction();
+        }
     });
 }
 
 async function init() {
-    applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
+    transitionCoordinator = createOfflineTransitionCoordinator({
+        getContextFn: () => ({
+            isVisible: document.visibilityState !== 'hidden',
+            checkedOnce: availability.checkedOnce,
+            browserOnline: availability.browserOnline,
+            serverReachable: availability.serverReachable,
+            isSyncing: availability.isSyncing,
+            hasSnapshot: Boolean(currentRawState.snapshot && Array.isArray(currentRawState.snapshot.items)),
+            pendingCount: (currentRawState.pendingOps || []).length,
+            conflictCount: (currentRawState.conflicts || []).length,
+            hasIdentityMismatch: Boolean(currentRawState.meta?.identityMismatch),
+            hasPartialStorageLoss: detectPartialStorageLoss(currentRawState),
+            hasActiveError: Boolean(els.errorBanner && !els.errorBanner.hidden),
+            hasUnsavedQuickAdd: Boolean(els.quickAddInput && els.quickAddInput.value.trim().length > 0)
+        }),
+        runRecoveryProbeFn: () => runForegroundSyncAndProbe(),
+        onStateChangeFn: () => render()
+    });
+
+    resolveThemePreference();
     wireEvents();
 
     try {

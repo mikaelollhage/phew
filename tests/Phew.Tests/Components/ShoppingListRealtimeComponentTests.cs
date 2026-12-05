@@ -1144,8 +1144,8 @@ public class ShoppingListRealtimeComponentTests
             phoneA.Find(".shopping-undo-feedback").TextContent.Should().Contain("\"gräddfil\" markerad som klar.");
         });
 
-        // 2. Within 4 seconds, delete "100 g färskost" via ⋯ menu -> replaces the check-off Undo target!
-        await phoneA.InvokeAsync(() => phoneA.FindAll(".shopping-checked-list .shopping-row-menu-btn").ToList()[0].ClickAsync(new MouseEventArgs()));
+        // 2. Within 4 seconds, delete "100 g färskost" (second in Klart since gräddfil was checked more recently) via ⋯ menu -> replaces the check-off Undo target!
+        await phoneA.InvokeAsync(() => phoneA.FindAll(".shopping-checked-list .shopping-row-menu-btn").ToList()[1].ClickAsync(new MouseEventArgs()));
         phoneA.WaitForAssertion(() => phoneA.FindAll(".shopping-row-menu-popover .shopping-menu-delete-btn").Should().ContainSingle());
         await phoneA.InvokeAsync(() => phoneA.Find(".shopping-row-menu-popover .shopping-menu-delete-btn").ClickAsync(new MouseEventArgs()));
         phoneA.WaitForAssertion(() =>
@@ -1172,7 +1172,7 @@ public class ShoppingListRealtimeComponentTests
             phoneA.FindAll(".shopping-unchecked-list .shopping-item-row").Should().HaveCount(2);
             phoneA.FindAll(".shopping-checked-list .shopping-checked-text")
                 .Select(x => x.TextContent.Trim())
-                .Should().Equal("100 g färskost", "2 dl gräddfil");
+                .Should().Equal("2 dl gräddfil", "100 g färskost");
         });
 
         phoneB.WaitForAssertion(() =>
@@ -1180,12 +1180,12 @@ public class ShoppingListRealtimeComponentTests
             phoneB.FindAll(".shopping-unchecked-list .shopping-item-row").Should().HaveCount(2);
             phoneB.FindAll(".shopping-checked-list .shopping-checked-text")
                 .Select(x => x.TextContent.Trim())
-                .Should().Equal("100 g färskost", "2 dl gräddfil");
+                .Should().Equal("2 dl gräddfil", "100 g färskost");
         });
 
-        // 4. Conversely: delete "100 g färskost" under Klart, then immediately check off "1 knippe dill" under Att handla ->
+        // 4. Conversely: delete "100 g färskost" (second in Klart) under Klart, then immediately check off "1 knippe dill" under Att handla ->
         // clicking Ångra undoes the check-off of "dill" (latest action), leaving "100 g färskost" deleted!
-        await phoneA.InvokeAsync(() => phoneA.FindAll(".shopping-checked-list .shopping-row-menu-btn").ToList()[0].ClickAsync(new MouseEventArgs()));
+        await phoneA.InvokeAsync(() => phoneA.FindAll(".shopping-checked-list .shopping-row-menu-btn").ToList()[1].ClickAsync(new MouseEventArgs()));
         phoneA.WaitForAssertion(() => phoneA.FindAll(".shopping-row-menu-popover .shopping-menu-delete-btn").Should().ContainSingle());
         await phoneA.InvokeAsync(() => phoneA.Find(".shopping-row-menu-popover .shopping-menu-delete-btn").ClickAsync(new MouseEventArgs()));
         phoneA.WaitForAssertion(() => phoneA.Find(".shopping-undo-feedback").TextContent.Should().Contain("\"färskost\" borttagen."));
@@ -1657,5 +1657,44 @@ public class ShoppingListRealtimeComponentTests
             warning.ClassList.Should().NotContain("rb-feedback-floating");
             warning.TextContent.Should().Contain("Varan fanns inte längre kvar i inköpslistan.");
         });
+    }
+
+    [Fact]
+    public async Task ShoppingPlaceholder_SetsUnsavedAttributeDuringDraftAndEdit_AndClearsAfterSubmitOrCancel()
+    {
+        using var dbFactory = new TestDbContextFactory();
+        var notifier = new ShoppingListNotifier();
+        using var ctx = CreateSessionContext(dbFactory, notifier);
+
+        var view = ctx.RenderComponent<ShoppingPlaceholder>();
+        view.WaitForAssertion(() => view.Find(".shopping-page-container"));
+
+        var container = view.Find(".shopping-page-container");
+        container.GetAttribute("data-phew-dirty-on-input").Should().Be("shopping");
+        container.GetAttribute("data-phew-unsaved").Should().BeNull();
+
+        // Typing into manual input marks data-phew-unsaved="true"
+        await view.InvokeAsync(() => view.Find("#shopping-manual-input").Input("1 l mjölk"));
+        view.WaitForAssertion(() =>
+            view.Find(".shopping-page-container").GetAttribute("data-phew-unsaved").Should().Be("true"));
+
+        // Submitting clears manualInput and data-phew-unsaved
+        await view.InvokeAsync(() => view.Find("#shopping-add-manual-btn").ClickAsync(new MouseEventArgs()));
+        view.WaitForAssertion(() =>
+        {
+            view.FindAll(".shopping-unchecked-list .shopping-item-row").Should().ContainSingle();
+            view.Find(".shopping-page-container").GetAttribute("data-phew-unsaved").Should().BeNull();
+        });
+
+        // Opening inline edit marks data-phew-unsaved="true", cancelling clears it
+        await view.InvokeAsync(() => view.Find(".shopping-unchecked-list .shopping-row-menu-btn").ClickAsync(new MouseEventArgs()));
+        view.WaitForAssertion(() => view.Find(".shopping-row-menu-popover .shopping-menu-edit-btn"));
+        await view.InvokeAsync(() => view.Find(".shopping-row-menu-popover .shopping-menu-edit-btn").ClickAsync(new MouseEventArgs()));
+        view.WaitForAssertion(() =>
+            view.Find(".shopping-page-container").GetAttribute("data-phew-unsaved").Should().Be("true"));
+
+        await view.InvokeAsync(() => view.Find(".shopping-cancel-edit-btn").ClickAsync(new MouseEventArgs()));
+        view.WaitForAssertion(() =>
+            view.Find(".shopping-page-container").GetAttribute("data-phew-unsaved").Should().BeNull());
     }
 }

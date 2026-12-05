@@ -541,8 +541,8 @@ public class ShoppingListServiceTests : IDisposable
         uncheckedItems.Select(x => x.Id).Should().Equal(bacon.Id, newCreamCheese.Id);
         uncheckedItems.Single(x => x.Id == newCreamCheese.Id).Quantity.Should().Be(250m);
 
-        // Restored item is back in its original middle position in Klart between gräddfil and dill
-        checkedItems.Select(x => x.Id).Should().Equal(first.Id, creamCheese.Id, dill.Id);
+        // Restored item is back in its original middle position in Klart between dill and gräddfil (most-recently-checked first)
+        checkedItems.Select(x => x.Id).Should().Equal(dill.Id, creamCheese.Id, first.Id);
         checkedItems.Single(x => x.Id == creamCheese.Id).Quantity.Should().Be(100m);
         checkedItems.Single(x => x.Id == creamCheese.Id).IsChecked.Should().BeTrue();
     }
@@ -811,6 +811,83 @@ public class ShoppingListServiceTests : IDisposable
         notifier.ClearDeletedItems();
         notifier.WasItemDeleted(1).Should().BeFalse();
         notifier.WasItemDeleted(capacity + 1).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CheckedOrder_MostRecentlyCheckedAppearsFirst_UncheckRestoresSortOrder_AndLegacyNullSortsLast()
+    {
+        var first = await _shoppingService.AddManualItemAsync("1 l mjölk");
+        var second = await _shoppingService.AddManualItemAsync("2 st avokado");
+        var third = await _shoppingService.AddManualItemAsync("Smör");
+        var legacy = await _shoppingService.AddManualItemAsync("Ägg");
+
+        // Simulate a legacy checked item with CheckedOrder == null
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var legacyRow = db.ShoppingListItems.Single(x => x.Id == legacy.Id);
+            legacyRow.IsChecked = true;
+            legacyRow.CheckedOrder = null;
+            await db.SaveChangesAsync();
+        }
+
+        // Check first, then third: third must appear first in Klart, then first, then legacy (null)
+        await _shoppingService.SetCheckedAsync(first.Id, true);
+        await _shoppingService.SetCheckedAsync(third.Id, true);
+
+        // Idempotent retry must preserve CheckedOrder of third
+        await _shoppingService.SetCheckedAsync(third.Id, true);
+
+        var items = await _shoppingService.GetItemsAsync();
+        var uncheckedItems = items.Where(x => !x.IsChecked).ToList();
+        var checkedItems = items.Where(x => x.IsChecked).ToList();
+
+        uncheckedItems.Select(x => x.Id).Should().Equal(second.Id);
+        checkedItems.Select(x => x.Id).Should().Equal(third.Id, first.Id, legacy.Id);
+        checkedItems[0].CheckedOrder.Should().BeGreaterThan(checkedItems[1].CheckedOrder!.Value);
+        checkedItems[2].CheckedOrder.Should().BeNull();
+
+        // Uncheck third -> CheckedOrder cleared, SortOrder preserved
+        await _shoppingService.SetCheckedAsync(third.Id, false);
+        items = await _shoppingService.GetItemsAsync();
+        items.Where(x => !x.IsChecked).Select(x => x.Id).Should().Equal(second.Id, third.Id);
+        items.First(x => x.Id == third.Id).CheckedOrder.Should().BeNull();
+
+        // Recheck third -> gets new higher CheckedOrder
+        await _shoppingService.SetCheckedAsync(third.Id, true);
+        items = await _shoppingService.GetItemsAsync();
+        items.Where(x => x.IsChecked).Select(x => x.Id).Should().Equal(third.Id, first.Id, legacy.Id);
+    }
+
+    [Fact]
+    public async Task RestoreDeletedItemAsync_PreservesCheckedOrderForCheckedItem()
+    {
+        var a = await _shoppingService.AddManualItemAsync("Kaffe");
+        var b = await _shoppingService.AddManualItemAsync("Te");
+        await _shoppingService.SetCheckedAsync(a.Id, true);
+        await _shoppingService.SetCheckedAsync(b.Id, true);
+
+        var beforeDelete = await _shoppingService.GetItemsAsync();
+        var bSnapshot = beforeDelete.First(x => x.Id == b.Id);
+        var originalCheckedOrder = bSnapshot.CheckedOrder;
+        originalCheckedOrder.Should().NotBeNull();
+
+        await _shoppingService.DeleteItemAsync(b.Id);
+        var restored = await _shoppingService.RestoreDeletedItemAsync(new ShoppingListItem
+        {
+            Id = bSnapshot.Id,
+            Name = bSnapshot.Name,
+            RawText = bSnapshot.RawText,
+            IsChecked = bSnapshot.IsChecked,
+            CheckedOrder = bSnapshot.CheckedOrder,
+            SortOrder = bSnapshot.SortOrder,
+            CreatedAt = bSnapshot.CreatedAt
+        });
+
+        restored.Should().BeTrue();
+        var afterRestore = await _shoppingService.GetItemsAsync();
+        var checkedItems = afterRestore.Where(x => x.IsChecked).ToList();
+        checkedItems.Select(x => x.Id).Should().Equal(b.Id, a.Id);
+        checkedItems[0].CheckedOrder.Should().Be(originalCheckedOrder);
     }
 
     public void Dispose()

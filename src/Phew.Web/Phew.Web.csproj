@@ -19,11 +19,13 @@
   <Target Name="ComputeOfflineShellCacheVersion" BeforeTargets="CoreCompile">
     <ItemGroup>
       <_OfflineShellAsset Include="wwwroot\offline-shopping.html" />
+      <_OfflineShellAsset Include="wwwroot\app.css" />
       <_OfflineShellAsset Include="wwwroot\css\offline-shopping.css" />
       <_OfflineShellAsset Include="wwwroot\js\offline\phew-offline-db.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-sync-model.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-offline-store.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-sync-engine.js" />
+      <_OfflineShellAsset Include="wwwroot\js\offline\offline-transition-coordinator.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\offline-shopping-app.js" />
       <_OfflineShellAsset Include="wwwroot\favicon.svg" />
       <_OfflineShellAsset Include="wwwroot\icons\icon-192.png" />
