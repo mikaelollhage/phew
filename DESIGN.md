@@ -75,7 +75,7 @@ Prefer consistent, reusable patterns built on the existing Microsoft Fluent UI B
   - Avoid redundant controls when a section or creation form is already open.
   - Use natural Swedish wording that describes the actual consequence of an action (for example `"Byta lista utan att spara?"` / `"Byt utan att spara"`).
 - **Empty and loading states:** Concise, helpful and visually calm. Distinguish genuinely empty content from filtered results.
-- **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption.
+- **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption. Validation feedback should appear where the user can act on it. Expected input errors belong next to the relevant field, while unexpected operational failures require clear, visible and actionable feedback. Technical diagnostics must remain separate from user-facing messages.
 - **Touch gestures:** Gestures should enhance existing navigation, never replace accessible visible controls or interfere with normal scrolling.
 
 These are guiding principles. Detailed component specifications will be added as patterns are approved.
@@ -232,3 +232,4 @@ Version milestones are flexible. Do not invent precise design tokens or mark pat
 - **2026-11-29 (`TODO-1B.2B`):** Documented the owner-approved destructive-action and draft interaction principles for To-Do lists (single-task deletion with floating `"Ångra"`, explicit confirmation for `"Rensa klara"` and list deletion, and per-list in-memory quick-add draft isolation).
 - **2026-11-29 (`TODO-1B.2B.2`):** Documented the backup data-preservation principle, non-destructive resolution of legacy naming conflicts, and archived task immutability with permitted list-name maintenance.
 - **2026-11-29 (`TODO-1B.2C`):** Documented browser-local preference persistence without shared state, reload protection for meaningful drafts, intentional-only focus movement, avoidance of redundant controls, and natural consequence-oriented Swedish dialog wording.
+- **2026-12-05 (`CAL-UX-1.3`):** Added the validation-feedback principle under Components and interaction: expected input errors belong next to the relevant field, unexpected operational failures require clear, visible and actionable feedback, and technical diagnostics must remain separate from user-facing messages.

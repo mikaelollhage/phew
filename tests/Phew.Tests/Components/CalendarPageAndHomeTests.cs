@@ -244,10 +244,14 @@ public class CalendarPageAndHomeTests : TestContext
         cut.Find(".calendar-day-card[data-date='2026-11-10'] .calendar-day-add-btn").Click();
         cut.Find(".calendar-form-dialog").Should().NotBeNull();
 
-        // Submit empty title -> Swedish validation message
+        // Submit empty title -> contextual Swedish validation message on title field
         cut.Find("form.calendar-form-body").Submit();
         cut.WaitForAssertion(() =>
-            cut.Find(".calendar-form-error").TextContent.Should().Contain("Rubrik måste anges."));
+        {
+            cut.Find("#calendar-event-title-error").TextContent.Should().Contain("Rubrik måste anges.");
+            cut.Find("#calendar-event-title").GetAttribute("aria-invalid").Should().Be("true");
+            cut.Find("#calendar-event-title").GetAttribute("aria-describedby").Should().Be("calendar-event-title-error");
+        });
 
         // Fill valid event with registered family member and all-day reminder
         cut.Find("#calendar-event-title").Change("Utflykt");
@@ -1072,5 +1076,191 @@ public class CalendarPageAndHomeTests : TestContext
         await cut.Instance.DisposeAsync();
 
         JSInterop.Invocations.Should().Contain(i => i.Identifier == "phewSwipe.detach");
+    }
+
+    [Fact]
+    public async Task CalendarEventFormModal_SingleOccurrence_StartTimeAfterEndTime_ShowsContextualErrorAndScrollsOnSave()
+    {
+        var monday = new DateOnly(2026, 11, 9);
+        using var bundle = SetupServices(monday);
+        var lisa = await bundle.FamilyMemberService.CreateAsync("Lisa");
+
+        var created = await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Simskola",
+            StartDate = monday,
+            IsAllDay = false,
+            StartTime = new TimeOnly(10, 0),
+            EndTime = new TimeOnly(11, 30),
+            Location = "Simhallen",
+            Notes = "Ta med handduk",
+            ParticipantMemberIds = [lisa.Id],
+            RecurrenceIntervalWeeks = 1,
+            RecurrenceDaysOfWeekMask = IsoWeekdayMask.Monday
+        });
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-event-summary-btn").Should().HaveCount(1));
+
+        // Open single occurrence edit
+        cut.Find(".calendar-event-summary-btn").Click();
+        cut.Find(".calendar-event-edit-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".calendar-scope-actions").Should().NotBeNull());
+        cut.Find(".calendar-scope-actions button").Click(); // "Endast detta tillfälle"
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-start-time").Should().NotBeNull());
+
+        // Initially no errors
+        cut.FindAll(".field-validation-error").Should().BeEmpty();
+        cut.Find("#calendar-event-end-time").HasAttribute("aria-invalid").Should().BeFalse();
+
+        // Owner changes start time to 13:00 while end time remains 11:30
+        cut.Find("#calendar-event-start-time").Change("13:00");
+
+        cut.WaitForAssertion(() =>
+        {
+            var err = cut.Find("#calendar-event-end-time-error");
+            err.TextContent.Should().Contain("Sluttiden måste vara senare än starttiden.");
+            err.TextContent.Should().NotContain("Parameter");
+            err.TextContent.Should().NotContain("endTime");
+            var endInput = cut.Find("#calendar-event-end-time");
+            endInput.GetAttribute("aria-invalid").Should().Be("true");
+            endInput.GetAttribute("aria-describedby").Should().Be("calendar-event-end-time-error");
+        });
+
+        // Edit notes to verify form draft is preserved on failed save
+        cut.Find("#calendar-event-notes").Change("Uppdaterad anteckning");
+
+        // Attempt to save invalid form
+        cut.Find("form.calendar-form-body").Submit();
+
+        cut.WaitForAssertion(() =>
+        {
+            // Modal stays open, values preserved, scroll helper invoked
+            cut.FindAll(".calendar-form-dialog").Should().HaveCount(1);
+            cut.Find("#calendar-event-notes").GetAttribute("value").Should().Be("Uppdaterad anteckning");
+            JSInterop.Invocations.Should().Contain(i =>
+                i.Identifier == "phew.scrollModalFieldIntoView" &&
+                i.Arguments.Count >= 3 &&
+                Equals(i.Arguments[1], "calendar-event-end-time") &&
+                Equals(i.Arguments[2], "calendar-event-end-time-error"));
+        });
+
+        // Verify database was not modified with invalid times
+        var afterFailed = await bundle.CalendarService.GetOccurrencesAsync(monday, monday.AddDays(13));
+        afterFailed.First(o => o.Date == monday).StartTime.Should().Be(new TimeOnly(10, 0));
+
+        // Correct end time to 14:30 -> error clears promptly
+        cut.Find("#calendar-event-end-time").Change("14:30");
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("#calendar-event-end-time-error").Should().BeEmpty();
+            cut.Find("#calendar-event-end-time").HasAttribute("aria-invalid").Should().BeFalse();
+        });
+
+        // Save succeeds and only the intended occurrence changed
+        cut.Find("form.calendar-form-body").Submit();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().BeEmpty());
+
+        var afterSave = await bundle.CalendarService.GetOccurrencesAsync(monday, monday.AddDays(13));
+        var firstOcc = afterSave.First(o => o.CalendarEventId == created.Id && o.Date == monday);
+        var secondOcc = afterSave.First(o => o.CalendarEventId == created.Id && o.Date == monday.AddDays(7));
+        firstOcc.StartTime.Should().Be(new TimeOnly(13, 0));
+        firstOcc.EndTime.Should().Be(new TimeOnly(14, 30));
+        firstOcc.Notes.Should().Be("Uppdaterad anteckning");
+        secondOcc.StartTime.Should().Be(new TimeOnly(10, 0));
+        secondOcc.EndTime.Should().Be(new TimeOnly(11, 30));
+    }
+
+    [Fact]
+    public async Task CalendarEventFormModal_StartTimeRevalidatesEndTime_AndOptionalEndTimeAndAllDayWork()
+    {
+        var today = new DateOnly(2026, 11, 10);
+        using var bundle = SetupServices(today);
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-day-card").Should().HaveCount(7));
+
+        cut.Find(".calendar-day-card[data-date='2026-11-10'] .calendar-day-add-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-title").Should().NotBeNull());
+
+        cut.Find("#calendar-event-title").Change("Möte");
+        cut.Find("#calendar-event-start-time").Change("13:00");
+        cut.Find("#calendar-event-end-time").Change("11:30");
+
+        cut.WaitForAssertion(() =>
+            cut.Find("#calendar-event-end-time-error").TextContent.Should().Contain("Sluttiden måste vara senare än starttiden."));
+
+        // Changing start time back to 10:00 clears the end-time error
+        cut.Find("#calendar-event-start-time").Change("10:00");
+        cut.WaitForAssertion(() => cut.FindAll("#calendar-event-end-time-error").Should().BeEmpty());
+
+        // Make it invalid again, then clear optional end time -> valid and saves
+        cut.Find("#calendar-event-start-time").Change("13:00");
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-end-time-error").Should().NotBeNull());
+
+        cut.Find("#calendar-event-end-time").Change(string.Empty);
+        cut.WaitForAssertion(() => cut.FindAll("#calendar-event-end-time-error").Should().BeEmpty());
+
+        cut.Find("form.calendar-form-body").Submit();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().BeEmpty());
+
+        var saved = await bundle.CalendarService.GetOccurrencesAsync(today, today);
+        saved.Should().ContainSingle(o => o.Title == "Möte" && o.StartTime == new TimeOnly(13, 0) && o.EndTime == null);
+
+        // New event: invalid end time then toggle All-day -> clears time errors and saves as all-day
+        cut.Find(".calendar-day-card[data-date='2026-11-10'] .calendar-day-add-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-title").Should().NotBeNull());
+        cut.Find("#calendar-event-title").Change("Heldagsevent");
+        cut.Find("#calendar-event-start-time").Change("15:00");
+        cut.Find("#calendar-event-end-time").Change("12:00");
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-end-time-error").Should().NotBeNull());
+
+        cut.Find("#calendar-event-allday").Change(true);
+        cut.WaitForAssertion(() => cut.FindAll("#calendar-event-end-time-error").Should().BeEmpty());
+
+        cut.Find("form.calendar-form-body").Submit();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-form-dialog").Should().BeEmpty());
+
+        var afterAllDay = await bundle.CalendarService.GetOccurrencesAsync(today, today);
+        afterAllDay.Should().Contain(o => o.Title == "Heldagsevent" && o.IsAllDay && o.StartTime == null && o.EndTime == null);
+    }
+
+    [Fact]
+    public async Task CalendarEventFormModal_DeletedEventOnSave_ShowsSafeOperationalErrorAndPreservesDraft()
+    {
+        var today = new DateOnly(2026, 11, 10);
+        using var bundle = SetupServices(today);
+
+        var created = await bundle.CalendarService.CreateEventAsync(new CalendarEventInput
+        {
+            Title = "Tandläkare",
+            StartDate = today,
+            IsAllDay = false,
+            StartTime = new TimeOnly(10, 0),
+            EndTime = new TimeOnly(11, 0)
+        });
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".calendar-event-summary-btn").Should().HaveCount(1));
+
+        cut.Find(".calendar-event-summary-btn").Click();
+        cut.Find(".calendar-event-edit-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("#calendar-event-title").Should().NotBeNull());
+
+        // Delete the event behind the scenes before saving
+        await bundle.CalendarService.DeleteEventAsync(created.Id);
+
+        cut.Find("#calendar-event-title").Change("Tandläkare uppdaterad");
+        cut.Find("form.calendar-form-body").Submit();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-form-dialog").Should().HaveCount(1);
+            var opErr = cut.Find("#calendar-form-operational-error");
+            opErr.GetAttribute("role").Should().Be("alert");
+            opErr.TextContent.Should().Contain("Händelsen kunde inte hittas. Den kan ha tagits bort.");
+            opErr.TextContent.Should().NotContain(created.Id.ToString());
+            cut.Find("#calendar-event-title").GetAttribute("value").Should().Be("Tandläkare uppdaterad");
+        });
     }
 }

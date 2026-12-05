@@ -1478,6 +1478,20 @@ fluent-search:not(:defined) {
   cursor: not-allowed;
 }
 
+.form-input-custom.form-input-invalid,
+.form-input-custom[aria-invalid="true"] {
+  border-color: #f87171;
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.35);
+}
+
+.form-input-custom.form-input-invalid:focus,
+.form-input-custom.form-input-invalid:focus-visible,
+.form-input-custom[aria-invalid="true"]:focus,
+.form-input-custom[aria-invalid="true"]:focus-visible {
+  border-color: #f87171;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.35);
+}
+
 /* Fluent UI Component Refinements */
 fluent-text-field,
 fluent-number-field,
@@ -7561,13 +7575,49 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .calendar-form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: var(--rb-radius-sm);
   background-color: rgba(239, 68, 68, 0.14);
   border: 1px solid rgba(239, 68, 68, 0.4);
   color: #fca5a5;
   font-size: 13px;
-  margin-bottom: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.calendar-field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 6px 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.calendar-field-error-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.calendar-weekday-picker-invalid {
+  padding: 6px;
+  border-radius: var(--rb-radius-sm);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  background-color: rgba(239, 68, 68, 0.08);
 }
 
 .calendar-form-info-banner {
@@ -7590,7 +7640,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .calendar-form-field {
@@ -7606,7 +7656,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .calendar-form-checkbox-field {
-  padding-bottom: 8px;
+  padding-top: 30px;
 }
 
 .calendar-checkbox-label {
@@ -8049,6 +8099,10 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   .calendar-form-row {
     grid-template-columns: 1fr;
     gap: 14px;
+  }
+
+  .calendar-form-checkbox-field {
+    padding-top: 0;
   }
 
   .calendar-scope-actions {
@@ -9312,6 +9366,25 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   background-color: #fee2e2;
   border-color: rgba(200, 30, 30, 0.38);
   color: #991b1b;
+}
+
+[data-theme="light"] .form-input-custom.form-input-invalid,
+[data-theme="light"] .form-input-custom[aria-invalid="true"] {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.25);
+}
+
+[data-theme="light"] .form-input-custom.form-input-invalid:focus,
+[data-theme="light"] .form-input-custom.form-input-invalid:focus-visible,
+[data-theme="light"] .form-input-custom[aria-invalid="true"]:focus,
+[data-theme="light"] .form-input-custom[aria-invalid="true"]:focus-visible {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25);
+}
+
+[data-theme="light"] .calendar-weekday-picker-invalid {
+  border-color: rgba(220, 38, 38, 0.65);
+  background-color: #fef2f2;
 }
 
 [data-theme="light"] .rb-feedback-floating.rb-feedback-success,

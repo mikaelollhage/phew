@@ -1,12 +1,15 @@
 @using System.Globalization
+@using Microsoft.JSInterop
 @using Phew.Infrastructure.Services
 @inject CalendarService CalendarService
 @inject ILogger<CalendarEventFormModal> Logger
+@inject IJSRuntime JS
 
 @if (IsVisible)
 {
     <div class="modal-backdrop-custom calendar-form-backdrop" @onclick="HandleCancel">
-        <div class="modal-dialog-custom calendar-form-dialog"
+        <div id="calendar-form-dialog"
+             class="modal-dialog-custom calendar-form-dialog"
              @onclick:stopPropagation="true"
              role="dialog"
              aria-modal="true"
@@ -23,13 +26,6 @@
                 </button>
             </div>
 
-            @if (!string.IsNullOrWhiteSpace(validationError))
-            {
-                <div class="calendar-form-error" role="alert">
-                    <span>⚠️ @validationError</span>
-                </div>
-            }
-
             @if (EditScope == CalendarEditScope.SingleOccurrence)
             {
                 <div class="calendar-form-info-banner" role="note">
@@ -43,15 +39,25 @@
                 </div>
             }
 
-            <form class="calendar-form-body" @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault="true">
+            <form class="calendar-form-body" novalidate @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault="true">
                 <div class="calendar-form-field">
                     <label for="calendar-event-title" class="calendar-form-label">Rubrik *</label>
                     <input id="calendar-event-title"
                            type="text"
-                           class="form-input-custom"
+                           class="form-input-custom @(HasError(CalendarFormField.Title) ? "form-input-invalid" : "")"
                            maxlength="@CalendarEvent.MaxTitleLength"
                            placeholder="T.ex. Fotbollsträning, Tandläkare..."
-                           @bind="title" />
+                           aria-invalid="@(HasError(CalendarFormField.Title) ? "true" : null)"
+                           aria-describedby="@GetDescribedBy(CalendarFormField.Title)"
+                           value="@title"
+                           @onchange="HandleTitleChanged" />
+                    @if (GetError(CalendarFormField.Title) is { } titleError)
+                    {
+                        <div id="@GetErrorId(CalendarFormField.Title)" class="field-validation-error calendar-field-error" aria-live="polite">
+                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                            <span>@titleError</span>
+                        </div>
+                    }
                 </div>
 
                 <div class="calendar-form-row">
@@ -61,9 +67,18 @@
                         </label>
                         <input id="calendar-event-date"
                                type="date"
-                               class="form-input-custom"
+                               class="form-input-custom @(HasError(CalendarFormField.Date) ? "form-input-invalid" : "")"
+                               aria-invalid="@(HasError(CalendarFormField.Date) ? "true" : null)"
+                               aria-describedby="@GetDescribedBy(CalendarFormField.Date)"
                                value="@dateString"
                                @onchange="HandleDateChanged" />
+                        @if (GetError(CalendarFormField.Date) is { } dateError)
+                        {
+                            <div id="@GetErrorId(CalendarFormField.Date)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                <span>@dateError</span>
+                            </div>
+                        }
                     </div>
 
                     <div class="calendar-form-field calendar-form-checkbox-field">
@@ -84,18 +99,36 @@
                             <label for="calendar-event-start-time" class="calendar-form-label">Starttid *</label>
                             <input id="calendar-event-start-time"
                                    type="time"
-                                   class="form-input-custom"
+                                   class="form-input-custom @(HasError(CalendarFormField.StartTime) ? "form-input-invalid" : "")"
+                                   aria-invalid="@(HasError(CalendarFormField.StartTime) ? "true" : null)"
+                                   aria-describedby="@GetDescribedBy(CalendarFormField.StartTime)"
                                    value="@startTimeString"
-                                   @onchange="@(e => startTimeString = e.Value?.ToString() ?? string.Empty)" />
+                                   @onchange="HandleStartTimeChanged" />
+                            @if (GetError(CalendarFormField.StartTime) is { } startTimeError)
+                            {
+                                <div id="@GetErrorId(CalendarFormField.StartTime)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                    <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                    <span>@startTimeError</span>
+                                </div>
+                            }
                         </div>
 
                         <div class="calendar-form-field">
                             <label for="calendar-event-end-time" class="calendar-form-label">Sluttid (valfritt)</label>
                             <input id="calendar-event-end-time"
                                    type="time"
-                                   class="form-input-custom"
+                                   class="form-input-custom @(HasError(CalendarFormField.EndTime) ? "form-input-invalid" : "")"
+                                   aria-invalid="@(HasError(CalendarFormField.EndTime) ? "true" : null)"
+                                   aria-describedby="@GetDescribedBy(CalendarFormField.EndTime)"
                                    value="@endTimeString"
-                                   @onchange="@(e => endTimeString = e.Value?.ToString() ?? string.Empty)" />
+                                   @onchange="HandleEndTimeChanged" />
+                            @if (GetError(CalendarFormField.EndTime) is { } endTimeError)
+                            {
+                                <div id="@GetErrorId(CalendarFormField.EndTime)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                    <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                    <span>@endTimeError</span>
+                                </div>
+                            }
                         </div>
                     </div>
                 }
@@ -104,10 +137,20 @@
                     <label for="calendar-event-location" class="calendar-form-label">Plats (valfritt)</label>
                     <input id="calendar-event-location"
                            type="text"
-                           class="form-input-custom"
+                           class="form-input-custom @(HasError(CalendarFormField.Location) ? "form-input-invalid" : "")"
                            maxlength="@CalendarEvent.MaxLocationLength"
                            placeholder="T.ex. Idrottshallen, Hemma..."
-                           @bind="location" />
+                           aria-invalid="@(HasError(CalendarFormField.Location) ? "true" : null)"
+                           aria-describedby="@GetDescribedBy(CalendarFormField.Location)"
+                           value="@location"
+                           @onchange="HandleLocationChanged" />
+                    @if (GetError(CalendarFormField.Location) is { } locationError)
+                    {
+                        <div id="@GetErrorId(CalendarFormField.Location)" class="field-validation-error calendar-field-error" aria-live="polite">
+                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                            <span>@locationError</span>
+                        </div>
+                    }
                 </div>
 
                 <div class="calendar-form-field">
@@ -163,7 +206,9 @@
                 <div class="calendar-form-field">
                     <label for="calendar-event-reminder" class="calendar-form-label">Påminnelse</label>
                     <select id="calendar-event-reminder"
-                            class="form-input-custom"
+                            class="form-input-custom @(HasError(CalendarFormField.Reminder) ? "form-input-invalid" : "")"
+                            aria-invalid="@(HasError(CalendarFormField.Reminder) ? "true" : null)"
+                            aria-describedby="@GetDescribedBy(CalendarFormField.Reminder)"
                             value="@(reminderMinutesBefore?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)"
                             @onchange="HandleReminderChanged">
                         <option value="">Ingen påminnelse</option>
@@ -172,6 +217,13 @@
                             <option value="@opt.Value">@opt.Label</option>
                         }
                     </select>
+                    @if (GetError(CalendarFormField.Reminder) is { } reminderError)
+                    {
+                        <div id="@GetErrorId(CalendarFormField.Reminder)" class="field-validation-error calendar-field-error" aria-live="polite">
+                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                            <span>@reminderError</span>
+                        </div>
+                    }
                 </div>
 
                 @if (EditScope != CalendarEditScope.SingleOccurrence)
@@ -195,23 +247,47 @@
                                                type="number"
                                                min="1"
                                                max="@CalendarEvent.MaxRecurrenceIntervalWeeks"
-                                               class="form-input-custom"
-                                               @bind="recurrenceIntervalWeeks" />
+                                               class="form-input-custom @(HasError(CalendarFormField.RecurrenceIntervalWeeks) ? "form-input-invalid" : "")"
+                                               aria-invalid="@(HasError(CalendarFormField.RecurrenceIntervalWeeks) ? "true" : null)"
+                                               aria-describedby="@GetDescribedBy(CalendarFormField.RecurrenceIntervalWeeks)"
+                                               value="@recurrenceIntervalWeeks"
+                                               @onchange="HandleRecurrenceIntervalChanged" />
+                                        @if (GetError(CalendarFormField.RecurrenceIntervalWeeks) is { } intervalError)
+                                        {
+                                            <div id="@GetErrorId(CalendarFormField.RecurrenceIntervalWeeks)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                                <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                                <span>@intervalError</span>
+                                            </div>
+                                        }
                                     </div>
 
                                     <div class="calendar-form-field">
                                         <label for="calendar-event-end-date" class="calendar-form-label">Slutdatum (valfritt)</label>
                                         <input id="calendar-event-end-date"
                                                type="date"
-                                               class="form-input-custom"
+                                               class="form-input-custom @(HasError(CalendarFormField.RecurrenceEndDate) ? "form-input-invalid" : "")"
+                                               aria-invalid="@(HasError(CalendarFormField.RecurrenceEndDate) ? "true" : null)"
+                                               aria-describedby="@GetDescribedBy(CalendarFormField.RecurrenceEndDate)"
                                                value="@recurrenceEndDateString"
-                                               @onchange="@(e => recurrenceEndDateString = e.Value?.ToString() ?? string.Empty)" />
+                                               @onchange="HandleRecurrenceEndDateChanged" />
+                                        @if (GetError(CalendarFormField.RecurrenceEndDate) is { } recEndDateError)
+                                        {
+                                            <div id="@GetErrorId(CalendarFormField.RecurrenceEndDate)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                                <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                                <span>@recEndDateError</span>
+                                            </div>
+                                        }
                                     </div>
                                 </div>
 
                                 <div class="calendar-form-field">
                                     <span class="calendar-form-label">Veckodagar *</span>
-                                    <div class="calendar-weekday-picker" role="group" aria-label="Välj veckodagar">
+                                    <div id="calendar-event-weekdays"
+                                         class="calendar-weekday-picker @(HasError(CalendarFormField.RecurrenceDaysMask) ? "calendar-weekday-picker-invalid" : "")"
+                                         role="group"
+                                         aria-label="Välj veckodagar"
+                                         aria-invalid="@(HasError(CalendarFormField.RecurrenceDaysMask) ? "true" : null)"
+                                         aria-describedby="@GetDescribedBy(CalendarFormField.RecurrenceDaysMask)">
                                         @for (int i = 0; i < 7; i++)
                                         {
                                             var dayIndex = i;
@@ -226,6 +302,13 @@
                                             </button>
                                         }
                                     </div>
+                                    @if (GetError(CalendarFormField.RecurrenceDaysMask) is { } weekdaysError)
+                                    {
+                                        <div id="@GetErrorId(CalendarFormField.RecurrenceDaysMask)" class="field-validation-error calendar-field-error" aria-live="polite">
+                                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                                            <span>@weekdaysError</span>
+                                        </div>
+                                    }
                                 </div>
                             </div>
                         }
@@ -236,11 +319,29 @@
                     <label for="calendar-event-notes" class="calendar-form-label">Anteckningar (valfritt)</label>
                     <textarea id="calendar-event-notes"
                               rows="3"
-                              class="form-input-custom"
+                              class="form-input-custom @(HasError(CalendarFormField.Notes) ? "form-input-invalid" : "")"
                               maxlength="@CalendarEvent.MaxNotesLength"
                               placeholder="T.ex. ta med vattenflaska..."
-                              @bind="notes"></textarea>
+                              aria-invalid="@(HasError(CalendarFormField.Notes) ? "true" : null)"
+                              aria-describedby="@GetDescribedBy(CalendarFormField.Notes)"
+                              value="@notes"
+                              @onchange="HandleNotesChanged"></textarea>
+                    @if (GetError(CalendarFormField.Notes) is { } notesError)
+                    {
+                        <div id="@GetErrorId(CalendarFormField.Notes)" class="field-validation-error calendar-field-error" aria-live="polite">
+                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                            <span>@notesError</span>
+                        </div>
+                    }
                 </div>
+
+                @if (!string.IsNullOrWhiteSpace(operationalError))
+                {
+                    <div id="calendar-form-operational-error" class="calendar-form-error" role="alert">
+                        <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                        <span>@operationalError</span>
+                    </div>
+                }
 
                 <div class="calendar-form-actions">
                     <button type="button"
@@ -286,9 +387,12 @@
     private IsoWeekdayMask recurrenceDaysMask = IsoWeekdayMask.None;
     private string recurrenceEndDateString = string.Empty;
 
-    private string? validationError;
+    private readonly Dictionary<CalendarFormField, string> fieldErrors = new();
+    private string? operationalError;
     private bool isSaving;
     private bool _wasVisible;
+    private CalendarFormField? _pendingScrollField;
+    private bool _pendingScrollToOperationalError;
 
     private bool IsRecurring => isRecurring;
 
@@ -309,9 +413,34 @@
         _wasVisible = IsVisible;
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!IsVisible)
+        {
+            _pendingScrollField = null;
+            _pendingScrollToOperationalError = false;
+            return;
+        }
+
+        if (_pendingScrollField is { } fieldToScroll)
+        {
+            _pendingScrollField = null;
+            _pendingScrollToOperationalError = false;
+            await ScrollModalTargetIntoViewAsync(GetFieldElementId(fieldToScroll), GetErrorId(fieldToScroll));
+        }
+        else if (_pendingScrollToOperationalError)
+        {
+            _pendingScrollToOperationalError = false;
+            await ScrollModalTargetIntoViewAsync("calendar-form-operational-error", "calendar-form-operational-error");
+        }
+    }
+
     private void InitializeFormFields()
     {
-        validationError = null;
+        fieldErrors.Clear();
+        operationalError = null;
+        _pendingScrollField = null;
+        _pendingScrollToOperationalError = false;
         isSaving = false;
 
         if (EditScope == CalendarEditScope.NewEvent)
@@ -381,23 +510,80 @@
         }
     }
 
+    private void HandleTitleChanged(ChangeEventArgs e)
+    {
+        title = e.Value?.ToString() ?? string.Empty;
+        operationalError = null;
+        SetFieldError(CalendarFormField.Title, CalendarEventFormValidator.ValidateTitle(title));
+    }
+
     private void HandleDateChanged(ChangeEventArgs e)
     {
         dateString = e.Value?.ToString() ?? string.Empty;
+        operationalError = null;
+        SetFieldError(CalendarFormField.Date, CalendarEventFormValidator.ValidateDate(dateString));
+        if (isRecurring && (!string.IsNullOrWhiteSpace(recurrenceEndDateString) || HasError(CalendarFormField.RecurrenceEndDate)))
+        {
+            SetFieldError(CalendarFormField.RecurrenceEndDate,
+                CalendarEventFormValidator.ValidateRecurrenceEndDate(dateString, recurrenceEndDateString, out _));
+        }
     }
 
     private void HandleAllDayChanged(ChangeEventArgs e)
     {
         isAllDay = e.Value is bool b ? b : bool.TryParse(e.Value?.ToString(), out var parsed) && parsed;
+        operationalError = null;
+        if (isAllDay)
+        {
+            fieldErrors.Remove(CalendarFormField.StartTime);
+            fieldErrors.Remove(CalendarFormField.EndTime);
+        }
+        else if (!string.IsNullOrWhiteSpace(endTimeString))
+        {
+            SetFieldError(CalendarFormField.EndTime,
+                CalendarEventFormValidator.ValidateEndTime(isAllDay, startTimeString, endTimeString, out _));
+        }
+
         if (!CalendarReminderOptions.IsValidReminder(isAllDay, reminderMinutesBefore))
         {
             reminderMinutesBefore = null;
         }
+        fieldErrors.Remove(CalendarFormField.Reminder);
+    }
+
+    private void HandleStartTimeChanged(ChangeEventArgs e)
+    {
+        startTimeString = e.Value?.ToString() ?? string.Empty;
+        operationalError = null;
+        SetFieldError(CalendarFormField.StartTime,
+            CalendarEventFormValidator.ValidateStartTime(isAllDay, startTimeString, out _));
+
+        if (!string.IsNullOrWhiteSpace(endTimeString) || HasError(CalendarFormField.EndTime))
+        {
+            SetFieldError(CalendarFormField.EndTime,
+                CalendarEventFormValidator.ValidateEndTime(isAllDay, startTimeString, endTimeString, out _));
+        }
+    }
+
+    private void HandleEndTimeChanged(ChangeEventArgs e)
+    {
+        endTimeString = e.Value?.ToString() ?? string.Empty;
+        operationalError = null;
+        SetFieldError(CalendarFormField.EndTime,
+            CalendarEventFormValidator.ValidateEndTime(isAllDay, startTimeString, endTimeString, out _));
+    }
+
+    private void HandleLocationChanged(ChangeEventArgs e)
+    {
+        location = e.Value?.ToString();
+        operationalError = null;
+        SetFieldError(CalendarFormField.Location, CalendarEventFormValidator.ValidateLocation(location));
     }
 
     private void HandleReminderChanged(ChangeEventArgs e)
     {
         var raw = e.Value?.ToString();
+        operationalError = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
             reminderMinutesBefore = null;
@@ -406,24 +592,79 @@
         {
             reminderMinutesBefore = mins;
         }
+        SetFieldError(CalendarFormField.Reminder,
+            CalendarReminderOptions.IsValidReminder(isAllDay, reminderMinutesBefore)
+                ? null
+                : CalendarEventFormValidator.ReminderInvalidMessage);
     }
 
     private void HandleRecurringChanged(ChangeEventArgs e)
     {
         isRecurring = e.Value is bool b ? b : bool.TryParse(e.Value?.ToString(), out var parsed) && parsed;
-        if (isRecurring && recurrenceDaysMask == IsoWeekdayMask.None && TryParseDate(dateString, out var date))
+        operationalError = null;
+        if (!isRecurring)
+        {
+            fieldErrors.Remove(CalendarFormField.RecurrenceIntervalWeeks);
+            fieldErrors.Remove(CalendarFormField.RecurrenceEndDate);
+            fieldErrors.Remove(CalendarFormField.RecurrenceDaysMask);
+            return;
+        }
+
+        if (recurrenceDaysMask == IsoWeekdayMask.None && CalendarEventFormValidator.TryParseDate(dateString, out var date))
         {
             recurrenceDaysMask = IsoWeekdayMaskExtensions.FromDate(date);
         }
-        if (isRecurring && recurrenceIntervalWeeks <= 0)
+        if (recurrenceIntervalWeeks <= 0)
         {
             recurrenceIntervalWeeks = 1;
+        }
+    }
+
+    private void HandleRecurrenceIntervalChanged(ChangeEventArgs e)
+    {
+        operationalError = null;
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var interval))
+        {
+            recurrenceIntervalWeeks = interval;
+        }
+        else
+        {
+            recurrenceIntervalWeeks = 0;
+        }
+        if (isRecurring)
+        {
+            SetFieldError(CalendarFormField.RecurrenceIntervalWeeks,
+                CalendarEventFormValidator.ValidateRecurrenceInterval(recurrenceIntervalWeeks));
+        }
+    }
+
+    private void HandleRecurrenceEndDateChanged(ChangeEventArgs e)
+    {
+        recurrenceEndDateString = e.Value?.ToString() ?? string.Empty;
+        operationalError = null;
+        if (isRecurring)
+        {
+            SetFieldError(CalendarFormField.RecurrenceEndDate,
+                CalendarEventFormValidator.ValidateRecurrenceEndDate(dateString, recurrenceEndDateString, out _));
         }
     }
 
     private void ToggleWeekday(IsoWeekdayMask bit)
     {
         recurrenceDaysMask ^= bit;
+        operationalError = null;
+        if (isRecurring)
+        {
+            SetFieldError(CalendarFormField.RecurrenceDaysMask,
+                CalendarEventFormValidator.ValidateRecurrenceDaysMask(recurrenceDaysMask));
+        }
+    }
+
+    private void HandleNotesChanged(ChangeEventArgs e)
+    {
+        notes = e.Value?.ToString();
+        operationalError = null;
+        SetFieldError(CalendarFormField.Notes, CalendarEventFormValidator.ValidateNotes(notes));
     }
 
     private void ToggleMember(int memberId)
@@ -439,52 +680,26 @@
         if (isSaving)
             return;
 
-        validationError = null;
+        operationalError = null;
+        var validationInput = BuildValidationInput();
+        var validation = CalendarEventFormValidator.ValidateAll(validationInput);
 
-        if (!TryParseDate(dateString, out var parsedDate))
+        fieldErrors.Clear();
+        foreach (var pair in validation.FieldErrors)
         {
-            validationError = "Ange ett giltigt datum.";
+            fieldErrors[pair.Key] = pair.Value;
+        }
+
+        if (!validation.IsValid || !validation.ParsedDate.HasValue)
+        {
+            _pendingScrollField = CalendarEventFormValidator.GetFirstInvalidField(fieldErrors);
             return;
         }
 
-        TimeOnly? parsedStartTime = null;
-        TimeOnly? parsedEndTime = null;
-
-        if (!isAllDay)
-        {
-            if (!string.IsNullOrWhiteSpace(startTimeString))
-            {
-                if (!TimeOnly.TryParseExact(startTimeString.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var st) &&
-                    !TimeOnly.TryParse(startTimeString.Trim(), CultureInfo.InvariantCulture, out st))
-                {
-                    validationError = "Ange en giltig starttid (HH:mm).";
-                    return;
-                }
-                parsedStartTime = st;
-            }
-
-            if (!string.IsNullOrWhiteSpace(endTimeString))
-            {
-                if (!TimeOnly.TryParseExact(endTimeString.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var et) &&
-                    !TimeOnly.TryParse(endTimeString.Trim(), CultureInfo.InvariantCulture, out et))
-                {
-                    validationError = "Ange en giltig sluttid (HH:mm).";
-                    return;
-                }
-                parsedEndTime = et;
-            }
-        }
-
-        DateOnly? parsedRecurrenceEndDate = null;
-        if (isRecurring && !string.IsNullOrWhiteSpace(recurrenceEndDateString))
-        {
-            if (!TryParseDate(recurrenceEndDateString, out var red))
-            {
-                validationError = "Ange ett giltigt slutdatum för upprepningen.";
-                return;
-            }
-            parsedRecurrenceEndDate = red;
-        }
+        var parsedDate = validation.ParsedDate.Value;
+        var parsedStartTime = validation.ParsedStartTime;
+        var parsedEndTime = validation.ParsedEndTime;
+        var parsedRecurrenceEndDate = validation.ParsedRecurrenceEndDate;
 
         var membersToSave = selectedMemberIds.Distinct().ToList();
         var legacyToPreserve = membersToSave.Count == 0 && !clearLegacyParticipants && legacyParticipantNames.Count > 0
@@ -549,14 +764,31 @@
                 await OnSaved.InvokeAsync(parsedDate);
             }
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        catch (ArgumentException ex)
         {
-            validationError = ex.Message;
+            if (CalendarEventFormValidator.TryMapServiceArgumentException(ex, validationInput, out var field, out var mappedMsg))
+            {
+                fieldErrors[field] = mappedMsg;
+                _pendingScrollField = field;
+            }
+            else
+            {
+                Logger.LogWarning(ex, "Oväntat argumentfel vid sparning av kalenderhändelse (ParamName: {ParamName}).", ex.ParamName);
+                operationalError = CalendarEventFormValidator.GenericSaveErrorMessage;
+                _pendingScrollToOperationalError = true;
+            }
+        }
+        catch (KeyNotFoundException ex)
+        {
+            Logger.LogWarning(ex, "Kalenderhändelsen hittades inte vid sparning.");
+            operationalError = CalendarEventFormValidator.EventNotFoundMessage;
+            _pendingScrollToOperationalError = true;
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Oväntat fel vid sparning av kalenderhändelse.");
-            validationError = "Kunde inte spara händelsen. Försök igen.";
+            operationalError = CalendarEventFormValidator.GenericSaveErrorMessage;
+            _pendingScrollToOperationalError = true;
         }
         finally
         {
@@ -564,9 +796,78 @@
         }
     }
 
+    private CalendarFormValidationInput BuildValidationInput() => new(
+        title,
+        dateString,
+        isAllDay,
+        startTimeString,
+        endTimeString,
+        location,
+        notes,
+        reminderMinutesBefore,
+        isRecurring,
+        EditScope,
+        recurrenceIntervalWeeks,
+        recurrenceDaysMask,
+        recurrenceEndDateString);
+
+    private void SetFieldError(CalendarFormField field, string? error)
+    {
+        if (string.IsNullOrEmpty(error))
+        {
+            fieldErrors.Remove(field);
+        }
+        else
+        {
+            fieldErrors[field] = error;
+        }
+    }
+
+    private bool HasError(CalendarFormField field) => fieldErrors.ContainsKey(field);
+
+    private string? GetError(CalendarFormField field) =>
+        fieldErrors.TryGetValue(field, out var error) ? error : null;
+
+    private string? GetDescribedBy(CalendarFormField field) =>
+        HasError(field) ? GetErrorId(field) : null;
+
+    private static string GetFieldElementId(CalendarFormField field) => field switch
+    {
+        CalendarFormField.Title => "calendar-event-title",
+        CalendarFormField.Date => "calendar-event-date",
+        CalendarFormField.StartTime => "calendar-event-start-time",
+        CalendarFormField.EndTime => "calendar-event-end-time",
+        CalendarFormField.Location => "calendar-event-location",
+        CalendarFormField.Reminder => "calendar-event-reminder",
+        CalendarFormField.RecurrenceIntervalWeeks => "calendar-event-interval",
+        CalendarFormField.RecurrenceEndDate => "calendar-event-end-date",
+        CalendarFormField.RecurrenceDaysMask => "calendar-event-weekdays",
+        CalendarFormField.Notes => "calendar-event-notes",
+        _ => "calendar-form-dialog"
+    };
+
+    private static string GetErrorId(CalendarFormField field) => $"{GetFieldElementId(field)}-error";
+
+    private async Task ScrollModalTargetIntoViewAsync(string fieldId, string errorId)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("phew.scrollModalFieldIntoView", "calendar-form-dialog", fieldId, errorId);
+        }
+        catch (JSException)
+        {
+            // Ignore JS interop failures when DOM or script is unavailable.
+        }
+        catch (InvalidOperationException)
+        {
+            // Ignore prerendering or circuit-disposal timing issues.
+        }
+        catch (TaskCanceledException)
+        {
+            // Ignore cancelled interop calls on modal close.
+        }
+    }
+
     private Task HandleCancel() =>
         !isSaving && OnCancel.HasDelegate ? OnCancel.InvokeAsync() : Task.CompletedTask;
-
-    private static bool TryParseDate(string? raw, out DateOnly date) =>
-        DateOnly.TryParseExact(raw?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 }

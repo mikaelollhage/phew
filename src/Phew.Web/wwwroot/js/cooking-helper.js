@@ -109,6 +109,61 @@ window.phew = {
         }
     },
 
+    scrollModalFieldIntoView: function (containerId, fieldId, errorId) {
+        try {
+            const container = containerId ? document.getElementById(containerId) : null;
+            const fieldEl = fieldId ? document.getElementById(fieldId) : null;
+            const errorEl = errorId ? document.getElementById(errorId) : null;
+            const targetTopEl = fieldEl || errorEl;
+            const targetBottomEl = errorEl || fieldEl;
+
+            if (!container || !targetTopEl || !targetBottomEl ||
+                typeof container.getBoundingClientRect !== 'function' ||
+                typeof targetTopEl.getBoundingClientRect !== 'function' ||
+                typeof targetBottomEl.getBoundingClientRect !== 'function') {
+                return false;
+            }
+
+            const containerRect = container.getBoundingClientRect();
+            const topRect = targetTopEl.getBoundingClientRect();
+            const bottomRect = targetBottomEl.getBoundingClientRect();
+            const margin = 16;
+
+            let delta = 0;
+            if (topRect.top - margin < containerRect.top) {
+                delta = topRect.top - margin - containerRect.top;
+            } else if (bottomRect.bottom + margin > containerRect.bottom) {
+                delta = bottomRect.bottom + margin - containerRect.bottom;
+                const projectedTop = topRect.top - delta;
+                if (projectedTop - margin < containerRect.top) {
+                    delta = topRect.top - margin - containerRect.top;
+                }
+            }
+
+            if (Math.abs(delta) >= 1) {
+                const maxScrollTop = Math.max(0, (container.scrollHeight || 0) - (container.clientHeight || 0));
+                const nextScrollTop = Math.max(0, Math.min(maxScrollTop, (container.scrollTop || 0) + delta));
+                const prefersReducedMotion = typeof window !== 'undefined' &&
+                    typeof window.matchMedia === 'function' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+                if (typeof container.scrollTo === 'function') {
+                    container.scrollTo({
+                        top: nextScrollTop,
+                        behavior: prefersReducedMotion ? 'auto' : 'smooth'
+                    });
+                } else {
+                    container.scrollTop = nextScrollTop;
+                }
+            }
+
+            return true;
+        } catch (err) {
+            console.debug('scrollModalFieldIntoView misslyckades:', err);
+            return false;
+        }
+    },
+
     clearReconnectDirty: function () {
         try {
             if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof Event === 'function') {
