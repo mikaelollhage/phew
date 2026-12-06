@@ -1,30 +1,50 @@
 # PHEW! — Arkitektur och Teknisk Specifikation
 
 > **Family life, sorted.**  
-> Denna specifikation beskriver den verifierade tekniska arkitekturen för **PHEW!** (ursprungligen startad som *Receptbanken*). För visuella riktlinjer och godkända designbeslut se [`DESIGN.md`](DESIGN.md); för prioriterad utvecklingsplan och status se [`BACKLOG.md`](BACKLOG.md).
+> Detta dokument beskriver den verifierade, aktuella tekniska arkitekturen för **PHEW!**.
+> - För etablerade designprinciper och interaktionsmönster, se [`DESIGN.md`](DESIGN.md).
+> - För aktivt arbete, buggar och kvarstående ägarverifiering, se [`BACKLOG.md`](BACKLOG.md).
+> - För långsiktig produktinriktning, se [`PROJECT_PLAN.md`](PROJECT_PLAN.md).
+> - För historiska migreringar och avvisade alternativ, se [`HISTORY.md`](HISTORY.md).
+
+---
+
+## Sanningshierarki och Vägledning för AI-agenter
+
+1. **Källkod och tester** (`src/`, `tests/`) fastställer faktiskt implementerat beteende.
+2. **`ARCHITECTURE.md`** beskriver den aktuella tekniska arkitekturen.
+3. **`DESIGN.md`** beskriver etablerat produkt- och interaktionsbeteende.
+4. **`BACKLOG.md`** beskriver pågående arbete, buggar och prioriteringar.
+5. **`PROJECT_PLAN.md`** beskriver långsiktig produktinriktning.
+6. **`HISTORY.md`** bevarar historisk kontext och äldre beslut.
+
+**Förbud för framtida agenter:**
+- Återinför aldrig Blazor Server-UI, SignalR-kretsar eller det borttagna dubbla `/offline-shopping.html`-skalet.
+- Utöka aldrig offline-skrivning (t.ex. redigering, radering eller omordning) utan explicit definierad konflikt- och återhämtningssemantik.
+- Ta aldrig bort dataintegritetsskydd (`WriteLock`, `OfflineMutationReceipts`, `ExpectedState`, `SsrfValidator`, Zip-Bomb/Zip-Slip-skydd eller `.rotate-sync-epoch`) utan att förstå deras syfte.
 
 ---
 
 ## 1. Syfte och Omfattning
 
-**PHEW!** är en självhostad webbapplikation för hushållets vardagsorganisation, byggd för att köras på en lokal Ubuntu Linux-hemserver via Docker utan externa molntjänster, abonnemang eller AI-API:er.
+**PHEW!** är en självhostad PWA- och webbapplikation för hushållets vardagsorganisation, byggd för att köras på en lokal Ubuntu Linux-hemserver via Docker utan externa molntjänster, abonnemang eller AI-API:er.
 
-Applikationen omfattar följande funktionella områden:
+Applikationen körs som en enhetlig **Blazor WebAssembly SPA (`Phew.Client`)** med engelska lowercase `kebab-case`-rutter (`ROUTING-1`, med bibehållna svenska ruttalias för bakåtkompatibilitet):
 
-- **Startsida (`/`)**: Dagens middag (`GetTodaysPlannedMealAsync`), adaptiva webbläsarlokala snabbval (`HOME-NAV-1`) och kalendersammanfattning i Hybrid-stil (`HOME-UX-2`). Morgondagens middag har tagits bort från startsidan.
-- **Recept & Familjebetyg (`/recept`, `/recept/{id}`, `/favoriter`, `/kategorier`, `/importera`, `/recept/{id}/laga`)**: Skapa, redigera, duplicera, betygsätta per familjemedlem (inklusive Bayesiansk dämpning), skala portioner, importera recept deterministiskt från webben med SSRF-skydd samt laga mat i steg-för-steg-läge med Screen Wake Lock.
-- **Veckomeny (`/veckomeny`)**: Veckoplanering med kategoribaserad menygenerator (viktad matchning mot recept och skafferiminne) samt integrerad inköpslisteöverföring med bidragsspårning.
-- **Delad Inköpslista (`/inkopslista` & `POST /api/voice/shopping-list/add`)**: Realtidssynkroniserad inköpslista med enhetsnormalisering, sammanslagning av kompatibla mått, mängdfri importstandard och röstintegrations-API.
-- **Familjekalender (`/kalender`)**: Återkommande serier, enskilda undantag, relationella familjemedlemsdeltagare med äldre CSV-kompatibilitet, webbläsarlokal medlemsfiltrering, horisontell svepnavigering och Web Push-påminnelser (RFC 8291/8292).
-- **Delade Att göra-listor (`/att-gora`)**: Flera aktiva och arkiverade listor med realtidssynk.
-- **Inställningar (`/installningar`)**: Hantering av familjemedlemmar och val av tema (Ljust, Mörkt, System).
-- **Säkerhetskopiering (`/backup` & `GET /api/backup/export`)**: Portabel `.zip`-export och atomär/transaktionell återställning.
-
-### 1b. Ruttstandard (`ROUTING-1` — fastställd namnkonvention, planerad migrering)
-
-- **Språkoberoende tekniska identifierare**: PHEW! ska använda engelska, språkoberoende tekniska identifierare och URL-sökvägar i lowercase `kebab-case`, oavsett vilket språk som är valt i användargränssnittet. Användarsynliga texter och etiketter förblir lokaliserade.
-- **Målexempel**: `/inkopslista` → `/shopping-list`, `/hemekonomi-poc` → `/household-finances-poc`.
-- **Migreringsstatus**: Befintliga produktionsrutter ovan gäller tills `ROUTING-1` genomförs. `ROUTING-1` är uppskjuten till efter utvärdering av `ARCH-OFFLINE-1B` (isolerad Blazor WebAssembly-POC) så att eventuell ruttmigrering samordnas med den valda klientarkitekturen. Framtida migrering ska bevara bakåtkompatibilitet där det behövs, undvika onödiga ändringar av redan etablerade engelska rutter/API-kontrakt och aldrig ogiltigförklara lokalt lagrad offlinedata eller väntande operationer.
+| Område | Primär rutt | Svenskt alias | Huvudfunktion |
+| :--- | :--- | :--- | :--- |
+| **Startsida** | `/` | — | Dagens middag (`GetTodaysPlannedMealAsync`), adaptiva lokala snabbval (`HOME-NAV-1`) och kalendersammanfattning |
+| **Familjekalender** | `/calendar` | `/kalender` | Återkommande serier, undantag, relationella deltagare, medlemsfilter, svepnavigering och Web Push |
+| **Veckomeny** | `/weekly-menu` | `/veckomeny` | Måndagsbaserad veckoplanering, kategoristyrd menygenerator, skafferiminne och inköpsöverföring |
+| **Recept** | `/recipes`, `/recipes/{id}`, `/recipes/new`, `/recipes/{id}/edit` | `/recept`, `/recept/{id}`, `/recept/ny`, `/recept/{id}/redigera` | CRUD, duplicering med delad bildreferens, familjebetyg (1–5 med Bayesiansk dämpning), portionsskalning |
+| **Matlagningsläge** | `/recipes/{id}/cook` | `/recept/{id}/laga` | Fullskärmsvy med ett steg i taget, ingredienspanel och Screen Wake Lock |
+| **Favoriter & Kategorier** | `/favorites`, `/categories` | `/favoriter`, `/kategorier` | Filtrering av favoriter och kategorihantering |
+| **Receptimport** | `/import` | `/importera`, `/importera/forhandsgranska` | Deterministisk webbimport (JSON-LD / HTML-heuristik) med SSRF-skydd och textimport |
+| **Inköpslista** | `/shopping-list` | `/inkopslista` | Offline-kapabel inköpslista med enhetsnormalisering, sammanslagning och röst-API (`POST /api/voice/shopping-list/add`) |
+| **Att göra-listor** | `/todo` | `/att-gora` | Flera aktiva/arkiverade listor med offline-tillägg/avbockning, engångs-`"Ångra"` och `"Rensa klara"` |
+| **Inställningar** | `/settings` | `/installningar` | Familjemedlemmar (`FAM-COLOR-1.1`), tema (Ljust/Mörkt/System) och Web Push-prenumeration |
+| **Säkerhetskopiering** | `/backup` | — | Portabel `.zip`-export (`GET /api/backup/export`) och atomär återställning |
+| **Kvitto-OCR (POC)** | `/household-finances-poc` | `/hemekonomi-poc` | Experimentell POC (`FIN-POC-1B`) med lokal Tesseract OCR utan permanent databassparning |
 
 ---
 
@@ -33,21 +53,20 @@ Applikationen omfattar följande funktionella områden:
 | Lager / Område | Verifierad teknologi | Roll i systemet |
 | :--- | :--- | :--- |
 | **Plattform** | .NET 10 LTS (`net10.0`), `Nullable=enable`, `ImplicitUsings=enable` | Gemensam körtid och kompilatorinställningar (`Directory.Build.props`) |
-| **Webbramverk** | Blazor WebAssembly (`Phew.Client`) + ASP.NET Core Minimal API (`Phew.Web`) | Enhetlig klient-SPA (`wwwroot/app.html`) med `/api/v1/*` JSON-endpoints och SSE-realtidssynk (`/api/v1/events/stream`) |
-| **UI-komponenter** | `Microsoft.FluentUI.AspNetCore.Components` & `.Icons` (`4.13.2`) | Grundkomponenter och Fluent-ikoner |
+| **Klient (SPA)** | Blazor WebAssembly (`Phew.Client`) + `Microsoft.FluentUI.AspNetCore.Components` & `.Icons` (`4.13.2`) | Enhetlig klient-SPA (`wwwroot/app.html`), IndexedDB (`phew_offline_v1`) och JS Interop |
+| **Server & API** | ASP.NET Core Minimal API (`Phew.Web`) | JSON-endpoints (`/api/v1/*`, `/api/backup/export`, `/api/voice/*`, `/health`) och tillståndslös SSE (`/api/v1/events/stream`) |
 | **Databas & ORM** | SQLite 3 (WAL-läge) + `Microsoft.EntityFrameworkCore.Sqlite` (`10.0.0`) | Filbaserad relationsdatabas via `IDbContextFactory<AppDbContext>` |
-| **HTML-parsning** | `AngleSharp` (`1.4.0`) | HTML5-parsning vid receptimport (enbart DOM-läsning, ingen skriptexekvering) |
-| **Bildhantering** | `SixLabors.ImageSharp` (`3.1.12`) | Magic-bytes-validering, omskalning, EXIF-strippning och WebP-kodning |
-| **Testning** | `xUnit` (`2.9.3`), `bUnit` (`1.40.0`), `FluentAssertions` (`6.12.2`), `Microsoft.AspNetCore.Mvc.Testing` (`10.0.0`), Node.js | Enhets-, databas-, komponent-, fullstack- och JS-tester |
-| **Driftsättning** | Docker multi-stage (`sdk:10.0` / `aspnet:10.0`), Docker Compose | Icke-root-container (`USER app`) med persistent volym `/app/data` |
+| **HTML, Bild & OCR** | `AngleSharp` (`1.4.0`), `SixLabors.ImageSharp` (`3.1.12`), `tesseract-ocr` (`swe`/`eng` i Docker) | HTML5-parsning, EXIF-strippad WebP-lagring och experimentell kvitto-OCR |
+| **Testning** | `xUnit` (`2.9.3`), `bUnit` (`1.40.0`), `FluentAssertions` (`6.12.2`), `Microsoft.AspNetCore.Mvc.Testing` (`10.0.0`), Node.js | Enhets-, databas-, API-, komponent- och JS-tester |
+| **Driftsättning** | Docker multi-stage (`sdk:10.0` → `aspnet:10.0`), Docker Compose | Icke-root-container (`USER app`) med persistent volym `/app/data` |
 
 ```mermaid
 graph TD
     subgraph Client ["Webbläsare / PWA (Phew.Client WASM)"]
         UI["Blazor WebAssembly SPA (app.html)"]
-        SW["Service Worker (sw.js + service-worker-assets.js)"]
+        SW["Service Worker (sw.js)"]
         IDB[("IndexedDB (phew_offline_v1)")]
-        JS["JS Interop (offline bridges, cooking-helper, swipe-gesture, wasm-realtime)"]
+        JS["JS Interop (offline bridges, tier2-snapshot-store, cooking-helper, quick-nav, swipe-gesture, wasm-realtime)"]
     end
 
     subgraph WebHost ["Phew.Web (ASP.NET Core .NET 10)"]
@@ -58,7 +77,7 @@ graph TD
 
     subgraph Infra ["Phew.Infrastructure"]
         AppSvc["Applikationstjänster (IDbContextFactory)"]
-        Importers["WebRecipeImporter + SsrfValidator"]
+        Importers["WebRecipeImporter + SsrfValidator + TesseractReceiptOcrService"]
         Push["WebPushClient + CalendarReminderScheduler + VapidKeyProvider"]
         Backup["ZipBackupService + LocalImageStorageService"]
     end
@@ -75,14 +94,14 @@ graph TD
         Keys["keys/ (DataProtection + vapid.json)"]
     end
 
-    UI <-->|HTTP + SSE| Endpoints
-    UI <--> SSE
+    UI <-->|HTTP JSON| Endpoints
+    UI <-->|EventSource| SSE
     UI --> JS
     JS <--> IDB
     SW --> Push
     Endpoints --> AppSvc
-    Endpoints --> AppSvc
     Endpoints --> Backup
+    Endpoints --> Importers
     BgPush --> Push
     AppSvc --> Domain
     AppSvc --> Algos
@@ -96,9 +115,9 @@ graph TD
 
 ---
 
-## 3. Projektberoenden och Ansvarsgränser
+## 3. Projektberoenden och Lösningsstruktur
 
-Lösningen (`Phew.sln`) består av **4 projekt**:
+Lösningen (`Phew.sln`) består av **5 projekt**:
 
 ```text
 phew/
@@ -113,58 +132,63 @@ phew/
 ├── src/
 │   ├── Phew.Core/              # Noll externa NuGet-paket, noll projektreferenser
 │   │   ├── Interfaces/         # IBackupService, IImageStorageService, ILocalDateProvider, IRandomProvider, IRecipeImporter, IWebPushClient
-│   │   ├── Models/             # Entiteter och DTO:er
+│   │   ├── Models/             # Entiteter, FamilyMemberColorPalette och DTO:er
 │   │   └── Services/           # Rena domänalgoritmer, parsers och 5 singleton-notifiers
 │   ├── Phew.Infrastructure/    # Refererar Phew.Core
 │   │   ├── Backup/             # ZipBackupService
 │   │   ├── Data/               # AppDbContext, DbInitializer
 │   │   ├── Importers/          # WebRecipeImporter, JsonLdRecipeExtractor, HtmlFallbackExtractor, SsrfValidator, m.fl.
-│   │   ├── Migrations/         # 12 EF Core-migreringar
+│   │   ├── Migrations/         # 16 EF Core-migreringar
+│   │   ├── Ocr/                # TesseractReceiptOcrService, TesseractProcessRunner, ReceiptOcrConfiguration
 │   │   ├── Push/               # VapidKeyProvider, PushEndpointValidator, PushSubscriptionService, WebPushClient, CalendarReminderScheduler
-│   │   ├── Services/           # RecipeService, CategoryService, ShoppingListService, WeeklyMenuService, CalendarService, TodoService, FamilyMemberService, RecipeRatingService
+│   │   ├── Services/           # RecipeService, CategoryService, ShoppingListService, ShoppingListSyncService, WeeklyMenuService, CalendarService, TodoService, FamilyMemberService, RecipeRatingService
 │   │   └── Storage/            # LocalImageStorageService
-│   └── Phew.Web/               # Refererar Phew.Core & Phew.Infrastructure
-│       ├── Components/         # Layout/, Pages/, Calendar/, Common/, Recipes/, WeeklyMenu/, App.razor, Routes.razor
-│       ├── Services/           # AppNotificationService, AppThemeService, CalendarReminderBackgroundService
-│       ├── wwwroot/            # app.css, manifest.webmanifest, ikoner, js/*
-│       └── Program.cs          # DI-registrering, middleware, Minimal API, uppstartsinitiering
+│   ├── Phew.Client/            # Refererar Phew.Core (Blazor WebAssembly SPA + Fluent UI)
+│   │   ├── Components/         # Calendar/, Common/, Layout/, Recipes/, WeeklyMenu/
+│   │   ├── Models/             # ShoppingWasmModels, TodoWasmModels
+│   │   ├── Pages/              # 14 routade Razor-sidor
+│   │   ├── Services/           # Typed HTTP-klienter, ConnectivityService, RealtimeEventService, Tier2SnapshotHelper, AppThemeService, AppNotificationService, LocalDateSyncService
+│   │   ├── Program.cs          # WASM DI-registrering
+│   │   └── WasmApp.razor       # Router
+│   └── Phew.Web/               # Refererar Phew.Client, Phew.Core & Phew.Infrastructure
+│       ├── Api/                # AdminApiEndpoints, ApiSecurityHelpers, CalendarAndMenuApiEndpoints, RecipeAndHomeApiEndpoints, ShoppingListApiEndpoints, TodoApiEndpoints
+│       ├── Services/           # CalendarReminderBackgroundService
+│       ├── wwwroot/            # app.html, app.css, sw.js, manifest.webmanifest, ikoner, js/*, js/offline/*
+│       └── Program.cs          # Server-DI, middleware, SSE, /sw.js-hashning, fallback till /app.html
 └── tests/
-    └── Phew.Tests/             # Refererar Phew.Core, Phew.Infrastructure, Phew.Web (76 C#-testfiler + 2 JS-testfiler)
+    └── Phew.Tests/             # Refererar Phew.Core, Phew.Infrastructure, Phew.Client, Phew.Web (52 C#-testfiler + 8 Node.js-testfiler)
 ```
 
 ---
 
 ## 4. Dependency Injection och Tjänstelivslängder
 
-Konfigurerat i `src/Phew.Web/Program.cs`:
-
-- **Databasfabrik**: `AddDbContextFactory<AppDbContext>` med `UseSqlite($"Data Source={dbPath}")`. Alla tjänster skapar och disponerar kortlivade kontexter per operation (`await using var db = await _dbFactory.CreateDbContextAsync(ct)`), vilket eliminerar samtidighetsfel och långlivade change-trackers i Blazor Server.
+### Server (`src/Phew.Web/Program.cs`)
+- **Databasfabrik**: `AddDbContextFactory<AppDbContext>` med `UseSqlite($"Data Source={dbPath}")`. Alla tjänster skapar och disponerar kortlivade kontexter per operation (`await using var db = await _dbFactory.CreateDbContextAsync(ct)`).
 - **Singletons**:
   - `TimeProvider.System`, `IRandomProvider` (`SystemRandomProvider`), `IImageStorageService` (`LocalImageStorageService`), `RecipeImageLock`
-  - Domänmotorer & parsers: `ServingCalculator`, `ShoppingListAggregator`, `PantryIngredientMatcher`, `WeeklyMenuGenerationWeights`, `WeeklyMenuGenerator`, `SwedishIngredientParser`, `VoiceShoppingListParser`, `JsonLdRecipeExtractor`, `HtmlFallbackExtractor`, `HtmlRecipeTextExtractor`, `RecipeTextParser`
+  - Domänmotorer & parsers: `ServingCalculator`, `ShoppingListAggregator`, `PantryIngredientMatcher`, `WeeklyMenuGenerationWeights`, `WeeklyMenuGenerator`, `SwedishIngredientParser`, `VoiceShoppingListParser`, `JsonLdRecipeExtractor`, `HtmlFallbackExtractor`, `HtmlRecipeTextExtractor`, `RecipeTextParser`, `ReceiptTextParser`, `ReceiptOcrConfiguration`, `ITesseractProcessRunner`, `IReceiptOcrService`
   - Realtids-notifiers: `ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`
   - Web Push-kärna: `IVapidKeyProvider` (`VapidKeyProvider`), `PushSubscriptionService`, `CalendarReminderScheduler`
-- **Scoped (per SignalR-krets eller HTTP-anrop)**:
-  - `ILocalDateProvider` (`SwedishLocalDateProvider`), `LocalDateSyncService`
-  - Applikationstjänster: `RecipeService`, `CategoryService`, `ShoppingListService`, `WeeklyMenuService`, `CalendarService`, `TodoService`, `FamilyMemberService`, `RecipeRatingService`, `IBackupService` (`ZipBackupService`)
-  - UI-tjänster: `AppNotificationService`, `AppThemeService`
-- **Transient via `AddHttpClient`**:
-  - `IRecipeImporter` (`WebRecipeImporter`) — `10 s` timeout, `SsrfValidator.CreateSafeSocketsHttpHandler()`
-  - `IWebPushClient` (`WebPushClient`) — `10 s` timeout, `SsrfValidator.CreateSafeSocketsHttpHandler()`
-- **Bakgrundstjänst**:
-  - `CalendarReminderBackgroundService` (`AddHostedService`) — pollar `CalendarReminderScheduler` (Singleton) var 30:e sekund.
+- **Scoped (per HTTP-anrop)**:
+  - `ILocalDateProvider` (`SwedishLocalDateProvider`)
+  - Applikationstjänster: `RecipeService`, `CategoryService`, `ShoppingListService`, `ShoppingListSyncService`, `WeeklyMenuService`, `CalendarService`, `TodoService`, `FamilyMemberService`, `RecipeRatingService`, `IBackupService` (`ZipBackupService`)
+- **Transient via `AddHttpClient`** (`10 s` timeout, `SsrfValidator.CreateSafeSocketsHttpHandler()`): `IRecipeImporter` (`WebRecipeImporter`), `IWebPushClient` (`WebPushClient`).
+- **Bakgrundstjänst**: `CalendarReminderBackgroundService` (`AddHostedService`) — pollar `CalendarReminderScheduler` var 30:e sekund.
+
+### Klient (`src/Phew.Client/Program.cs`)
+- **Singletons**: `TimeProvider.System`, `IRandomProvider`, `ServingCalculator`, `ShoppingListAggregator`, `SwedishIngredientParser`, `PantryIngredientMatcher`, `WeeklyMenuGenerationWeights`, `WeeklyMenuGenerator`.
+- **Scoped (per WASM-session)**: `HttpClient`, `ILocalDateProvider` (`SwedishLocalDateProvider`), `LocalDateSyncService`, `AppNotificationService`, `AppThemeService`, `ConnectivityService`, `RealtimeEventService`, `ShoppingListClient`, `TodoClient`, `RecipeAndHomeClient`, `CalendarAndMenuClient`, `AdminClient`.
 
 ---
 
 ## 5. Databasarkitektur och Entitetsrelationer
 
-`AppDbContext` hanterar **27 `DbSet`-tabeller** över **14 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
+`AppDbContext` hanterar **27 `DbSet`-tabeller** över **16 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
 1. `context.Database.MigrateAsync()` (avbryter uppstart vid fel).
 2. `PRAGMA journal_mode = WAL;` och `PRAGMA foreign_keys = ON;`.
 3. Initierar `ShoppingListSyncStates` (`Id = 1`) och roterar `SyncEpoch` om engångssignalen `{DataPath}/.rotate-sync-epoch` finns.
 4. Seedar 6 standardkategorier och 1 introduktionsrecept (*Klassiska Svenska Pannkakor*) om `Categories` är tom.
-
-### Recept, Betyg, Veckomeny och Inköpslista
 
 ```mermaid
 erDiagram
@@ -181,12 +205,6 @@ erDiagram
     Recipes ||--o{ WeeklyMenuDays : "0..1:N (SetNull)"
     WeeklyMenus ||--o{ WeeklyMenuPantryItems : "1:N (Cascade)"
     WeeklyMenus ||--o{ WeeklyMenuShoppingContributions : "1:N (Cascade)"
-```
-
-### Familjekalender, Web Push och Att göra-listor
-
-```mermaid
-erDiagram
     CalendarEvents ||--o{ CalendarEventExceptions : "1:N (Cascade)"
     CalendarEvents ||--o{ CalendarEventParticipants : "1:N (Cascade)"
     FamilyMembers ||--o{ CalendarEventParticipants : "1:N (Cascade)"
@@ -198,249 +216,167 @@ erDiagram
 ```
 
 Samtliga 27 `DbSet`-tabeller i `AppDbContext`:
-1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`), 23. `ShoppingListSyncStates` (singletonrad `Id = 1`), 24. `ShoppingListSyncClients`, 25. `ShoppingListSyncReceipts` (unikt index på `(ClientId, OpId)`), 26. `ShoppingListSyncItemMappings` (unikt index på `(ClientId, LocalItemId)`), 27. `OfflineMutationReceipts` (sammansatt PK `(Module, OperationId)`, index på `CreatedAt`; fristående tabell utan främmande nycklar för säker rollback mot föregående applikationsversion).
+1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index `(RecipeId, FamilyMemberId)`), 23. `ShoppingListSyncStates` (singletonrad `Id = 1`), 24. `ShoppingListSyncClients`, 25. `ShoppingListSyncReceipts` (unikt index `(ClientId, OpId)`), 26. `ShoppingListSyncItemMappings` (unikt index `(ClientId, LocalItemId)`), 27. `OfflineMutationReceipts` (PK `(Module, OperationId)`, index på `CreatedAt`; fristående tabell utan främmande nycklar för säker bakåtkompatibilitet vid rollback).
 
 ---
 
-## 6. Recepthantering, Import, Bildlagring och Familjebetyg
+## 6. Recepthantering, Import, Bildlagring, Familjebetyg och Kvitto-OCR
 
-- **CRUD, Duplicering och Delad Bildintegritet (`RecipeService`, `RecipeImageLock`)**: Hanterar recept, ingredienser (`Quantity`, `QuantityMax`, `Unit`, `Name`, `Preparation`, `Comment`, `GroupHeader`), instruktionssteg och kategorier.
-  - **Delad referenssemantik (`BUG-2` åtgärdad)**: `DuplicateRecipeAsync` delar oföränderliga bildfiler (`ImagePath`) utan filkopiering eller schemaändring, vilket även skyddar befintliga recept med delad `ImagePath` och bevarar full ZIP-backupkompatibilitet.
-  - **Commit-ordning och referenskontroll**: `UpdateRecipeAsync` och `DeleteRecipeAsync` sparar alltid databasändringen först (`SaveChangesAsync`) och raderar den gamla bildfilen först efter lyckad commit och kontroll av att inga andra recept (inklusive normaliserade sökvägsvarianter) refererar till filen.
-  - **Felhantering och samtidighet**: Misslyckade eller avbrutna databasoperationer lämnar befintliga bildfiler intakta, och fysiska städ­fel efter lyckad databascommit loggas som varning utan att ge sken av databas-rollback. `RecipeImageLock` (Singleton) serialiserar bildmuteringar per normaliserad `ImagePath` över samtliga scopade `RecipeService`-instanser och Blazor-kretsar i deterministisk låsordning.
+- **CRUD, Duplicering och Delad Bildintegritet (`RecipeService`, `RecipeImageLock`)**:
+  - `DuplicateRecipeAsync` delar oföränderliga bildfiler (`ImagePath`) utan filkopiering.
+  - `UpdateRecipeAsync` och `DeleteRecipeAsync` sparar databasändringen först (`SaveChangesAsync`) och raderar gamla bildfiler först efter lyckad commit och kontroll (`IsImageReferencedAsync`) att inga andra recept refererar till filen.
+  - `RecipeImageLock` (Singleton) serialiserar bildmuteringar per normaliserad `ImagePath` i deterministisk låsordning.
 - **Deterministisk Webbimport (`WebRecipeImporter`)**:
   - `SsrfValidator.CreateSafeSocketsHttpHandler()` validerar protokoll (`http`/`https`), DNS och IP-adress direkt i `ConnectCallback` (skydd mot DNS Rebinding/TOCTOU, loopback, RFC 1918, länk-lokala, CGNAT, multicast och IPv4-mapped IPv6) samt kontrollerar manuellt upp till 5 omdirigeringar. Max svar `5 MB`, timeout `10 s`.
-  - Extraherar via `JsonLdRecipeExtractor` (Schema.org `Recipe` / `@graph`, ISO 8601-tider, `HowToStep`/`HowToSection`) med fallback till `HtmlFallbackExtractor` och `SwedishIngredientParser`.
-  - Importerat recept sparas aldrig automatiskt; användaren granskar alltid utkastet innan lagring.
-- **Lokal Bildlagring (`LocalImageStorageService`)**: Validerar filändelse (`.jpg`, `.jpeg`, `.png`, `.webp`) och magic bytes (max `10 MB`), skalar om och sparar som `{guid}.webp` under `{DataPath}/images/recipes/` med `Path.GetFullPath`-gränskontroll begränsad strikt till den hanterade receptbildkatalogen vid borttagning. Serveras via `/images`.
-- **Familjebetyg (`RecipeRatingService`)**: 1–5 stjärnor per familjemedlem med check constraint `CK_RecipeRatings_Stars` och Bayesiansk dämpning för sortering/visning.
+  - Extraherar via `JsonLdRecipeExtractor` med fallback till `HtmlFallbackExtractor` och `SwedishIngredientParser`. Importerat recept sparas aldrig automatiskt utan förhandsgranskning i `ImportPage.razor`.
+- **Lokal Bildlagring (`LocalImageStorageService`)**: Validerar filändelse (`.jpg`, `.jpeg`, `.png`, `.webp`) och magic bytes (max `10 MB`), skalar om och sparar som `{guid}.webp` under `{DataPath}/images/recipes/` med `Path.GetFullPath`-gränskontroll begränsad strikt till receptbildkatalogen. Serveras via `/images`.
+- **Familjebetyg (`RecipeRatingService`)**: 1–5 stjärnor per familjemedlem med check constraint `CK_RecipeRatings_Stars` och Bayesiansk dämpning.
+- **Experimentell Kvitto-OCR (`TesseractReceiptOcrService`, `ReceiptTextParser`, `HouseholdFinancesPocPage`)**: Kör lokal `tesseract` (`-l swe+eng`, `20 s` timeout, `SemaphoreSlim` max 2 samtidiga körningar, `10 MB`-gräns) mot temporära PNG-filer i systemets tempkatalog (utanför `/app/data`). Ingen permanent databassparning eller backup.
 
 ---
 
 ## 7. Veckomeny och Inköpslisteintegration
 
 - **Veckomeny (`WeeklyMenuService`, `WeeklyMenuGenerator`)**: Planerar måndagsbaserade veckor (`WeeklyMenu`, `WeeklyMenuDay`) med kategorikrav per dag (`WeeklyMenuDayCategory`) och skafferivaror (`WeeklyMenuPantryItem`).
-- **Bidragsspårning (`WeeklyMenuShoppingContribution`)**: Spårar vilka råvaror och mängder som varje veckomenydag lagt till i inköpslistan. När ett recept byts ut eller tas bort från en dag räknas förhandsgranskningen (`WeeklyMenuShoppingPreview`) om så att tidigare bidrag kan justeras utan att orelaterade manuella varor raderas.
+- **Bidragsspårning (`WeeklyMenuShoppingContribution`)**: Spårar vilka råvaror och mängder som varje veckomenydag lagt till i inköpslistan så att receptbyten kan räkna om förhandsgranskningen (`WeeklyMenuShoppingPreview`) utan att radera orelaterade manuella varor.
 
 ---
 
 ## 8. Delad Inköpslista, Aggregering och Röst-API
 
 - **Aggregering (`ShoppingListAggregator`)**:
-  - **Enhetsnormalisering & kompatibla mått**: Normaliserar enheter och summerar kompatibla viktmått (`g`, `kg`, `hg` -> `g`) och volymmått (`ml`, `cl`, `dl`, `l`, `krm`, `tsk`, `msk`), inklusive intervall (`Quantity`–`QuantityMax`). `FormatTotalForDisplay` föredrar befintlig rads enhet vid överlappning om omvandlingen är exakt inom två decimaler.
-  - **Inkompatibla enheter och förpackningsstorlekar**: Råvaror med inkompatibla mått (t.ex. `st` vs `g`) eller motstridiga förpackningsstorlekar slås **inte** samman och görs inte om till mängdfria rader, utan behålls som **separata poster**.
-  - **Mängdfria poster**: En mängdfri post kan slås samman med en kompatibel mängdangiven eller annan mängdfri post för samma kanoniska råvara (om den mängdfria posten saknar inkompatibel enhet); kommentarer bevaras.
-  - **Skydd av avbockade varor**: Poster med `IsChecked == true` ignoreras av `FindCompatibleMatch` och muteras aldrig vid nya tillägg.
-- **Importförhandsgranskning & Standardval**:
-  - Både `RecipeShoppingPreviewModal` (från `/inkopslista`) och `WeeklyMenuShoppingPreview` (från `/veckomeny`) använder `ShoppingImportQuantityModeControl`, som har **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval** med möjlighet till tillfällig växling och per-rad-överstyrning.
-  - *Känd inkonsekvens (`SHOP-IMPORT-5`):* Knappen "Lägg till i inköpslista" i `RecipeDetail.razor` anropar direkt `ShoppingListService.AddRecipeIngredientsAsync` utan förhandsgranskning och importerar med mängder.
-- **Röst-API (`POST /api/voice/shopping-list/add`)**: Tar emot `VoiceShoppingListRequest` (`items`, max `50` fraser, max `200` tecken per fras), tolkar svenska antal/enheter via `VoiceShoppingListParser`, lägger till ej befintliga oavbockade varor via `ShoppingListService.AddVoiceItemsAsync` och notifierar öppna kretsar via `ShoppingListNotifier`.
+  - Normaliserar och summerar kompatibla viktmått (`g`, `kg`, `hg` → `g`) och volymmått (`ml`, `cl`, `dl`, `l`, `krm`, `tsk`, `msk`), inklusive intervall (`Quantity`–`QuantityMax`). `FormatTotalForDisplay` föredrar befintlig rads enhet vid exakt omvandling inom två decimaler.
+  - Inkompatibla enheter (t.ex. `st` vs `g`) eller motstridiga förpackningsstorlekar behålls som separata poster.
+  - Poster med `IsChecked == true` ignoreras av `FindCompatibleMatch` och muteras aldrig vid nya tillägg.
+- **Enhetlig importförhandsgranskning**: `RecipeShoppingPreviewModal` (används från både `/shopping-list` och `RecipeDetailPage.razor`) samt `WeeklyMenuShoppingPreview` (från `/weekly-menu`) använder `ShoppingImportQuantityModeControl` med **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval**.
+- **Röst-API (`POST /api/voice/shopping-list/add`)**: Tar emot `VoiceShoppingListRequest` (`items`, max `50` fraser, max `200` tecken per fras), tolkar svenska antal/enheter via `VoiceShoppingListParser`, lägger till via `ShoppingListService.AddVoiceItemsAsync` och publicerar via `ShoppingListNotifier`.
 
 ---
 
-## 8b. Offline-synkronisering för Inköpslistan (`OFFLINE-1C`)
+## 9. Local First, Server Authoritative — Offline-arkitektur & Synkronisering
 
-- **Versionerat synkkontrakt (`v1`, `ShoppingListSyncService`)**:
-  - `GET /api/v1/shopping-list/sync/snapshot`: Returnerar auktoritativ snapshot (`ContractVersion = 1`, `DatasetId`, `SyncEpoch`, `ServerRevision`, `GeneratedAtUtc`, ordnade `Items`).
-  - `POST /api/v1/shopping-list/sync/operations`: Tar emot ordnade batchar (max `50` operationer, max `64 KB` body) med `ClientId`, `DatasetId`, `SyncEpoch`, stabila `OpId` och strikt sekvensnummer (`Seq >= 1`). Stödjer `add_item` (`LocalItemId`, `RawText` via `SwedishIngredientParser` + `ShoppingListAggregator.MergeSingleItem`) och `set_checked` (`TargetServerItemId` eller `TargetLocalItemId`, `DesiredChecked`, obligatorisk `ExpectedState` när `TargetServerItemId` markeras som `DesiredChecked = true`). Returnerar per-operation kvittens och resulterande auktoritativ snapshot.
-- **Transaktioner, låsning & idempotens**:
-  - Samtliga synkmutationer körs under `ShoppingListService.WriteLock` (utan nästlad låsning) i en enda SQLite-transaktion som atomärt sparar `ShoppingListItems`, `ShoppingListSyncStates.ServerRevision`, `ShoppingListSyncClients`, `ShoppingListSyncReceipts` och `ShoppingListSyncItemMappings`.
-  - Samtliga online-, röst-, recept- och veckomenymutationsvägar i `ShoppingListService` stegar upp `ShoppingListSyncStates.ServerRevision` via `ShoppingListSyncStateHelper.IncrementRevisionAsync`.
-  - Återsända `OpId` med identisk kanonisk SHA-256-nyttolast returnerar `duplicate` tillsammans med `OriginalOutcome` (inklusive ursprungligt konflikts- eller avvisningsutfall) och ursprunglig mappning utan att dubbla mängder; återanvänt `OpId` med avvikande innehåll avvisas med `conflict_op_id_reused`; sekvensluckor avvisas med `conflict_sequence_gap`.
-  - **Sekvenskonsumtion**: Alla sekvensriktiga operationer (`Seq == LastAcceptedSeq + 1`) — inklusive `applied`, terminala affärskonflikter (`conflict_deleted`, `conflict_missing_mapping`, `conflict_merged_item`, `conflict_quantity_changed`) och payload-ogiltiga operationer (`rejected_invalid`) — konsumerar `Seq` och sparar kvittens så att klientens utlåda (*outbox*) aldrig blockeras permanent.
-- **Konservativ konflikthantering**:
-  - Vid oförändrad vara gäller senast accepterade `set_checked`-operation (*desired-state*).
-  - Raderad vara (`conflict_deleted`) återskapas aldrig, och ny vara med samma namn får nytt `Autoincrement`-ID.
-  - Om `ExpectedState` saknas vid `set_checked(TargetServerItemId, DesiredChecked = true)` avvisas operationen med `rejected_invalid` (kan inte kringgå mängdskyddet). Om servervarans mängd/enhet/namn ändrats sedan klientens snapshot (`ExpectedState`) eller sedan lokalt skapande nekas `DesiredChecked = true` med `conflict_quantity_changed` och servervaran bevaras.
-  - Om offline-tillagd vara slagits samman med en befintlig oavbockad servervara (`MergedIntoExisting = true`) nekas efterföljande `set_checked` med `conflict_merged_item` så att orelaterade servermängder aldrig tyst bockas av.
-- **Identitet & teknisk rollback**:
-  - `DatasetId`, `SyncEpoch` och `ServerRevision` bevaras över normala omstarter, kod-only-rollbacks och portabel ZIP-återställning (synktabellerna exkluderas helt ur `ZipBackupService`).
-  - Vid inkompatibelt `DatasetId` eller `SyncEpoch` avvisas batchen med `HTTP 409 Conflict` (`Status = "identity_mismatch"`, `MismatchReason = "dataset_mismatch" | "epoch_mismatch"`) så att klienten kan bevara väntande operationer för granskning.
-  - Vid teknisk databas-/volymåterställning skapar `scripts/rollback.ps1 -RestoreData` engångssignalen `/target/.rotate-sync-epoch` (ägd av `app:app`) efter `tar -xzf` och före containerstart. `DbInitializer` roterar `SyncEpoch` i SQLite vid uppstart och tar bort signalen först efter lyckad databaspersistens (vid fel avbryts uppstarten så osäker synk aldrig tillåts). **Manuell full-databas- eller volymåterställning måste följa samma procedur** (skapa `{DataPath}/.rotate-sync-epoch` innan applikationen startas).
-- **Klientintegrationskrav (`OFFLINE-1D` & `OFFLINE-1E.1` — implementerad)**:
-  - **Delad offline-grund (`wwwroot/js/offline/phew-offline-db.js`)**: Produktionsdatabas `phew_offline_v1` (IndexedDB) med modulseparerade object stores (`snapshots`, `pendingOps` med unik `['module', 'seq']`-index, `syncMeta`, `itemMappings`, `conflictReviews`) samt `withOfflineLock` (`navigator.locks` med städad in-process-fallback) och `BroadcastChannel` (`phew_offline_sync_v1`) för fliksäker koordinering. Framtida moduler (`calendar`, `todo`, `recipes`) kan lagra egna modulposter utan att ersätta inköpsimplementationen.
-  - **Inköpsklient & synkmotor (`shopping-sync-model.js`, `shopping-offline-store.js`, `shopping-sync-engine.js`, `shopping-online-bridge.js`)**: Atomär lokal sparning före UI-bekräftelse, härledd vy från snapshot + `pendingOps`, obligatorisk `ExpectedState` för `set_checked` mot servervaror, `OriginalOutcome`-kontroll på `duplicate`, bevarande av nyare operationer skapade under pågående synk, monoton `ServerRevision`-acceptans inom samma `(DatasetId, SyncEpoch)`, sekvenskonsumerande konflikthantering i `conflictReviews` samt bevarande av väntande operationer vid `HTTP 409` (`identity_mismatch`) och partiell lokal lagringsförlust (`partial_storage_loss` utan tyst `clientId`-generering). Vid identitetsåterställning eller dataset-/epokbyte tilldelas alltid nytt `clientId`, `contextGeneration` inkrementeras och olösta operationer bevaras i `conflictReviews` (`identity_reset_preserved`) utan att spelas upp på nytt. Varje synk- och snapshotmutation validerar `(clientId, datasetId, syncEpoch, contextGeneration)` inne i IndexedDB-transaktionen så att fördröjda svar från inaktuella kontexter aldrig påverkar nytt tillstånd (även utan Web Locks). Synkmotorn avbryter vid noll-framsteg (`blocked`/`no_progress`) och skiljer nätverksfel/timeout (`unreachable`) från `HTTP 429` (`rate_limited`) och övriga HTTP-fel (`http_error`).
-  - **Händelsestyrd förgrundssynk**: Triggas vid start, `visibilitychange`, `pageshow`, `online` och lokala mutationer med `6 s` request-timeout, `2,5 s` reachability-probe och begränsat förgrundsschema `[2, 5, 15, 30] s` utan Background Sync eller polling i bakgrunden.
-  - **Online-konsistens (`ShoppingPlaceholder.razor`, `cooking-helper.js`)**: Synkar utlådan och uppdaterar den lokala snapshoten via `phew.syncOfflineShoppingSnapshot()` (utan laddningsrace mot ES-modulen) vid sidladdning och efter onlinemutationer/realtidsuppdateringar utan att duplicera C#-affärslogik.
-  - **Konsekvent `Klart`-sortering (`OFFLINE-1F.2`)**: `ShoppingListItem.CheckedOrder` (`long?`, additiv EF Core-migration `20261205214000_AddShoppingListItemCheckedOrder`) tilldelas monotont under `ShoppingListService.WriteLock` enbart vid faktisk `false -> true`-övergång (bevaras vid idempotenta omförsök, no-op och `RestoreDeletedItemAsync`, rensas vid avmarkering; äldre `NULL`-rader faller tillbaka deterministiskt på `SortOrder, CreatedAt, Id`). Sortering för `Att handla` (`SortOrder ASC`) är oförändrad. `ShoppingListSyncItemDto.CheckedOrder` och `shopping-sync-model.js` (`deriveShoppingListState`) använder exakt samma regel så att nymarkerade varor visas överst i `Klart` utan synk-hopp.
-  - **Automatisk anslutningslivscykel — Option A (`OFFLINE-1F.2`)**:
-    - `/inkopslista` → `/offline-shopping.html` (`reconnect-handler.js`, `ShoppingPlaceholder.razor`): Utlöses enbart på `/inkopslista` när dokumentet är synligt, användbar snapshot finns, inga osparade utkast/pågående mutationer/öppna dialoger föreligger (`data-phew-unsaved`, `data-phew-dirty-on-input="shopping"`, `data-phew-pending`) och anslutningsförlust bekräftats (`1,5 s` grace vid `navigator.onLine === false`, `2 s` reachability-probe under Blazors `reconnecting`-tillstånd när `navigator.onLine === true` och servern är onåbar, efter `failed`, eller `rejected` + onåbar server-probe). Övergången använder `location.replace` och skyddas av delad `sessionStorage['phew.offline.transitionHistory']` (`max 2` automatiska övergångar per `60 s` samt `10 s` cooldown). Övriga sidor använder alltid manuell `PWA-UX-1`-återställning.
-    - `/offline-shopping.html` → `/inkopslista` (`offline-transition-coordinator.js`, `offline-shopping-app.js`): Återgår automatiskt efter `2,5 s` interaktions-/stabilitetsdebounce när servern är nåbar, `pendingOps` och `conflicts` är tomma, inget identitets-/lagrings-/HTTP-fel visas och snabbvalsfältet är tomt. Under långvariga serveravbrott där `navigator.onLine === true` körs lågfrekvent begränsad backoff-kontroll (`[10, 20, 30, 60] s`) enbart medan offline-sidan är synlig och väntar på serveråterkomst (stoppas omedelbart vid `hidden`, `offline` eller återkomst).
-  - **Kvarvarande begränsningar**: Ingen bakgrundssynk när appen är stängd; enbart bocka av, avmarkera och lägga till vara stöds offline (redigering, radering, omordning och receptimport kräver serveranslutning). Prototypen `prototypes/offline-shopping/` behålls isolerad tills slutlig ägarverifiering slutförts.
-- **Notifieringsisolering**: `ShoppingListNotifier` isolerar per-prenumerant-undantag i `PublishChanged`/`NotifyChanged` och publicerar externa synknotifieringar utanför `ShoppingListService.WriteLock`.
-- **Säkerhetsgräns (LAN / WireGuard VPN)**: Ingen användar- eller JWT-autentisering; `POST /api/v1/shopping-list/sync/operations` blockerar `Sec-Fetch-Site: cross-site` och avvikande `Origin` (`403 Forbidden`, inklusive portkontroll med `IsDefaultPort` bakom Caddy reverse proxy när `Request.Host.Port` saknas), begränsar kroppstorlek (`64 KB`, `413`), sätter `Cache-Control: no-store` och skyddas med fast-fönster-rate-limiter (`shopping-sync`: `60` anrop / `10 s` per IP, `429`). Inget varuinnehåll loggas.
-- **Appövergripande säkerhetsinvariant för offline-lagring (gäller `OFFLINE-1C` och alla framtida offline-moduler)**:
-  - Förlust, radering, korruption eller webbläsarens rensning (*eviction*) av webbläsarlokal data får **aldrig** tolkas som en begäran om radering på servern.
-  - Saknad eller oinitierad lokal lagring ska alltid utlösa en ny snapshot-initiering (`GET .../snapshot`), aldrig destruktiv synkronisering.
-  - Servermutationer får endast uppstå från explicita, validerade operationer — raderingar får **aldrig** härledas ur saknade poster eller skillnader mellan lokal och serverbaserad snapshot.
-- **Framtida offline-riktning (`FUTURE DIRECTION` — ej godkänd omfattning)**: Utvecklingen är avgränsad till inköpslistan, men håller generell synkidentitet/kvittensspårning åtskild från inköpsspecifik aggregerings- och konflikthantering för att underlätta eventuell framtida expansion (t.ex. skrivskyddad offline-åtkomst för recept/kalender/veckomenyer/Att göra samt offline-skapande/-avbockning för kalender och Att göra), med ovanstående säkerhetsinvariant som gemensam grundregel.
+### Tre kapacitetsnivåer
+1. **Tier 1 (Lokal läsning + Outbox-skrivning i `phew_offline_v1`):**
+   - **Inköpslista (`shopping-wasm-bridge.js` + `ShoppingListSyncService`):** `add_item` och `set_checked` med `CheckedOrder`-sortering och `conflictReviews`.
+   - **Att göra-listor (`todo-wasm-bridge.js` + `TodoApiEndpoints`):** `add_item` (idempotent via `ClientOperationId`) och `set_completed`, med icke-blockerande `conflictReviews` vid `4xx`/`409`.
+   - **Kalender (`CalendarAndMenuClient` + `CalendarAndMenuApiEndpoints`):** Offline-snabbtillägg av enstaka händelser (`X-Idempotency-Key`), sammanslagning av `calendar_pending_single_events` i veckovyn och startsidan samt beständig lagring av avvisade händelser i `calendar_rejected_single_events`.
+2. **Tier 2 (Offline-lässnapshot + Online-skrivning):**
+   - Startsida, receptlista, receptdetaljer, matlagningsläge (Wake Lock), favoriter, kategorier, kalender och veckomeny via `tier2-snapshot-store.js` (`phew_offline_v1`) och begränsad bildcache (`phew-recipe-images-v1`, max `100` bilder) i `sw.js`.
+3. **Tier 3 (Online-exklusiva serverkommandon i samma gränssnitt):**
+   - Redigering/radering/omordning av varor och kalenderhändelser, receptimport, kvitto-OCR, ZIP-backup/återställning, bilduppladdning, menygenerator och inställningar ger lugn svensk återkoppling offline.
+
+### Inköpslistans synkkontrakt (`v1`, `ShoppingListSyncService`)
+- `GET /api/v1/shopping-list/sync/snapshot` returnerar auktoritativ snapshot (`ContractVersion = 1`, `DatasetId`, `SyncEpoch`, `ServerRevision`, `GeneratedAtUtc`, ordnade `Items` med `CheckedOrder`).
+- `POST /api/v1/shopping-list/sync/operations` tar emot ordnade batchar (max `50` operationer, max `64 KB` body) med `ClientId`, `DatasetId`, `SyncEpoch`, stabila `OpId` och strikt `Seq >= 1`.
+- Samtliga mutationer körs under `ShoppingListService.WriteLock` i en SQLite-transaktion som atomärt sparar `ShoppingListItems`, `ShoppingListSyncStates.ServerRevision`, `ShoppingListSyncClients`, `ShoppingListSyncReceipts` och `ShoppingListSyncItemMappings`.
+- Återsända `OpId` med identisk kanonisk SHA-256-nyttolast returnerar `duplicate` med `OriginalOutcome`; återanvänt `OpId` med avvikande innehåll avvisas med `conflict_op_id_reused`; sekvensluckor avvisas med `conflict_sequence_gap`.
+- Sekvensriktiga operationer (inklusive `conflict_deleted`, `conflict_missing_mapping`, `conflict_merged_item`, `conflict_quantity_changed` och `rejected_invalid`) konsumerar `Seq` och sparar kvittens så att klientens utlåda aldrig blockeras permanent.
+- `ExpectedState` är obligatorisk för `set_checked(TargetServerItemId, DesiredChecked = true)` för att skydda mot ändrad mängd/enhet (`conflict_quantity_changed`).
+- `CheckedOrder` (`long?`) tilldelas monotont under `WriteLock` enbart vid `false -> true` och speglas identiskt i `shopping-sync-model.js` så `Klart` visar senast avbockade vara överst utan synk-hopp.
+- **Säkerhetsgräns (`ApiSecurityHelpers` + Rate Limiting):** `POST /api/v1/shopping-list/sync/operations` blockerar `Sec-Fetch-Site: cross-site` och avvikande `Origin` (`403 Forbidden`, inklusive portkontroll bakom Caddy), sätter `Cache-Control: no-store` och begränsas med fast-fönster-rate-limiter (`shopping-sync`: `60` anrop / `10 s` per IP, `429`).
+
+### Beständig idempotens, nätverksfel och avvisade operationer (Att göra & Kalender)
+- **SQLite-kvittenser (`OfflineMutationReceipts`):** `TodoService.AddItemAsync` (`Module = "todo"`, `ClientOperationId`) och `CalendarService.CreateEventAsync` (`Module = "calendar"`, `X-Idempotency-Key`) sparar kvittens i samma atomära SQLite-transaktion som posten och rensas transaktionellt vid ersättande ZIP-återställning (`replaceExisting: true`). Tabellen har inga främmande nycklar för säker bakåtkompatibilitet.
+- **Nätverksfel vs HTTP-fel i `todo-wasm-bridge.js`:** Vid nätverks-/anslutningsfel (icke-HTTP `fetch`-fel eller `offline`-händelse) sätts `serverReachable = false` och `lastError = null` med synlighetsstyrd återhämtningsprobe, så att global offline-status hanteras enhetligt i `ConnectivityService` utan vilseledande modulspecifika feltexter. Vid faktiska HTTP-svar (`429` eller övriga HTTP-fel) behålls `serverReachable = true` och `lastError` visas separat.
+- **Icke-blockerande felåterhämtning:** Avvisade `4xx`/`409`-operationer (utom `429`) flyttas till `conflictReviews` (Att göra) respektive `calendar_rejected_single_events` (Kalender) med bevarad nyttolast så att efterföljande operationer i kön fortsätter synkroniseras, och presenteras med `"Försök igen"` och `"OK, stäng"`. `todo-wasm-bridge.js` hanterar dessutom samtidiga `syncNow`-anrop sekventiellt via återkörningsflagga.
+
+### Appövergripande säkerhetsinvariant för offline-lagring och rollback
+- **Ingen härledd radering:** Förlust, radering eller webbläsarens rensning (*eviction*) av lokal IndexedDB-data får **aldrig** tolkas som en begäran om radering på servern; saknad lokal data utlöser alltid ny snapshot-hämtning.
+- **Teknisk rollback-signal (`.rotate-sync-epoch`):** `DatasetId`, `SyncEpoch` och `ServerRevision` bevaras över normala omstarter, kod-only-rollbacks och portabla ZIP-återställningar. Vid full volym-/databasåterställning skapar `scripts/rollback.ps1 -RestoreData` `/target/.rotate-sync-epoch` (ägd av `app:app`) före containerstart; `DbInitializer` roterar `SyncEpoch` och tar bort signalen först efter lyckad persistens (vid `identity_mismatch` svarar servern `HTTP 409 Conflict` så klienten kan bevara lokala ändringar).
 
 ---
 
-## 9. Familjemedlemmar och Kalenderdeltagare
+## 10. Familjemedlemmar och Kalenderdeltagare
 
-- **Aktiva och arkiverade medlemmar (`FamilyMemberService`)**: Unika namn (normaliserad skiftlägesokänslig kontroll), sortering (`SortOrder`) och mjuk arkivering (`IsActive = false`).
-- **Visuell identitet och färgtilldelning (`FAM-COLOR-1`, `FamilyMemberColorPalette`)**:
-  - **Persistens & migrering**: Stabil `ColorKey` (`MaxLength = 32`, standard `"sage"`) lagras direkt på `FamilyMember`. EF Core-migreringen `AddFamilyMemberColorKey` tilldelar befintliga rader deterministiska distinkta färger sorterade på `Id ASC` i SQLite utan omberäkning vid appstart.
-  - **Central palett & validering**: `FamilyMemberColorPalette` i `Phew.Core.Models` definierar de `12` godkända semantiska färgnycklarna (utan `copper`), validerar/normaliserar inkommande nycklar i `FamilyMemberService` och tilldelar nya medlemmar första oanvända aktiva färg med deterministisk återanvändning när alla `12` är upptagna. Manuella dubbletter tillåts; namnbyte och aktivering/inaktivering bevarar `ColorKey`.
-  - **Atomär uppdatering & samtidighet (`FAM-COLOR-1.1`, `UpdateAsync`)**: `FamilyMemberService.UpdateAsync` validerar både namn och `ColorKey` före låsning och sparar båda i en enda `SaveChangesAsync`-operation inom `WriteLock`, med no-op-kortslutning vid oförändrade värden och en sammanhållen notifiering. När ursprungsvärden anges tillämpas fältnivåns optimistiska samtidighetskontroll: externt ändrade fält som den lokala användaren inte rört bevaras, medan överlappande ändringar på samma fält avvisas med `FamilyMemberConcurrencyException` utan partiell sparning.
-  - **Utkast & synk**: `SettingsPage` håller namn- och färgändringar i ett lokalt utkast (`MemberEditDraft`) med `data-phew-unsaved` / `data-phew-pending`, skyddar osparade ändringar vid radbyte/stängning och bevarar aktivt utkast vid extern `FamilyMemberNotifier`-uppdatering. Den delade komponenten `FamilyMemberLabel` löser upp färger centralt utan databasanrop och används i `SettingsPage` och `RecipeRatingModal` (`FamilyMemberRatingRowDto.ColorKey`).
-  - **Backup-kompatibilitet**: `ZipBackupService` exporterar och återställer `ColorKey` additivt i `BackupFamilyMemberDto` (utan ändring av `formatVersion: 1`), bevarar giltiga explicita färger, reserverar dem före deterministisk tilldelning för äldre poster utan färg och sanerar okända/CSS-liknande nycklar säkert.
-- **Permanent radering (`DeleteAsync`)**: Tillåter permanent radering av både aktiva och arkiverade medlemmar. Raderar explicit kopplade `CalendarEventParticipants`, `CalendarEventExceptionParticipants` och `RecipeRatings` via `ExecuteDeleteAsync` inom en databastransaktion utan att radera själva kalenderhändelserna eller recepten. I `AppDbContext` har dessa främmande nycklar även `DeleteBehavior.Cascade`.
-- **Kalenderdeltagare & Arv (`CalendarRecurrenceExpander`, `CalendarService`)**:
-  - Händelser utan tilldelade deltagare (`ParticipantMemberIds` och `FamilyMembers` tomma) räknas som gemensamma familjehändelser (*Gemensam*).
-  - Enskilda undantag (`CalendarEventException`) ärver seriens deltagare om `OverrideParticipants == false`, eller överstyr dem (inklusive explicit tom deltagarlista) om `OverrideParticipants == true`.
-  - **Legacy-CSV & `CAL-3` / `CAL-3.1`**: Äldre händelser som saknar rader i `CalendarEventParticipants` men har `FamilyMembersCsv`/`OverrideFamilyMembersCsv` klassificeras inte som gemensamma händelser av `CalendarMemberFilter`; `CalendarEventFormModal` visar en upplysning och bevarar okopplade CSV-namn tills användaren aktivt väljer relationella deltagare eller klickar på `"rensa"`.
-  - **Backup/Restore (`ZipBackupService`)**: Exporterar och återställer både `ParticipantNames` (validerade mot återställda `FamilyMembers` med fel vid okänt namn) och `FamilyMembersCsv` / `OverrideFamilyMembersCsv`.
-
----
-
-## 10. Kalenderåterkomst och Undantag
-
-`CalendarRecurrenceExpander` expanderar serier för `None`, `Daily`, `Weekly` (med `RecurrenceDaysOfWeekMask`), `Monthly` och `Yearly` med `RecurrenceInterval` (1–99) och valfritt `RecurrenceEndDate`. Enskilda ändringar eller borttagningar lagras i `CalendarEventExceptions` med unik nyckel `(CalendarEventId, OccurrenceDate)` (`IsCancelled`, ändrad tid/datum, plats, anteckningar eller deltagaröverstyrning).
+- **Aktiva och arkiverade medlemmar (`FamilyMemberService`)**: Skiftlägesokänslig namnunika kontroller, `SortOrder`, mjuk arkivering (`IsActive = false`) och permanent radering (`DeleteAsync` som rensar kopplade `CalendarEventParticipants`, `CalendarEventExceptionParticipants` och `RecipeRatings` transaktionellt utan att radera händelser eller recept).
+- **Visuell identitet (`FAM-COLOR-1` / `1.1`, `FamilyMemberColorPalette`)**: `12` centraliserade semantiska färgnycklar (`ColorKey`, standard `"sage"`), automatisk tilldelning av första oanvända aktiva färg, atomär `UpdateAsync` (namn + `ColorKey`) med fältnivåns optimistiska samtidighetskontroll (`FamilyMemberConcurrencyException`) och `FamilyMemberLabel` i `SettingsPage.razor` + `RecipeRatingModal.razor`.
+- **Kalenderdeltagare & Arv (`CalendarRecurrenceExpander`, `CalendarService`)**: Händelser utan tilldelade deltagare räknas som *Gemensam*. Undantag ärver seriens deltagare om `OverrideParticipants == false`. Äldre händelser med enbart legacy-CSV (`FamilyMembersCsv`) klassificeras inte som gemensamma utan bevaras för explicit redigering.
 
 ---
 
 ## 11. Delade Att göra-listor
 
-`TodoService` hanterar flera `TodoList`-poster (inklusive arkivering och ordning) och `TodoItem`-poster med trådsäkert skrivlås (`SemaphoreSlim`) och realtidssynk via `TodoNotifier`.
-
-- **Unika listnamn och arkiverade namnbyten (`TODO-AUD-11`, `TODO-1B.2B.2`)**: `TodoService` tillämpar skiftlägesokänslig unikhet med trimmad vitrymd och fullt stöd för svenska tecken (`Å`, `Ä`, `Ö`) över både aktiva och arkiverade listor (`AreListNamesEquivalent`, `StringComparison.OrdinalIgnoreCase`). En arkiverad lista reserverar fortsatt sitt namn; vid konflikt i `TodoPage.razor` erbjuds en direkt åtgärd (`"Visa arkiverad lista"`) utan automatisk återställning. Arkiverade listor får byta namn utan att återställas så att äldre dubbletter kan lösas icke-destruktivt, medan uppgifter och ordning i arkiverade listor förblir skrivskyddade. Renodlat skiftlägesbyte på samma lista tillåts och dubblettitlar på uppgifter är fortsatt medvetet tillåtna vid manuell inmatning.
-- **Tillståndsavstämning och utkastisolering (`TODO-AUD-03`, `TODO-AUD-04`)**: `TodoPage.razor` använder en gemensam `ReconcileState`-mekanism för både lokala åtgärder och externa `TodoNotifier`-uppdateringar samt sekvensvakt i `ReloadAsync`. Osparade snabbinmatningsutkast (*quick-add*) lagras per lista i komponentminnet (`Dictionary<int, string>` nycklat på `TodoList.Id`) utan extra servertrafik eller `localStorage` och rensas när en lista arkiveras, raderas eller komponenten disponeras.
-- **Samtidighetsskydd och no-op-konsistens (`TODO-AUD-10`, `TODO-AUD-14`)**: `TodoService.UpdateItemAsync` och `RenameListAsync` verifierar förväntade ursprungsvärden inuti skrivlåset för att förhindra tysta *Last-Write-Wins*-överskrivningar mellan sessioner utan att påverkas av orelaterade avbockningar. Vid konflikt behålls användarens utkast i UI med möjlighet att läsa in senaste versionen. Oförändrade namnbyten, uppgiftsredigeringar, arkiveringar/återställningar, färdigmarkeringar och gränsflyttar kortsluts utan onödiga databasskrivningar, `UpdatedAt`-ändringar eller `TodoNotifier`-inkrement.
-- **Säkra destruktiva åtgärder & backup-validering (`TODO-AUD-12`, `TODO-AUD-13`, `TODO-AUD-14`, `TODO-1B.2B.2`)**: Enskild uppgiftsradering returnerar en oföränderlig `DeletedTodoItemSnapshot` (bunden till `TodoNotifier.RestoreGeneration` och per-lista arkiveringsepoken `TodoNotifier.GetListArchiveEpoch`) med tjänstenivåns engångsförbrukning som markeras först efter lyckad `SaveChangesAsync` inuti `TodoService.WriteLock`. Arkivering av en lista inkrementerar listans begränsade arkiveringsepok (`MaxTrackedArchiveEpochs = 1024`), vilket ogiltigförklarar äldre `"Ångra"`-snapshots för den listan även efter efterföljande återställning utan att påverka andra listor. Samtliga ID-baserade `TodoService`-mutationer stöder atomär `expectedRestoreGeneration`-kontroll inuti `WriteLock`. `"Rensa klara"` kräver uttrycklig bekräftelse (`ConfirmDialog`) och raderar endast de bekräftade uppgifts-ID:n som fortfarande är avklarade vid exekvering. `ZipBackupService.RestoreFromArchiveAsync` koordinerar med `TodoService`s skrivlås, validerar domängränser (blanka namn/titlar och maxlängder) samtidigt som befintliga legacy-dubbletter av listnamn bevaras för rundturkompatibilitet, normaliserar `SortOrder` deterministiskt, begår transaktionen före notifiering och publicerar `TodoNotifier.NotifyRestored()` med per-prenumerant- och per-domän-isolering innan `WriteLock` släpps.
-
-- **Webbläsarlokal listpreferens (`TODO-AUD-02`)**: Senast valda aktiva lista lagras enhetslokalt i `localStorage['phew.todo.selectedListId']` via `phew.getTodoSelectedListId` och `phew.setTodoSelectedListId` (`cooking-helper.js`) utan databaskolumner eller serverlagring. `TodoPage.razor` initierar persistensen först efter interaktiv rendering och slutförd listladdning (`OnAfterRenderAsync`) utan att skriva över lagrat värde med initialt reservval före läsning. En generationsräknare (`_selectionMutationVersion`) förhindrar att ett inaktuellt lagrat ID skriver över en användarvald lista under asynkron initiering. Lagrat ID valideras mot aktuella aktiva listor (arkiverade/raderade/ogiltiga faller tillbaka till första aktiva lista), arkivvisning skriver aldrig över aktiv listpreferens, och listomordning, vanliga externa notiser samt backup-återställning (`RestoreGeneration`) stämmer av valet säkert.
-- **PWA-omladdningsskydd, händelsestyrd förgrundsavstämning och livscykel (`TODO-AUD-05`, `TODO-AUD-06`, `TODO-AUD-09`)**: `TodoPage.razor` deltar i `PWA-RECONNECT-1` med `data-phew-unsaved` (inklusive dolda per-lista-utkast i `quickAddDraftsByListId`, uppgiftsredigering, listskapande och listnamnbyte), `data-phew-dirty-on-input="todo"` (skyddar klientsidesinmatning innan servern hunnit rendera, och rensas via `phew.clearReconnectDirty` / `phew:clear-dirty` när tillståndet är rent) samt `data-phew-pending` vid pågående mutationer (`isBusy`). Vid återkomst till förgrunden eller återanslutning lyssnar `phew.registerTodoSyncListeners` på `visibilitychange`, `pageshow`, `online` och `components-reconnect-state-changed` (`hide`) och anropar `OnClientResumedAsync()`, som bara laddar om vid ändrad `TodoService.CurrentVersion` eller `CurrentRestoreGeneration` med `_isResumeReloadInFlight`-spärr mot överlappande omladdningar och bevarade utkast. `TodoPage` implementerar `IAsyncDisposable`, registrerar/avregistrerar `phew.registerRowMenuHost` (dokument-`Escape` med fokusåterställning) och `phew.registerTodoSyncListeners`, samt avslutar `TodoService.OnChanged` i `DisposeAsync`.
+- **`TodoService` (`SemaphoreSlim` skrivlås + `TodoNotifier`)**:
+  - Skiftlägesokänslig listnamnsunikhet över både aktiva och arkiverade listor med stöd för `Å`, `Ä`, `Ö`. Arkiverade listor får byta namn utan att återställas, medan uppgifter i arkiverade listor förblir skrivskyddade.
+  - Optimistiskt samtidighetsskydd i `UpdateItemAsync` och `RenameListAsync` samt no-op-kortslutning vid oförändrade värden.
+  - Engångs-`"Ångra"` vid enskild uppgiftsradering (`DeletedTodoItemSnapshot`, bunden till `RestoreGeneration` och per-lista `ArchiveEpoch` med `MaxTrackedArchiveEpochs = 1024`), samt explicit bekräftelse för `"Rensa klara"`.
+  - Webbläsarlokalt aktivt listval i `localStorage['phew.todo.selectedListId']` och per-lista snabbinmatningsutkast i komponentminnet.
 
 ---
 
-## 12. Realtidssynkronisering och Notifier-arkitektur
+## 12. Realtidssynkronisering (Notifiers + SSE)
 
-Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`) håller prenumeranter i minnet skyddade av `lock`. Vid sändning tas en ögonblicksbild av prenumeranterna, eventuella `ObjectDisposedException` från avslutade kretsar fångas, och anropande Razor-komponenter (t.ex. `ShoppingPlaceholder`, `CalendarPage`, `TodoPage`, `Home`, `SettingsPage`, `RecipeListPage`, `RecipeDetail`, `WeeklyMenuPage`, `RecipeRatingModal`) laddar om data via `InvokeAsync` och avregistrerar sig alltid i `Dispose` / `DisposeAsync`.
+Fem singleton-notifiers i `Phew.Core` (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifier`, `FamilyMemberNotifier`, `RecipeRatingNotifier`) håller prenumeranter skyddade av `lock` med per-prenumerant-undantagsisolering.
+
+`Phew.Web` exponerar den tillståndslösa SSE-strömmen `GET /api/v1/events/stream` (`Program.cs`, begränsad `Channel` med `25 s` keepalive), som sänder `connected`-snapshot och `changed`-händelser (`{ module, version }`) till `RealtimeEventService` och `wasm-realtime.js` i `Phew.Client` (ersatte tidigare SignalR-kretsar).
 
 ---
 
 ## 13. Notifikationer och Web Push
 
-- **VAPID & Kryptering**: `VapidKeyProvider` genererar/laddar P-256 ECDSA-nycklar i `{DataPath}/keys/vapid.json`. `WebPushClient` implementerar **RFC 8291** (`aes128gcm` ECDH P-256 + HKDF-SHA256 + AES-128-GCM) och **RFC 8292** (`vapid` ES256 JWT) direkt med .NET:s inbyggda kryptografi.
-- **Validering & Leverans**: `PushEndpointValidator` kräver HTTPS, godkänd push-leverantör (FCM, Mozilla, Apple, WNS) och publik IP. `CalendarReminderBackgroundService` kör `CalendarReminderScheduler.RunOnceAsync` var 30:e sekund med 2-minuters lease (`CalendarReminderDeliveries`), avaktiverar prenumerationer vid HTTP 404/410 och undertrycker utskick för händelser som inte ändrats efter `CalendarReminderSystemState.LastContentRestoredAtUtc` (förhindrar notisstorm efter backup-återställning).
+- **VAPID & Kryptering**: `VapidKeyProvider` lagrar P-256 ECDSA-nycklar i `{DataPath}/keys/vapid.json`. `WebPushClient` implementerar **RFC 8291** (`aes128gcm`) och **RFC 8292** (`vapid` ES256 JWT) med .NET:s inbyggda kryptografi.
+- **Validering & Leverans**: `PushEndpointValidator` kräver HTTPS, godkänd push-leverantör (FCM, Mozilla, Apple, WNS) och publik IP. `CalendarReminderBackgroundService` kör `CalendarReminderScheduler.RunOnceAsync` var 30:e sekund med 2-minuters lease (`CalendarReminderDeliveries`), avaktiverar prenumerationer vid HTTP 404/410 och undertrycker utskick före `CalendarReminderSystemState.LastContentRestoredAtUtc`.
 
 ---
 
-## 14. Blazor WebAssembly-livscykel och Lokal Datumhantering
+## 14. Blazor WebAssembly-livscykel, Tema och Lokal Datumhantering
 
-`wwwroot/app.html` startar `Phew.Client` (`WasmApp.razor`) med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`) samt delat `MainLayout`, `NavMenu` (`ROUTING-1` engelsk `kebab-case` med svenska etiketter och bakåtkompatibla svenska ruttalias), `ConnectivityService` och `RealtimeEventService` (`/api/v1/events/stream`).
-
-- **Sanningskälla & tidszonssemantik (`SwedishLocalDateProvider`)**: `GetLocalToday()` beräknas alltid dynamiskt från `TimeProvider.GetUtcNow()`. När webbläsaren rapporterar lokal dag och IANA-tidszon (`Intl.DateTimeFormat().resolvedOptions().timeZone`) används klientens tidszon för exakt beräkning över midnatt, DST-övergångar, månad-/årsskiften och ISO-veckoskiften.
-- **Händelsestyrt midnattsomslag & förgrundsavstämning (`local-date.js`, `LocalDateSyncService`, `MainLayout.razor`)**: `MainLayout` initierar `phewLocalDate.init` en gång per session med engångstimer till nästa lokala midnatt och avstämning vid `visibilitychange`, `pageshow` och `online`.
-
----
-
-## 15. PWA-livscykel, Offline-lagring och Cacheuppdatering
-
-- **Service Worker (`wwwroot/js/pwa.js`, `wwwroot/sw.js`, `Phew.Web.csproj`, `Program.cs`)**: Produktions-worker för PWA-installerbarhet, `push`-/`notificationclick`-hantering, WASM-SPA-navigering (`/app.html`), fingertryckta `_framework/*`- och `_content/*`-resurser (automatiskt från `service-worker-assets.js` vid publicering samt byggtidsberäknad `OfflineShellBuildInfo.AssetManifest`-hash) samt begränsad receptbildscache (`phew-recipe-images-v1`, max `100` bilder). Lämnar `/api/*` helt ocacheade och rör aldrig `phew_offline_v1` IndexedDB vid cachestädning.
-- **Tre kapacitetsnivåer (*Local First, Server Authoritative*)**:
-  - **Tier 1 (Lokal läsning + outbox):** Inköpslista (`shopping-wasm-bridge.js`: `add_item`, `set_checked` med `CheckedOrder` och `ConflictReviews`), Att göra (`todo-wasm-bridge.js`: `add_item` med `ClientOperationId`-idempotens, `set_completed` samt icke-destruktiv `409 Conflict`-hantering med `acceptServerReset()`) och enstaka kalenderhändelser (`CalendarAndMenuClient` med `X-Idempotency-Key`).
-  - **Tier 2 (Offline-lässnapshot + online-skrivning):** Startsida, recept, receptdetaljer, matlagningsläge (Wake Lock), kalender och veckomeny (`tier2-snapshot-store.js`).
-  - **Tier 3 (Online-exklusiva kommandon i samma gränssnitt):** Redigering/radering/omordning/import/backup/kategorier/inställningar/OCR med lugn svensk återkoppling offline.
-- **Konfliktskydd & idempotens:** `POST /api/v1/todo/items` och `POST /api/v1/calendar/events` stöder idempotensnyckel (`ClientOperationId` respektive `X-Idempotency-Key`) så nätverksavbrott under svar inte skapar dubbletter. `409 Conflict` i `todo-wasm-bridge.js` bevarar väntande offline-operationer och visar konfliktbanner i `TodoPage` tills användaren explicit återställer från servern.
+- **`wwwroot/app.html` & `MainLayout.razor`**: Startar `Phew.Client` (`WasmApp.razor`) med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` → `data-theme="light"|"dark"` och `meta[name="theme-color"]`), delat `MainLayout`, `NavMenu`, `ConnectivityService` och `RealtimeEventService`.
+- **Delat anslutningstillstånd, enhetlig offline-banner och beständig `LastSyncedAt` (`ConnectivityService.cs`, `MainLayout.razor`, `wasm-realtime.js`)**:
+  - `ConnectivityService` aggregerar `IsBrowserOnline`, `IsServerReachable` (`IsEffectivelyOnline = IsBrowserOnline && IsServerReachable`), per-modul-synktillstånd (`_moduleStates`: `shopping`, `todo`, `calendar`, m.fl.) för `IsSyncing`, `PendingCount` och `LastSyncError`, samt självrensande `3,5 s` återkopplingsmeddelanden (`"Anslutningen är tillbaka"`, `"Ändringar synkroniserade"`, `"Synkronisering klar"`).
+  - `LastSyncedAt` uppdateras monotont vid faktiska lyckade synk-/snapshot-svar (`RecordSuccessfulSync` / `TryRecordSuccessfulSyncIso` från `ShoppingListPage`, `TodoPage`, `CalendarAndMenuClient`, `RecipeAndHomeClient` och `AdminClient`), persisteras webbläsarlokalt i `localStorage['phew.lastSyncedAt']` via `wasm-realtime.js` (`phewRealtime.getLastSyncedAt` / `setLastSyncedAt`) och återläses i `MainLayout.razor` vid start.
+  - `#wasm-connectivity-banner` i `MainLayout.razor` visar `Offline-läge · Senast synkad YYYY-MM-DD HH:MM [· N väntande]` (eller `Offline-läge`), modulspecifikt `LastSyncError`, pågående synk eller tillfälligt återanslutningsbesked.
+- **Lokal datumhantering (`SwedishLocalDateProvider`, `local-date.js`, `LocalDateSyncService`)**: `GetLocalToday()` beräknas dynamiskt från `TimeProvider.GetUtcNow()` och klientens IANA-tidszon. `MainLayout` initierar `phewLocalDate.init` med engångstimer till nästa lokala midnatt och förgrundsavstämning vid `visibilitychange`, `pageshow` och `online` (utan pollingloopar).
 
 ---
 
-## 16. JavaScript Interop och Återanvändbara Pekgester
+## 15. PWA-livscykel och Service Worker
 
-- **Horisontell svepnavigering (`wwwroot/js/swipe-gesture.js`, `window.phewSwipe`)**:
-  - Används av `CalendarPage.razor` på `.calendar-days-list` via `phewSwipe.attach` och städas upp via `phewSwipe.detach` i `DisposeAsync`.
-  - Registrerar passiva `touchstart`, `touchmove`, `touchend`, `touchcancel` samt en capturing `click`-lyssnare per handtag i `Map`.
-  - Standardparametrar: `minHorizontalPx: 60`, `horizontalToVerticalRatio: 1.5`, `edgeGuardPx: 24`, `clickSuppressMs: 400`.
-  - Blockerar vid frånkopplad krets (`phew-circuit-disconnected` / `#components-reconnect-modal`), öppen modal och exkluderade kontroller (formulärfält, kalenderknappar, filterbar, dialoger). Skickar ett enda `OnSwipeWeekAsync`-anrop per giltigt svep.
-- **Övriga JS-moduler**: `quick-nav.js` (`window.phewQuickNav` för `HOME-NAV-1` klientlokal spårning och rankning), `cooking-helper.js` (Screen Wake Lock, tema-synk, navigeringslåda, kalenderfilter i `localStorage`, drag-och-släpp för inköp/veckomeny/ingredienser), `calendar-push.js` (PushManager-prenumeration) och `recipe-picker.js`.
+- **Service Worker (`wwwroot/sw.js`, `wwwroot/js/pwa.js`, `Program.cs`)**:
+  - Registreras med `updateViaCache: 'none'`, kontrollerar uppdateringar vid start/`visibilitychange`/`online` och laddar om en gång vid `controllerchange` utan att röra IndexedDB.
+  - Cache-namnet `phew-offline-shell-__OFFLINE_CACHE_HASH__` beräknas dynamiskt i `Program.cs` från `OfflineShellBuildInfo.AssetManifest`, `Phew.Client`-assemblyns `ModuleVersionId`, `Phew.Web.staticwebassets.endpoints.json` och `/_framework/blazor.webassembly.js` (serveras med `Cache-Control: no-cache, no-store, must-revalidate`).
+  - Precachear app-skalet samt fingertryckta `_framework/*`- och `_content/*`-filer från `service-worker-assets.js` vid publicering, cachar receptbilder i `phew-recipe-images-v1` (max `100` bilder) och lämnar `/api/*` helt ocacheade.
 
 ---
 
-## 16b. Adaptiva Snabbval och Minimalistisk Startsida (`HOME-NAV-1` & `HOME-UX-2`)
+## 16. JavaScript Interop och Adaptiva Snabbval
 
-- **Integritet & lagring (`localStorage['phew.home.quickNavigation']`)**:
-  - Lagrar enbart `version: 1`, `scores` (`{ score, updatedAt }` per tillåtet destinations-ID), `displayedOrder` (4 unika ID:n) och `hasEstablishedRanking` (boolean).
-  - Inga URL:er, frågesträngar, receptnamn/ID:n, kalenderdata, familjemedlemmar, databasmigreringar, cookies eller extern telemetri. Saknad, ogiltig eller blockerad `localStorage` faller säkert tillbaka till standardordningen.
-- **Navigationsspårning (`wwwroot/js/quick-nav.js`)**:
-  - Initieras en gång per krets i `MainLayout.razor` (`phewQuickNav.init()`) och städas upp i `DisposeAsync` (`phewQuickNav.dispose()`).
-  - Lyssnar lokalt i webbläsaren på `history.pushState`, `history.replaceState` och `popstate` utan extra serveranrop eller timers.
-  - **Tillåtna destinationer & gruppering**: `shopping-list` (`/inkopslista`), `calendar` (`/kalender`), `weekly-menu` (`/veckomeny`), `todo` (`/att-gora`), `recipes` (`/recept` och `/recept/{id}`), `favorites` (`/favoriter`), `categories` (`/kategorier`).
-  - **Exkluderade rutter**: `/` (återställer grupp så att retur till Hem följt av nytt besök räknas), `/installningar`, `/backup`, `/importera`, `/recept/ny`, `/recept/{id}/redigera` och `/recept/{id}/laga` (bevarar `recipes`-gruppen så att matlagningsläge inte blåser upp poängen vid retur). Omladdningar, omritningar, SignalR-återanslutningar och enbart query/hash-ändringar räknas aldrig.
-- **Poängmodell & rankning (`evaluateRanking`)**:
-  - **Exponentiell avklingning**: `effectiveScore = storedScore * 0.5^(elapsedDays / 14)` (`HALF_LIFE_DAYS = 14`, lat beräkning utan timers, skydd mot bakåtställd klocka/framtida tidsstämplar).
-  - **Inaktivitetströskel (`INACTIVITY_THRESHOLD = 0.1`)**: Destinationer med `effectiveScore < 0.1` är inaktiva och förlorar all historisk rankningsfördel. Om alla är inaktiva återställs `DEFAULT_ORDER` och kallstartsskyddet (`hasEstablishedRanking = false`).
-  - **Kallstartsskydd (`COLD_START_ADMISSION_THRESHOLD = 2.0`)**: I en ny eller återställd webbläsare kräver icke-standarddestinationer minst `2.0` effektiv poäng för att ersätta en standardgenväg.
-  - **Relativ hysteres (`RELATIVE_HYSTERESIS_FACTOR = 1.20`)**: Mellan aktiva destinationer krävs `challengerScore > incumbentScore * 1.20` (20% relativ fördel) för att byta plats. Den tidigare fasta absoluta tröskeln (`>= 2` poäng) avvisades eftersom den lät gamla destinationer med nästan noll kvarvarande poäng behålla topplaceringar efter lång inaktivitet (t.ex. 140 dagar).
-  - **Determinism & stabilitet**: `QuickNavigationSection.razor` anropar `phewQuickNav.getShortcuts()` exakt en gång per besök på Hem (`OnAfterRenderAsync(firstRender: true)`) och ändrar aldrig ordningen under pågående besök.
-- **Datahämtning på Hem (`HOME-UX-2`)**:
-  - `Home.razor` använder `WeeklyMenuService.GetTodaysPlannedMealAsync(currentLocalToday)` som enbart hämtar innevarande veckas meny utan morgondagslogik. `GetHomeMealPlanAsync` bevaras i `WeeklyMenuService` för bakåtkompatibilitet i tjänstetester.
+- **Horisontell svepnavigering (`swipe-gesture.js`, `window.phewSwipe`)**: Passiva touch-lyssnare på `.calendar-days-list` (`minHorizontalPx: 60`, `ratio: 1.5`, `edgeGuardPx: 24`, `clickSuppressMs: 400`) med städning i `DisposeAsync`.
+- **Adaptiva snabbval (`quick-nav.js`, `window.phewQuickNav`, `HOME-NAV-1`)**: Lagrar enbart `scores`, `displayedOrder` och `hasEstablishedRanking` i `localStorage['phew.home.quickNavigation']` (inga personuppgifter/URL:er). Använder 14-dagars exponentiell halveringstid, `INACTIVITY_THRESHOLD = 0.1`, kallstartsskydd (`>= 2.0`) och `1.20x` relativ hysteres.
+- **Övriga moduler**: `cooking-helper.js` (Wake Lock, tema, drawer, kalenderfilter i `localStorage`, touch/desktop drag-och-släpp för inköp/veckomeny/ingredienser), `calendar-push.js` och `recipe-picker.js`.
 
 ---
 
 ## 17. Autentisering, Auktorisering och Nätverkstillit
 
-- **Ingen inbyggd användarautentisering**: Applikationen har inga användarkonton, inga inloggningsformulär och ingen token-/nyckelvalidering på HTTP- eller SignalR-anrop.
-- **Nätverkskrav**: Utformad enbart för ett betrott lokalt hemnätverk (LAN/VLAN) eller bakom en autentiserande omvänd proxy. **LAN-isolering är inte detsamma som applikationsautentisering** — alla klienter som når porten har full läs- och skrivrättighet, inklusive `GET /api/backup/export` och `POST /api/voice/shopping-list/add`.
-- **Reverse proxy & HTTPS**: `Program.cs` konfigurerar **inte** `UseForwardedHeaders`. `Security:EnableHttpsRedirection` är `false` i `docker-compose.yml` (TLS termineras i förekommande fall i extern omvänd proxy). `UseAntiforgery()` skyddar Blazor-komponenter och formulär.
+- **Ingen inbyggd användarautentisering**: Applikationen har inga användarkonton eller tokens på HTTP/SSE.
+- **Nätverkskrav**: Avsedd enbart för betrott LAN/VLAN eller bakom autentiserande omvänd proxy. Alla klienter som når porten har full läs-/skrivrättighet, inklusive `GET /api/backup/export` och `POST /api/voice/shopping-list/add`.
+- **Reverse proxy & HTTPS**: `Program.cs` konfigurerar inte `UseForwardedHeaders`; `Security:EnableHttpsRedirection` är `false` i `docker-compose.yml`.
 
 ---
 
 ## 18. Säkerhetskopiering och Återställning
 
 PHEW! skiljer mellan två typer av säkerhetskopior:
-1. **Portabel applikationsnivå-ZIP (`ZipBackupService`)**: Avsedd för långlivad familjedata (recept, ingredienser, kategorier, receptbetyg, bilder, veckomenyer exklusive inköpsbidrag, att göra-listor, familjemedlemmar och familjekalender). **Inköpslistan och `WeeklyMenuShoppingContributions` exkluderas** från nya exporter (`shoppingListItemCount: 0`, tomma arrayer) och **bevaras oförändrade vid återställning**; äldre ZIP-arkiv med inköpsposter eller bidrag accepteras men dessa fält ignoreras. Framtida offline-synkroniseringsmetadata ska hållas utanför det portabla ZIP-kontraktet.
-2. **Teknisk databas- och volymbackup (`scripts/deploy.ps1`, `scripts/rollback.ps1`)**: Fullständig katastrofåterställning av hela `/app/data` inklusive `phew.db` med inköpslistor och operativ metadata. Lämnas oförändrad av `BACKUP-2B`.
-
-`ZipBackupService` exporterar ett `.zip`-arkiv (strömmas via `MemoryStream` från `GET /api/backup/export` eller `/backup`) med:
-- `manifest.json`: `formatVersion: 1`, `application: "Phew"`, `exportedAtUtc` samt antal poster (`shoppingListItemCount: 0`; `RecipeRatings` exporteras och återställs i `data.json` utan separat räknare).
-- `data.json`: JSON-representation av långlivad familjedata (med tomma `shoppingListItems` och `shoppingContributions`).
-- `images/recipes/*`: Alla refererade receptbilder.
-
-Vid återställning kontrolleras Zip-Bomb-gränser (`MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`) och Zip-Slip (`Path.GetFullPath`). Datan packas upp i temporär katalog (`phew_stage_{guid}`), referenser förvalideras, befintliga bilder skuggas till `phew_shadow_{guid}` och databasen uppdateras inom en atomär SQLite-transaktion med full rollback vid fel.
-
-Integritets- och samtidighetsgarantier vid ZIP-återställning (`BACKUP-2B`):
-- **Deterministisk låsordning:** `ZipBackupService.RestoreFromArchiveAsync` förvärvar skrivlås i den strikta globala ordningen `TodoService.WriteLock -> ShoppingListService.WriteLock` och släpper alltid båda i `finally` vid framgång, fel och avbrott.
-- **Transaktionell frikoppling av `RecipeId`:** Före receptradering i ersättningsläge (`replaceExisting: true`) nollställer `ExecuteUpdateAsync` `ShoppingListItems.RecipeId` inom samma transaktion så att bevarade inköpsvaror aldrig kan peka på ett nytt recept som återanvänder samma databas-ID. I icke-ersättningsläge (`replaceExisting: false`) bevaras giltiga `RecipeId`-kopplingar och befintliga veckomenyers operativa bidrag.
-- **Veckomenybidrag (Alternativ A):** Ersatta veckomenyer raderar sina gamla `WeeklyMenuShoppingContributions` och återställda veckomenyer startar utan historisk bidragsstatus; efterföljande inköpsförhandsgranskning utvärderar den faktiska aktuella inköpslistan via befintlig överlappningsanalys utan att rekonstruera bidragshistorik.
-- **Generationsskydd & notifieringar:** Efter `CommitAsync` men innan låsen släpps stegar `TodoNotifier.RecordRestoredState()` upp `RestoreGeneration` och `ShoppingListNotifier.IncrementSourceRestoreGeneration()` upp `SourceRestoreGeneration` (endast vid ersättningsåterställning). Externa prenumeranter notifieras först efter att skrivlåsen släppts med per-prenumerant-isolering. `ShoppingListNotifier.OrderingVersion` inkrementeras inte och `ClearDeletedItems()` anropas inte, vilket bevarar manuell `"Ångra"`-historik och förhindrar falska sorteringskonflikter. Pre-restore `"Ångra"`-snapshots med `RecipeId` frikopplas automatiskt vid `RestoreDeletedItemAsync` om `SourceRestoreGeneration` ändrats eller saknar auktoritativ raderingsgeneration i notifieraren, och öppna recept-/veckomenyförhandsgranskningar samt `AddRecipeIngredientsAsync` avvisar föråldrade generationsstämplar.
-- **Konsekvens för framtida `OFFLINE-1C`:** Eftersom portabel ZIP-återställning bevarar inköpslistans identiteter kräver den inte blankettogiltigförklaring av vanliga manuella offline-operationer. Teknisk full-databasåterställning kan dock fortfarande rulla tillbaka hela inköpslistan och revisionsnummer (t.ex. från revision 100 tillbaka till 80, vilket en klient på revision 70 inte kan upptäcka via enbart revisionsjämförelse), varför `OFFLINE-1C` måste inkludera en tillförlitlig `SyncEpoch`/identitetsrotation vid teknisk återställning.
+1. **Portabel applikationsnivå-ZIP (`ZipBackupService`):** Exporterar och återställer långlivad familjedata (`manifest.json` med `formatVersion: 1`, `application: "Phew"`, `data.json`, `images/recipes/*`). **Inköpslistan och `WeeklyMenuShoppingContributions` exkluderas** från exporter (`shoppingListItemCount: 0`) och bevaras oförändrade vid återställning.
+   - Zip-Bomb-gränser: `MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`, samt Zip-Slip-kontroll (`Path.GetFullPath`).
+   - Atomär SQLite-transaktion med global låsordning `TodoService.WriteLock -> ShoppingListService.WriteLock`, transaktionell `RecipeId`-frikoppling på bevarade inköpsvaror vid `replaceExisting: true`, rensning av `OfflineMutationReceipts` vid `replaceExisting: true` samt `RestoreGeneration`/`SourceRestoreGeneration`-uppdatering före notifiering.
+2. **Teknisk volymbackup (`scripts/deploy.ps1`, `scripts/rollback.ps1`):** Råkopia av `/app/data` inklusive `phew.db` och operativ synkmetadata.
 
 ---
 
 ## 19. Docker-driftsättning, Persistens och Rollback
 
-- **`Dockerfile`**: Multi-stage (`mcr.microsoft.com/dotnet/sdk:10.0` -> `aspnet:10.0`), kör som icke-root `USER app`, exponerar port `8080`, `VOLUME ["/app/data"]` och `HEALTHCHECK` via `dotnet Phew.Web.dll --healthcheck` (anropar `GET /health` som kör `SELECT 1;`).
-- **`docker-compose.yml`**: Namngiven volym `phew-data:/app/data` (innehåller `phew.db`, `images/recipes/`, `keys/` med DataProtection-nycklar och `vapid.json`), `TZ=Europe/Stockholm`, `Security__EnableHttpsRedirection=false`, `Push__Vapid__Subject` och `stop_grace_period: 15s`.
-- **`scripts/deploy.ps1`**: Kör `dotnet build -c Release` och `dotnet test -c Release` på Windows, packar källkod (`.tar.gz`), för över till Ubuntu (`/opt/phew/builds/<version>/`), bygger ny image medan gammal container kör, stoppar gammal container, skapar rå volymbackup (`volume-<version>.tar.gz` + `.sha256`) och applikationsbackup (`app-<version>.zip`), startar ny version, verifierar `/health` och behåller som standard 10 backuper (`BACKUP_RETENTION_COUNT`) och 5 images (`IMAGE_RETENTION_COUNT`). Kräver `-FirstInstall` vid nyinstallation.
-- **`scripts/rollback.ps1`**: Återställer föregående Docker-image (lämnar `phew-data` orörd som standard). Med `-RestoreData` krävs bekräftelsen `RESTORE` och en extra säkerhetsbackup (`pre-rollback-<timestamp>.tar.gz` + `.sha256`) skapas före volymåterställning.
+- **`Dockerfile`**: Multi-stage (`mcr.microsoft.com/dotnet/sdk:10.0` → `aspnet:10.0` med `tesseract-ocr`, `tesseract-ocr-swe`, `tesseract-ocr-eng`), kör som icke-root `USER app`, port `8080`, `VOLUME ["/app/data"]` och `HEALTHCHECK` via `dotnet Phew.Web.dll --healthcheck` (`/health` → `SELECT 1;`).
+- **`docker-compose.yml`**: Volym `phew-data:/app/data` (`phew.db`, `images/recipes/`, `keys/`), `TZ=Europe/Stockholm`, `Security__EnableHttpsRedirection=false`, `stop_grace_period: 15s`.
+- **`scripts/deploy.ps1` & `scripts/rollback.ps1`**: Se [`README.md`](README.md) för kommandon och flöde.
 
 ---
 
-## 20. Automatiserad Testning och Verifiering
+## 20. Automatiserad Testning
 
-Testprojektet `tests/Phew.Tests` omfattar **79 C#-testfiler** och **4 Node.js-testfiler**:
-
+Testprojektet `tests/Phew.Tests` innehåller **52 C#-testfiler** och **8 Node.js-testfiler**:
 - **Domänenhetstester (`Core/`)**: `SwedishIngredientParser`, `VoiceShoppingListParser`, `ServingCalculator`, `ShoppingListAggregator`, `WeeklyMenuGenerator`, `CalendarRecurrenceExpander`, `CalendarMemberFilter`, `SwedishLocalDateProvider`, m.fl.
-- **Integrationstester (`Infrastructure/`, `Integration/`)**: Riktig SQLite i minnet/temp, `ZipBackupService`-transaktioner och Zip-Slip/Zip-Bomb, SSRF-blockering, Web Push-kryptering och `WebApplicationFactory<Program>`-tester (inklusive `/api/voice/shopping-list/add`, `/health` och `deploy.ps1 -DryRun -SkipTests`).
-- **UI-komponenttester (`Components/`)**: `bUnit`-tester för Blazor-sidor, kalender, inköpsimport, matlagningsläge och återanslutningsbanner.
-- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `reconnect-handler.test.js`, `swipe-gesture.test.js`, `local-date.test.js` och `quick-nav.test.js` körs direkt med `node`.
-
----
-
-## 21. Enhetlig Blazor WebAssembly-arkitektur och Offline-dataintegritet (`ARCH-WASM`)
-
-- **Produktionsarkitektur (`Phew.Client` + `Phew.Web`):** Samtliga vyer körs i ett enhetligt **Blazor WebAssembly SPA-skal (`Phew.Client`, serverat via `wwwroot/app.html`)** med engelska `ROUTING-1`-rutter (och bibehållna svenska alias) mot befintlig ASP.NET Core-server (`Phew.Web` + `Phew.Infrastructure` + SQLite WAL) via `/api/v1/*` Minimal API:er och tillståndslös Server-Sent Events (`/api/v1/events/stream`).
-- **Vägledande princip — *Local First, Server Authoritative*:**
-  - **Tier 1 (Lokal läsning + Outbox-skrivning):** Inköpslista (`shopping-wasm-bridge.js` + `ShoppingListSyncService`), Att göra-listor (`todo-wasm-bridge.js`) och Kalender-snabbtillägg (`CalendarAndMenuClient`) — omedelbar lokal återkoppling från IndexedDB (`phew_offline_v1`) och bakgrundssynk mot serverauktoritativ lagring.
-  - **Tier 2 (Offline-lässnapshot + Online-skrivning):** Recept, Matlagningsläge, Veckomeny och Startsidans sammanfattning via `tier2-snapshot-store.js` och begränsad bildcache (`phew-recipe-images-v1`, max `100` bilder) i `sw.js`.
-  - **Tier 3 (Online-exklusiva serverkommandon):** Webbreceptimport (`SsrfValidator`), kvitto-OCR (`Tesseract`), ZIP-backup/återställning, bilduppladdning, menygenerator och inställningar — körs i samma gränssnitt med lugnt lokalt tillgänglighetsbesked offline.
-- **Beständig omstartssäker idempotens för Att göra & Kalender (`OfflineMutationReceipts`):**
-  - `TodoService.AddItemAsync` (via `ClientOperationId`, `Module = "todo"`) och `CalendarService.CreateEventAsync` (via `X-Idempotency-Key`, `Module = "calendar"`) lagrar sin idempotenskvittens i SQLite-tabellen `OfflineMutationReceipts` (sammansatt primärnyckel `(Module, OperationId)`) inom **samma atomära SQLite-transaktion** som skapandet av `TodoItem` respektive `CalendarEvent`.
-  - Kvittenser överlever serveromstarter, cache-rensning och tvetydiga nätverksavbrott, och rensas transaktionellt i `ZipBackupService.RestoreFromArchiveAsync` vid ersättande återställning (`replaceExisting: true`).
-  - Migreringen `20261206080500_AddOfflineMutationReceipts` är rent additiv utan främmande nycklar eller ändringar i befintliga tabeller, vilket bevarar full bakåtkompatibilitet vid rollback till föregående Blazor Server-version (`HEAD`).
-- **Beständig, icke-blockerande hantering av avvisade offline-operationer:**
-  - **Att göra (`todo-wasm-bridge.js` + `TodoPage.razor`):** Avvisade `4xx`/`409`-operationer (utom `429`) kastas aldrig tyst. De flyttas atomärt från `pendingOps` till `conflictReviews` i `phew_offline_v1` med bevarad nyttolast (`opType`, `todoListId`, `itemId`, `title`, `notes`, `isCompleted`, `statusCode`, `message`) så att efterföljande orelaterade operationer i kön fortsätter att synkroniseras. Användaren kan välja `"Försök igen"` (återköar med senaste `restoreGeneration`) eller `"OK, stäng"` (rensar granskningsposten).
-  - **Kalender (`CalendarAndMenuClient` + `CalendarPage.razor`):** Avvisade offline-skapade enstaka händelser (`4xx`, ej `429`) sparas beständigt i `calendar_rejected_single_events` (`phewTier2Store`) med full `CalendarEventInput`-nyttolast och felorsak utan att blockera efterföljande köade händelser, och visas i `#calendar-rejected-offline-banner` med `"Försök igen"` och `"OK, stäng"`.
+- **Integrationstester (`Infrastructure/`, `Integration/`, `Backup/`, `Push/`, `Storage/`)**: SQLite-tester, `ZipBackupService`, `SsrfValidator`, Web Push, `OfflineMutationReceipts` samt `WebApplicationFactory<Program>` (`WasmApiEndpointsTests`, `ShoppingListSyncApiTests`, `WebAppIntegrationTests`).
+- **Komponenttester (`Components/`)**: `WasmProductionComponentTests` (rök- och paritetstester för `Phew.Client`) samt kvarvarande validator-/hjälpartester. (Stegvis återuppbyggnad av full funktionell UI-testtäckning spåras under `TECH-DEBT-WASM-UI-TESTS` i [`BACKLOG.md`](BACKLOG.md).)
+- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `local-date.test.js`, `modal-scroll.test.js`, `offline-shopping-prod.test.js`, `quick-nav.test.js`, `shopping-wasm-bridge.test.js`, `swipe-gesture.test.js`, `todo-lifecycle.test.js`, `todo-wasm-bridge.test.js`.

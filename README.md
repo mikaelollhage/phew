@@ -1,218 +1,107 @@
 # PHEW!
 
-**PHEW! — Family life, sorted.** är en modern, komplett och självhostad webbapplikation för hushållets recept, veckomeny, inköpslista, att göra-listor och familjekalender.
+**PHEW! — Family life, sorted.** är en modern, självhostad webbapplikation och PWA för hushållets recept, veckomeny, inköpslista, att göra-listor och familjekalender.
 
-Applikationen är byggd i **C# och .NET 10 LTS** med **Blazor Web App (Interactive Server)**, `IDbContextFactory<AppDbContext>`, **Microsoft Fluent UI Blazor** och en robust **SQLite-databas** hanterad via **Entity Framework Core**.
+Applikationen är byggd i **C# och .NET 10 LTS** med en enhetlig **Blazor WebAssembly-klient (`Phew.Client`)**, **ASP.NET Core Minimal API (`Phew.Web`)**, **Microsoft Fluent UI Blazor** och en **SQLite-databas** hanterad via **Entity Framework Core** och `IDbContextFactory<AppDbContext>`. Offlinedata och väntande mutationer lagras lokalt i webbläsarens **IndexedDB** enligt principen *Local First, Server Authoritative*.
 
-Den är utformad för att köras på en personlig Ubuntu Linux-hemserver (eller valfritt system med Docker), är helt fri från externa abonnemang och kräver **inga betalda API:er eller AI-tjänster**. All receptimport, svensk ingredienstolkning och portionsberäkning sker lokalt, deterministiskt och privat.
+Den är utformad för att köras på en personlig Ubuntu Linux-hemserver via Docker, är helt fri från externa abonnemang och kräver **inga betalda moln-API:er eller externa AI-tjänster**. All receptimport, svensk ingredienstolkning, portionsberäkning och experimentell kvitto-OCR sker lokalt och deterministiskt.
 
 > [!IMPORTANT]
-> **Nätverkskrav och Säkerhet:**
-> Applikationen har medvetet ingen inbyggd användarautentisering och är avsedd att köras uteslutande på ett betrott lokalt hemnätverk (LAN/VLAN) eller skyddas bakom en autentiserande omvänd proxy (såsom Cloudflare Zero Trust, Tailscale eller Authelia). Exponera den inte direkt mot det publika internet!
+> **Nätverkskrav och säkerhet:**
+> Applikationen har medvetet ingen inbyggd användarautentisering och är avsedd att köras uteslutande på ett betrott lokalt hemnätverk (LAN/VLAN) eller skyddas bakom en autentiserande omvänd proxy (t.ex. Cloudflare Zero Trust, Tailscale eller Authelia). Exponera den inte direkt mot det publika internet.
 
 ---
 
-## Egenskaper och Funktioner
+## Funktioner i korthet
 
-- 🍲 **Komplett recepthantering & familjebetyg**: Skapa, visa, redigera, duplicera, betygsätt per familjemedlem (1–5 stjärnor med Bayesiansk dämpning) och radera recept med bild, tider, ingredienser och steg-för-steg-instruktioner.
-- 🔗 **Smart receptimport från webbplatser**: Klistra in en länk från svenska och internationella matsajter (t.ex. ICA, Arla, Köket.se, Tasteline m.fl.). Systemet extraherar Schema.org JSON-LD-data eller tillämpar svenska HTML-heuristiker — alltid med förhandsgranskning före sparning.
-- 🛡️ **Stärkt SSRF-skydd**: Skyddar hemnätverket mot DNS Rebinding (via socket `ConnectCallback`), IPv4-mapped IPv6, RFC 1918-adresser, loopback och molnmetadata. Samma skydd gäller för externa bildnedladdningar och Web Push-endpoints.
-- 📅 **Familjekalender & Web Push**: Återkommande händelser, enskilda undantag, relationella familjemedlemsdeltagare, webbläsarlokal medlemsfiltrering, horisontell svepnavigering på mobil samt Web Push-påminnelser (RFC 8291/8292).
-- 🗓️ **Veckomenyplanering**: Planera middagar för hela veckan med automatisk menygenerator, skafferiminne och integrerad överföring till inköpslistan med bidragsspårning.
-- 🛒 **Delad inköpslista & röst-API**: Realtidssynkroniserad inköpslista med enhetsnormalisering, sammanslagning av kompatibla mått, mängdfri importstandard i förhandsgranskning samt REST-endpoint (`POST /api/voice/shopping-list/add`).
-- ✅ **Delade att göra-listor**: Flera aktiva och arkiverade listor med realtidssynk mellan enheter.
-- 👨‍🍳 **Matlagningsläge (Cooking Mode)**: Fullskärmsvy för mobil/surfplatta med ett steg i taget, utdragbar ingredienspanel, portionsskalning och **Screen Wake Lock**.
-- 🎨 **Ljust, mörkt och systemtema + PWA**: Flimmerfri temahantering, installerbar PWA och resurssnål automatisk återanslutning av SignalR-kretsen.
-- 💾 **Transaktionell säkerhetskopiering**: Exportera hela databasen och receptbilderna till ett portabelt `.zip`-arkiv (`/backup`, `GET /api/backup/export`). Atomär återställning med skydd mot Zip Bomb (500 MB dekomprimerat, max 5 000 filer) och Zip Slip.
+- **Recept & familjebetyg (`/recipes`, `/favorites`, `/categories`, `/import`)**: Skapa, redigera, duplicera, betygsätta per familjemedlem (1–5 stjärnor med Bayesiansk dämpning) och importera recept deterministiskt från webben med SSRF-skydd (`ConnectCallback`-validering mot DNS Rebinding och interna nät).
+- **Matlagningsläge (`/recipes/{id}/cook`)**: Fullskärmsvy med ett steg i taget, portionsskalning och **Screen Wake Lock**.
+- **Veckomeny (`/weekly-menu`)**: Veckoplanering med kategoribaserad menygenerator, skafferiminne och överföring till inköpslistan med bidragsspårning.
+- **Inköpslista & röst-API (`/shopping-list`, `POST /api/voice/shopping-list/add`)**: Offline-kapabel inköpslista (IndexedDB + idempotent batchsynk), enhetsnormalisering, sammanslagning av kompatibla mått och realtidsuppdatering via SSE.
+- **Att göra-listor (`/todo`)**: Flera aktiva och arkiverade listor med offline-tillägg/avbockning, engångs-`"Ångra"` och realtidssynk.
+- **Familjekalender & Web Push (`/calendar`)**: Återkommande serier, enskilda undantag, relationella familjemedlemsdeltagare, medlemsfilter, svepnavigering, offline-snabbtillägg av enstaka händelser samt Web Push-påminnelser (RFC 8291/8292).
+- **Startsida (`/`), inställningar & backup (`/settings`, `/backup`)**: Dagens middag, adaptiva webbläsarlokala snabbval, ljust/mörkt/systemtema, familjemedlemmar med personliga färger och portabel `.zip`-säkerhetskopiering med Zip-Bomb- och Zip-Slip-skydd.
 
 ---
 
-## Teknologistack
+## Teknologistack och lösningsstruktur
 
 | Område | Teknologi |
 | :--- | :--- |
-| **Plattform** | .NET 10 LTS (`net10.0`), C# 13/14 |
-| **Webbramverk** | ASP.NET Core Blazor Web App (Interactive Server) |
-| **Databasarkitektur** | `IDbContextFactory<AppDbContext>` & pragmatiska applikationstjänster |
-| **UI-komponenter** | Microsoft Fluent UI Blazor (`4.13.2`) |
-| **Visuellt tema** | Ljust, mörkt och systemtema med gröna PHEW!-accenter (`#397B4D` / `#8BCB91` / `#174638`) |
-| **Databas** | SQLite med Write-Ahead Logging (WAL) |
-| **ORM & Migreringar** | Entity Framework Core SQLite (`10.0.0`) |
-| **HTML-parsning** | AngleSharp (`1.4.0`) |
-| **JSON & Data** | System.Text.Json |
-| **Bildoptimering** | SixLabors.ImageSharp (`3.1.12`) |
+| **Plattform** | .NET 10 LTS (`net10.0`) |
+| **Klient** | Blazor WebAssembly SPA (`Phew.Client`), Microsoft Fluent UI Blazor (`4.13.2`), Service Worker + IndexedDB |
+| **Server & Realtid** | ASP.NET Core Minimal API (`Phew.Web`), Server-Sent Events (`/api/v1/events/stream`) |
+| **Databas** | SQLite 3 (WAL-läge) + Entity Framework Core (`10.0.0`) via `IDbContextFactory<AppDbContext>` |
+| **Parsning & Media** | `AngleSharp` (`1.4.0`), `SixLabors.ImageSharp` (`3.1.12`), `tesseract-ocr` (`swe`/`eng` i Docker) |
 | **Testning** | xUnit, FluentAssertions, bUnit, `WebApplicationFactory`, Node.js |
-| **Driftsättning** | Docker, Docker Compose, Linux multi-stage container |
+| **Driftsättning** | Docker multi-stage (`sdk:10.0` → `aspnet:10.0`), Docker Compose |
 
----
-
-## Lösningsstruktur
-
-Lösningen är organiserad i en ren, pragmatisk och lättunderhållen projektstruktur:
-
-```
+```text
 phew/
 ├── src/
-│   ├── Phew.Core/           # Domänmodeller, gränssnitt, svensk ingredienstolk, portionsberäkning
-│   ├── Phew.Infrastructure/ # EF Core, SQLite, lokal bildlagring, SSRF-skyddad webbimportör, zip-backup
-│   └── Phew.Web/            # Blazor Interactive Server, sidor, komponenter och anpassat tema
+│   ├── Phew.Core/           # Domänmodeller, gränssnitt, rena algoritmer & 5 singleton-notifiers
+│   ├── Phew.Infrastructure/ # EF Core/SQLite, bildlagring, SSRF-skyddad importör, Web Push, OCR, ZIP-backup
+│   ├── Phew.Client/         # Enhetlig Blazor WebAssembly SPA (sidor, komponenter, HTTP-klienter)
+│   └── Phew.Web/            # ASP.NET Core-värd, Minimal API (/api/v1/*), SSE, wwwroot (SW & offline JS)
 └── tests/
-    └── Phew.Tests/          # xUnit enhets- och integrationstester med riktig SQLite, bUnit och HTML-fixturer
+    └── Phew.Tests/          # xUnit enhets-/integrations-/komponenttester + Node.js-tester (tests/Phew.Tests/js/)
 ```
 
 ---
 
-## Körning och Utveckling
+## Bygga, köra och testa lokalt
 
-### Förutsättningar på Windows (Utvecklingsdator)
+### Förutsättningar
 - [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- Windows PowerShell 5.1 eller PowerShell 7+
-- OpenSSH-klient (`ssh`, `scp`) och inbyggt `tar.exe` (ingår i Windows 10/11)
-- **Ingen Docker Desktop krävs på Windows.** Docker-bygget utförs direkt på Ubuntu-servern.
+- Node.js (för JavaScript-enhetstester)
+- För driftsättning till Ubuntu-server: PowerShell 5.1/7+, OpenSSH (`ssh`, `scp`), `tar.exe` (ingen Docker Desktop krävs på Windows; Docker-bygget sker på Ubuntu-servern).
 
-### Förutsättningar på Ubuntu (Hemserver)
-- Ubuntu Server 24.04 LTS (`x86_64`)
-- Docker Engine och Docker Compose (`docker compose version`)
-- SSH-nyckelautentisering konfigurerad för din användare (som tillhör gruppen `docker`)
-- Målkatalogen `/opt/phew` skapad och ägd av din SSH-användare:
-  ```bash
-  sudo mkdir -p /opt/phew && sudo chown -R $USER:$USER /opt/phew
-  ```
-
-### Kör lokalt med .NET CLI
+### Kör lokalt
 ```bash
-# Klona eller navigera till projektmappen
-cd phew
-
-# Återställ paket och bygg lösningen
-dotnet build
-
-# Kör webbapplikationen
+dotnet build Phew.sln
 dotnet run --project src/Phew.Web
 ```
-Öppna webbläsaren på `http://localhost:5000` (eller den port som terminalen visar).
+Öppna webbläsaren på den URL som terminalen visar (t.ex. `http://localhost:5000`).
 
 ### Köra tester
 ```bash
-# Kör alla .NET enhets-, komponent- och integrationstester
+# .NET enhets-, integrations- och komponenttester
 dotnet test Phew.sln
 
-# Kör JavaScript-enhetstester (kräver Node.js)
-node tests/Phew.Tests/js/reconnect-handler.test.js
+# JavaScript-tester (Node.js)
+node tests/Phew.Tests/js/local-date.test.js
+node tests/Phew.Tests/js/modal-scroll.test.js
+node tests/Phew.Tests/js/offline-shopping-prod.test.js
+node tests/Phew.Tests/js/quick-nav.test.js
+node tests/Phew.Tests/js/shopping-wasm-bridge.test.js
 node tests/Phew.Tests/js/swipe-gesture.test.js
+node tests/Phew.Tests/js/todo-lifecycle.test.js
+node tests/Phew.Tests/js/todo-wasm-bridge.test.js
 ```
 
 ---
 
-## Driftsättning med Docker
+## Driftsättning och Rollback
 
-Driftsättningsflödet är utformat så att utvecklingsdatorn på Windows inte behöver ha Docker installerat:
+Driftsättning sker från Windows till Ubuntu-servern (`/opt/phew`, volym `phew-data` → `/app/data`) via PowerShell-skripten i `scripts/`:
 
-```text
-Windows (.NET build + test + källkodsarkiv) → SCP → Ubuntu (Docker build) → Docker Compose
-```
-
-### 1. Konfiguration (`.deploy.env`)
-Kopiera `.deploy.env.example` till `.deploy.env` i projektets rotkatalog (filen ignoreras av Docker) och kontrollera värdena:
-```ini
-SERVER_HOST=home-server
-SERVER_USER=mikaelollhage
-SERVER_PORT=22
-DEPLOY_PATH=/opt/phew
-APP_PORT=8081
-VOLUME_NAME=phew-data
-BACKUP_RETENTION_COUNT=10
-IMAGE_RETENTION_COUNT=5
-VAPID_SUBJECT=mailto:admin@example.com
-```
-
-### 2. Första installation (`-FirstInstall`) & Migrering från Receptbanken
-Vid allra första installationen på Ubuntu-servern (när varken containern `phew` eller volymen `phew-data` finns ännu) måste växeln `-FirstInstall` anges:
-```powershell
-.\scripts\deploy.ps1 -FirstInstall
-```
-Detta förhindrar att en vanlig uppdatering av misstag skapar en ny, tom datavolym om man skulle råka peka mot fel värd eller volymnamn.
-
-**Viktigt vid migrering från tidigare Receptbanken-installation:**
-- **Ny volym & ZIP-återställning:** PHEW! använder en egen datavolym (`phew-data`) och databas (`phew.db`). Befintlig data importeras efter uppstart via **Säkerhetskopia** (`/backup`) med en `.zip`-backup vars `manifest.json` har `"application": "Phew"`.
-- **Bevarande av gammal installation:** Den tidigare Receptbanken-containern och volymen (`receptbanken-data`) lämnas orörda för manuell rollback.
-- **Portkonflikt:** Om den gamla containern fortfarande lyssnar på port `8080` avbryter `-FirstInstall` med ett tydligt felmeddelande — stoppa den gamla containern separat eller ange en ledig `-AppPort` vid teststart.
-- **PWA & Pushnotiser:** Byte av internt värdnamn (`phew.ollhage.home`) skapar ett nytt webbläsar-origin. Användare behöver installera om PWA-appen och återaktivera kalenderns pushnotiser på sina enheter.
-
-### 3. Vanlig uppdatering
-För alla efterföljande uppdateringar kör du:
-```powershell
-.\scripts\deploy.ps1
-```
-Skriptet utför då i ordning:
-1. Kör `dotnet build -c Release` och `dotnet test -c Release` på Windows.
-2. Paketerar endast nödvändiga källkods- och projektfiler till ett rent `.tar.gz`-arkiv (exkluderar `bin`, `obj`, `.git`, `.env`, databaser, bilder och hemligheter) och verifierar arkivets innehåll.
-3. Överför arkivet och kandidat-Compose-filen via SCP till `/opt/phew/builds/<version>/` på Ubuntu.
-4. Bygger `phew:<version>` på Ubuntu (`docker build --platform linux/amd64`) **medan den befintliga containern fortsätter köras**.
-5. Stoppar den gamla containern kontrollerat, skapar en rå volymbackup av `phew-data`, verifierar SHA-256-kontrollsumman och säkerställer att `phew.db` finns i arkivet.
-6. Promoverar `docker-compose.yml`, uppdaterar `IMAGE_TAG` och startar den nya versionen med `docker compose -p phew up -d --no-build`.
-7. Verifierar containerns hälsostatus (återställer föregående `docker-compose.yml` vid fel) och rensar den temporära byggkatalogen.
-
-Du kan när som helst förhandsgranska flödet och testa arkivskapandet utan att ansluta till servern med:
-```powershell
-.\scripts\deploy.ps1 -DryRun
-```
-
-### 4. Persistent datalagring och Backup
-Den namngivna volymen `phew-data` monteras till `/app/data` och bevarar:
-- `phew.db` (samt WAL/SHM-filer vid drift)
-- `images/recipes/` (uppladdade och importerade receptbilder i WebP-format)
-- `keys/` (ASP.NET Core DataProtection-nycklar samt `vapid.json` för Web Push)
-
-Vid varje uppdatering sparas verifierade backuper i `/opt/phew/backups/` på Ubuntu-servern:
-- `volume-<version>.tar.gz` + `volume-<version>.tar.gz.sha256` (komplett råkopia av `phew-data` efter kontrollerat containerstopp)
-- `app-<version>.zip` (portabel applikationsbackup från `/api/backup/export`)
-De senaste 10 verifierade backup-uppsättningarna behålls automatiskt.
-
-### 5. Återställning / Rollback (`scripts/rollback.ps1`)
-Rollback påverkar **endast** PHEW!-installationen (`phew`, `phew-data`, `/opt/phew`) och rör aldrig eventuella kvarvarande Receptbanken-resurser:
-- **Standardrollback (endast Docker-image, lämnar databas och bilder orörda):**
-  ```powershell
-  .\scripts\rollback.ps1
-  ```
-- **Fullständig återställning av både Docker-image och datavolym från backup:**
-  Kräver uttrycklig bekräftelse (`RESTORE`) och skapar först en extra säkerhetskopia (`pre-rollback-<timestamp>.tar.gz`) av aktuellt datatillstånd:
-  ```powershell
-  .\scripts\rollback.ps1 -RestoreData
-  ```
-
-### 6. Hälsokontroll (Healthcheck)
-- **HTTP-endpoint (`GET /health`):** Verifierar att webbservern svarar och att SQLite-databasen går att ansluta till och läsa (`SELECT 1;`). Returnerar HTTP `200 OK` vid frisk tjänst och `503 Service Unavailable` vid fel.
-- **Container-prob (`--healthcheck`):** `dotnet Phew.Web.dll --healthcheck` anropar `/health` internt och används av Dockers `HEALTHCHECK` utan externa beroenden av `curl` eller `wget`.
-- Om en databasmigrering vid uppstart skulle misslyckas avbryter applikationen omedelbart uppstarten så att en trasig instans aldrig rapporteras som frisk.
-
-### 7. Felsökning
-- **PowerShell ExecutionPolicy på Windows:** Om Windows blockerar körning av `.ps1`-skript, kör antingen `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` eller anropa skriptet med `powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1`.
-- **Kontrollera containerloggar på Ubuntu:**
-  ```bash
-  ssh mikaelollhage@home-server "docker logs --tail 100 phew"
-  ```
-- **Kontrollera hälsostatus och volym på Ubuntu:**
-  ```bash
-  ssh mikaelollhage@home-server "docker ps --filter name=phew && docker volume inspect phew-data"
-  ```
+1. Konfigurera `.deploy.env` utifrån `.deploy.env.example`.
+2. **Första installation:** `.\scripts\deploy.ps1 -FirstInstall`
+3. **Vanlig uppdatering:** `.\scripts\deploy.ps1` (testar på Windows, packar källkod, bygger `phew:<version>` på Ubuntu medan nuvarande container kör, tar verifierad rå volymbackup + app-ZIP, startar ny container och verifierar `GET /health`). Förhandsgranska med `.\scripts\deploy.ps1 -DryRun`.
+4. **Rollback:** `.\scripts\rollback.ps1` (endast Docker-image) eller `.\scripts\rollback.ps1 -RestoreData` (återställer även `phew-data` och markerar `.rotate-sync-epoch`).
 
 ---
 
-## Säkerhet och Integritet
+## Dokumentation och Sanningshierarki
 
-- **SSRF-skydd**: Inbyggd validering förhindrar att receptimportören skickar förfrågningar till interna nätverksadresser (t.ex. din router, NAS eller lokala servrar).
-- **Validerad bilduppladdning**: Filer verifieras via Magic Bytes och sparas med slumpmässiga GUID:er utan att bevara osäkra filnamn.
-- **Skydd mot Zip Slip**: Vid återställning från backup kontrolleras alla sökvägar så att filer aldrig kan skrivas utanför målmappen.
-- **Inget externt beroende**: Receptdata, bilder och historik lämnar aldrig din server.
+Vid motstridig information mellan dokument och kod gäller följande strikta **sanningshierarki** (högst prioritet först):
 
----
+1. **Källkod och tester** (`src/`, `tests/`) — fastställer faktiskt implementerat beteende.
+2. **[`ARCHITECTURE.md`](ARCHITECTURE.md)** — aktuell verifierad teknisk arkitektur, API:er, datamodell och invarianter.
+3. **[`DESIGN.md`](DESIGN.md)** — etablerade designprinciper, interaktionsmönster och tillgänglighetskrav.
+4. **[`BACKLOG.md`](BACKLOG.md)** — aktivt pågående arbete, buggar, teknisk skuld och kvarstående ägarverifiering.
+5. **[`PROJECT_PLAN.md`](PROJECT_PLAN.md)** — långsiktig produktinriktning och utforskande framtidsområden.
+6. **[`HISTORY.md`](HISTORY.md)** — daterad utvecklingshistorik, tidigare migreringar, avvisade alternativ och historiska testsiffror.
 
-## Arkitektur och Dokumentation
-
-För djupgående tekniska detaljer, designriktlinjer och utvecklingsstatus, se:
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Verifierad teknisk arkitektur, databasmodell, SSRF-skydd, PWA/SignalR och driftsättning.
-- [`DESIGN.md`](DESIGN.md) — Visuella principer, godkända designmönster, *Mobile First, Desktop Refined*-strategi och *Prototype First*.
-- [`BACKLOG.md`](BACKLOG.md) — Aktiv utvecklingsbacklogg, prioriteringar och verifieringsstatus.
-- [`PROJECT_PLAN.md`](PROJECT_PLAN.md) — Historiskt arkivdokument från det ursprungliga *Receptbanken*-uppstartsprojektet.
-
+> [!NOTE]
+> **Riktlinje för AI-agenter:** Behandla aldrig historiska testsiffror eller förslag i `HISTORY.md`/`PROJECT_PLAN.md` som aktuellt tillstånd, anta aldrig att lokalt implementerade funktioner är fysiskt verifierade i produktion utan att kontrollera `BACKLOG.md`, och ta aldrig bort dataintegritetsskydd (`WriteLock`, `OfflineMutationReceipts`, SSRF-/ZIP-validering) utan att förstå deras syfte.

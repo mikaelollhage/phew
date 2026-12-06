@@ -145,18 +145,17 @@ The following evolving design patterns were established by `CAL-UX-1` and `CAL-U
 - **Empty section and empty detail states:** Concise, calm secondary text distinguishing genuinely empty sections (`"Inga aktiviteter"`) from filtered-out sections (`"Inga aktiviteter för valda filter"`), and `"Ingen övrig information."` when expanded details have no extra metadata.
 - **Restrained semantic color usage:** Reserve green primarily for primary actions, selected filters, today indication and focus states, keeping Light and Dark themes equally balanced.
 
-### Connection and recovery status — PWA-UX-1
+### Connection and recovery status — PWA-UX-1 & Unified WASM Connectivity Banner
 
-The owner has approved a minimalist reconnection and recovery status pattern (`PWA-UX-1`) built on top of `PWA-RECONNECT-1`:
+The owner approved a minimalist, non-intrusive connection and recovery status pattern (`PWA-UX-1`, originally implemented on Blazor Server and now carried forward in the unified Blazor WebAssembly `#wasm-connectivity-banner` in `MainLayout.razor`, `ConnectivityService.cs` and `app.css`):
 
-- **Neutral status surfaces:** Use the existing neutral card surface (`--rb-bg-card`) with minimal border/spacing and no heavy drop shadows or large warning backgrounds.
-- **Restrained semantic colors:** Communicate state with a thin 2 px bottom accent line, a compact Fluent UI icon or discreet spinner, and clear Swedish status text — never color alone. Use green (`--rb-accent`) for active recovery (`Återansluter…`, `Återställer sessionen…`), neutral (`--rb-border`, `--rb-text-secondary`) for offline (`Ingen nätverksanslutning`), and muted amber (`--rb-accent-gold`) for failed recovery (`Kunde inte återansluta`) and blocked session expiration (`Sessionen har upphört. Ladda om sidan för att fortsätta.`).
-- **Header preservation:** Keep the PHEW! brand header and centered mobile branding visible at all times. Place the status surface in `.app-top-chrome` directly below `.app-mobile-header` on mobile/tablet and at the top of `.app-main` next to `.app-sidebar` on desktop. Reserve zero space when connected (`display: none`).
-- **Compact status messaging:** Pair concise primary status text with optional, visually subordinate secondary explanatory text (e.g., offline retry expectation, failure guidance, or specific reload-blocking reasons such as potential loss of unsaved changes).
-- **Progressive disclosure of manual recovery actions:** Show no manual buttons during automatic recovery (`retrying`, `paused`, `offline`). Reveal `"Försök igen"` and/or `"Ladda om sidan"` only when automatic recovery stops or is blocked (`failed`, `rejected`).
-- **Accessibility and responsive behavior:** Use `role="status"` and `aria-live="polite"` without redundant DOM text mutations during retry loops, maintain `>= 44 × 44 px` touch targets on mobile/coarse-pointer devices, support `prefers-reduced-motion`, preserve safe-area insets, wrap text and action buttons naturally from `320 px` up to desktop in Light, Dark and System modes, and keep manual recovery controls operable (`pointer-events: auto`, `opacity: 1`) while `.app-sidebar`, `.app-mobile-header`, `.app-top-banner` and `.app-content` are locked during disconnection.
+- **Neutral status surfaces:** Use compact, calm status surfaces with minimal border/spacing and no heavy drop shadows or large warning backgrounds.
+- **Restrained semantic colors:** Communicate state with a compact indicator, clear Swedish status text (`Offline-läge · Senast synkad YYYY-MM-DD HH:MM`, `Synkroniserar…`, etc.), and semantic accent styling (`is-offline`, `is-syncing`, `is-synced`, `is-error`) — never color alone.
+- **Header preservation:** Keep the PHEW! brand header and centered mobile branding visible at all times. Place the status surface in `.app-top-chrome` directly below `.app-mobile-header` on mobile/tablet and at the top of `.app-main` next to `.app-sidebar` on desktop. Reserve zero space when connected and idle.
+- **Offline UI parity (`OFFLINE-1F.3` principle):** Offline functionality preserves the ordinary application's visual language and interaction patterns wherever possible (e.g., `ShoppingListPage.razor` and `TodoPage.razor` render the same layout and CSS in both online and offline states, showing a discreet `Lokal`-pill on unsynced local items and hiding/guarding online-only actions with calm Swedish feedback).
+- **Accessibility and responsive behavior:** Use `role="status"` and `aria-live="polite"`, maintain `>= 44 × 44 px` touch targets on mobile/coarse-pointer devices, support `prefers-reduced-motion`, preserve safe-area insets, and wrap text naturally from `320 px` up to desktop in Light, Dark and System modes.
 
-**Implementation & verification status:** Implemented in `MainLayout.razor`, `app.css` and `reconnect-handler.js`; verified with Release build (`0` warnings), `1 055` .NET tests, `10` JS unit tests and simulated headless Edge verification across `28` viewport/theme combinations (`320–430 px`, mobile landscape, tablet, desktop; Light, Dark and System). Physical-device PWA verification remains pending.
+**Status:** Superseded Blazor Server `#components-reconnect-modal` / `reconnect-handler.js` and the separate `/offline-shopping.html` shell were removed in `ARCH-WASM`. Unified WASM connectivity status is implemented in `Phew.Client/Components/Layout/MainLayout.razor` and `ConnectivityService.cs`; physical-device verification of offline freshness and platform consistency is tracked in [`BACKLOG.md`](BACKLOG.md).
 
 ### Home v0.5 — HOME-UX-2 and HOME-NAV-1 (Owner-approved direction, implemented)
 
@@ -176,9 +175,9 @@ The owner has approved the minimalist **Home v0.5** redesign (`HOME-UX-2`) and a
 - **Today's dinner states:** Section heading `"Dagens middag"` outside the softly tinted surface with discreet semantic status (`"Spikad meny"` in green or `"Preliminär meny"` in gold/amber), `16:7` compact mobile image ratio when available, equal-width `"Laga!"` and `"Visa recept"` actions, rating interaction, and lightweight `"Visa hela veckomenyn →"` link. Empty state shows a calm utensil icon, `"Ingen middag planerad för idag"`, and `"Välj rätt i veckomenyn"` / `"Bläddra bland recept"`.
 - **Home calendar Hybrid presentation:** Reuses `CAL-UX-1.1` Hybrid tokens without an enclosing card: softly tinted `"Idag · N aktiviteter"` header, compact event rows with `3 px` muted green left accent, tabular time column, participants, location (Fluent `Location` icon), Fluent `ArrowSync`/`Alert` icons (no emojis), compact `"En lugn dag idag"` empty state, collapsed-by-default `"Resten av veckan"` disclosure with day-grouped Hybrid rows, and lightweight `"Öppna kalendern →"` link.
 
-**Implementation & verification status:** Implemented in `Home.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `WeeklyMenuService.cs`, `MainLayout.razor`, `App.razor`, `quick-nav.js` and `app.css`; refined in `HOME-UX-2.1` (`Food` utensil icon for `Veckomeny` shortcut, `8 px` separation between info button and expanded panel, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner transition). Verified in automated tests, clean Release build and headless Edge across `12` viewport/theme combinations. Final owner acceptance of `HOME-UX-2.1` and physical-device verification remain separate from implementation completion.
+**Implementation & verification status:** Implemented in `HomePage.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `MainLayout.razor`, `app.html`, `quick-nav.js` and `app.css`; refined in `HOME-UX-2.1` (`Food` utensil icon for `Veckomeny` shortcut, `8 px` separation between info button and expanded panel, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner transition). Final owner acceptance and physical-device verification are tracked in [`BACKLOG.md`](BACKLOG.md).
 
-## 10. Phased UI strategy & design review roadmap
+## 9. Phased UI strategy & design review roadmap
 
 ### Mobile First, Desktop Refined (Approved 3-phase strategy)
 
@@ -207,7 +206,7 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 
 Coordinate implementation with the existing backlog. Preserve `TODO-UX-1` as the last active UI project unless the owner changes that priority. Design exploration may proceed independently of implementation order.
 
-## 11. Responsibilities and governance
+## 10. Responsibilities and governance
 
 - **Owner:** Approves design direction, prototypes and production acceptance.
 - **Design collaboration:** Develops prototypes, design rationale and reusable patterns with the owner.
@@ -216,7 +215,7 @@ Coordinate implementation with the existing backlog. Preserve `TODO-UX-1` as the
 
 Hydrogen and Argon should consult this document before UI-related work. Do not introduce broad visual changes during unrelated functional tasks. Update this document when the owner approves a new reusable design decision. Record implementation and verification status in `BACKLOG.md`; record technical architecture decisions in `ARCHITECTURE.md`.
 
-## 12. Evolution
+## 11. Evolution
 
 - **0.1:** Design foundations and Prototype First workflow.
 - **0.2 (proposed):** Visual language, typography, spacing and semantic tokens.
@@ -225,23 +224,4 @@ Hydrogen and Argon should consult this document before UI-related work. Do not i
 
 Version milestones are flexible. Do not invent precise design tokens or mark patterns as approved before they have been reviewed.
 
-## Changelog
-
-- **2026-11-29 — 0.1:** Established the initial minimalist design direction, brand references, accessibility goals, Prototype First workflow, approved CAL-3 concept and proposed page-by-page design inventory.
-- **2026-11-29:** Documented the approved `PWA-UX-1` Connection and recovery status pattern, implementation and verification status.
-- **2026-11-29:** Documented the approved `CAL-UX-1` Minimalist Calendar redesign and its evolving reusable patterns.
-- **2026-11-29:** Documented `CAL-UX-1.1` Hybrid calendar visual grouping refinement and updated design principles (hierarchy, visual grouping, spacing, realistic density validation).
-- **2026-11-29:** Added the reusable touch gesture principle (`CAL-UX-1.2`): gestures enhance existing navigation without replacing accessible visible controls or interfering with normal scrolling.
-- **2026-11-29 (`ARCH-1B`):** Recorded owner approval of `CAL-UX-1`, `CAL-UX-1.1` (Hybrid) and `CAL-UX-1.2` on physical Android (with iOS unconfirmed and desktop optimization deferred to Phase 2), added the 3-phase *Mobile First, Desktop Refined* strategy, added the *Adaptive, but predictable* principle, and recorded `HOME-UX-2` and `HOME-NAV-1` as planned design directions.
-- **2026-11-29 (`HOME-NAV-1` & `HOME-UX-2`):** Recorded the owner-approved Home v0.5 design (removal of tomorrow's dinner and static shortcut cards, adaptive quick navigation `"Dina vanligaste sidor"`, today's dinner states, and Calendar Hybrid Home summary) and documented that stability must not become stagnation.
-- **2026-11-29 (`HOME-UX-2.1`):** Documented the four Home v0.5 visual polish refinements (`Food` fork-and-knife icon for `Veckomeny`, `8 px` info button-to-panel separation, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner vertical spacing).
-- **2026-11-29 (`TODO-1B.2B`):** Documented the owner-approved destructive-action and draft interaction principles for To-Do lists (single-task deletion with floating `"Ångra"`, explicit confirmation for `"Rensa klara"` and list deletion, and per-list in-memory quick-add draft isolation).
-- **2026-11-29 (`TODO-1B.2B.2`):** Documented the backup data-preservation principle, non-destructive resolution of legacy naming conflicts, and archived task immutability with permitted list-name maintenance.
-- **2026-12-05 (`BACKUP-2B`):** Documented the user-facing backup policy principle that restoring long-lived family information does not replace the current shopping list, and updated `BackupPlaceholder.razor` Swedish copy accordingly.
-- **2026-12-05 (`OFFLINE-1D`):** Integrated the owner-approved offline shopping UX (`offline-shopping.html`, `offline-shopping.css`, `MainLayout.razor`, `ShoppingPlaceholder.razor`): explicit `"Fortsätt handla offline"` action in `#components-reconnect-modal` when a local snapshot exists, direct offline cold-start fallback, clear initial-online explanation when uninitialized, calm Swedish status/conflict/reset messaging without technical jargon, automatic foreground sync with clear return to full PHEW!, Light & Dark theme parity, and `>= 44 px` touch targets down to `320 px` viewports.
-- **2026-12-05 (`OFFLINE-1F.2`):** Simplified the offline shopping UI (`offline-shopping.html`, `offline-shopping.css`, `offline-shopping-app.js`) into a seamless extension of PHEW!: centered `PHEW! / Family life, sorted.` header, live `light`/`dark`/`system` theme inheritance without a separate offline theme switcher, compact `PWA-UX-1`-style status bar (`"Handlar offline"`) with progressive disclosure of manual recovery actions only when needed, removal of redundant permanent offline badges/metadata, high-contrast dark-mode checkboxes (`--checkbox-border`), compact horizontal quick-add down to `320 px`, and consistent most-recently-checked-first `Klart` ordering (`CheckedOrder`) across online and offline views.
-- **2026-12-05 (`OFFLINE-1F.3`):** Established the product principle that **offline functionality preserves the ordinary application's visual language and interaction patterns wherever possible**. Replaced the separate offline checkbox-list styling with direct reuse of `/app.css` and the production shopping page's `.app-mobile-header`, `.rb-reconnect-modal` status bar, `.shopping-quick-add-card`, `.shopping-list-card`, `.shopping-row-check-target` row-tap interaction, and `Klart` presentation (omitting server-only drag handles and item menus), and removed manual `"Synkronisera"` / `"Öppna PHEW!"` buttons during normal offline operation.
-- **2026-11-29 (`TODO-1B.2C`):** Documented browser-local preference persistence without shared state, reload protection for meaningful drafts, intentional-only focus movement, avoidance of redundant controls, and natural consequence-oriented Swedish dialog wording.
-- **2026-12-05 (`CAL-UX-1.3`):** Added the validation-feedback principle under Components and interaction: expected input errors belong next to the relevant field, unexpected operational failures require clear, visible and actionable feedback, and technical diagnostics must remain separate from user-facing messages.
-- **2026-12-05 (`FAM-COLOR-1`):** Documented the family member visual identity principle, approved inline expandable color picker interaction in Settings, and recipe rating color dot integration.
-- **2026-12-05 (`FAM-COLOR-1.1`):** Updated the Settings family member editing pattern to the unified inline editor (one edit action per collapsed row, local draft for name + color with explicit Save/Cancel, and removal action inside the editing context).
+> For the chronological history of implemented design milestones and superseded Blazor Server / dual-shell offline experiments, see [`HISTORY.md`](HISTORY.md).
