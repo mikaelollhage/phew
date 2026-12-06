@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
-  <PropertyGroup>
-    <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
-  </PropertyGroup>
+  <!-- /service-worker-assets.js is derived dynamically by Phew.Web from
+       Phew.Web.staticwebassets.endpoints.json so all published _framework/* and
+       _content/* (Fluent UI JS isolation + CSS) assets are precached automatically. -->
 
   <ItemGroup>
     <ProjectReference Include="..\Phew.Core\Phew.Core.csproj" />

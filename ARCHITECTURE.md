@@ -152,11 +152,11 @@ phew/
 │   │   └── WasmApp.razor       # Router
 │   └── Phew.Web/               # Refererar Phew.Client, Phew.Core & Phew.Infrastructure
 │       ├── Api/                # AdminApiEndpoints, ApiSecurityHelpers, CalendarAndMenuApiEndpoints, RecipeAndHomeApiEndpoints, ShoppingListApiEndpoints, TodoApiEndpoints
-│       ├── Services/           # CalendarReminderBackgroundService
+│   │   ├── Services/           # CalendarReminderBackgroundService, OfflineAssetManifestBuilder
 │       ├── wwwroot/            # app.html, app.css, sw.js, manifest.webmanifest, ikoner, js/*, js/offline/*
 │       └── Program.cs          # Server-DI, middleware, SSE, /sw.js-hashning, fallback till /app.html
 └── tests/
-    └── Phew.Tests/             # Refererar Phew.Core, Phew.Infrastructure, Phew.Client, Phew.Web (52 C#-testfiler + 8 Node.js-testfiler)
+    └── Phew.Tests/             # Refererar Phew.Core, Phew.Infrastructure, Phew.Client, Phew.Web (53 C#-testfiler + 9 Node.js-testfiler)
 ```
 
 ---
@@ -332,10 +332,12 @@ Fem singleton-notifiers i `Phew.Core` (`ShoppingListNotifier`, `CalendarNotifier
 
 ## 15. PWA-livscykel och Service Worker
 
-- **Service Worker (`wwwroot/sw.js`, `wwwroot/js/pwa.js`, `Program.cs`)**:
+- **Service Worker (`wwwroot/sw.js`, `wwwroot/js/pwa.js`, `Program.cs`, `OfflineAssetManifestBuilder.cs`)**:
   - Registreras med `updateViaCache: 'none'`, kontrollerar uppdateringar vid start/`visibilitychange`/`online` och laddar om en gång vid `controllerchange` utan att röra IndexedDB.
-  - Cache-namnet `phew-offline-shell-__OFFLINE_CACHE_HASH__` beräknas dynamiskt i `Program.cs` från `OfflineShellBuildInfo.AssetManifest`, `Phew.Client`-assemblyns `ModuleVersionId`, `Phew.Web.staticwebassets.endpoints.json` och `/_framework/blazor.webassembly.js` (serveras med `Cache-Control: no-cache, no-store, must-revalidate`).
-  - Precachear app-skalet samt fingertryckta `_framework/*`- och `_content/*`-filer från `service-worker-assets.js` vid publicering, cachar receptbilder i `phew-recipe-images-v1` (max `100` bilder) och lämnar `/api/*` helt ocacheade.
+  - `/service-worker-assets.js` härleds vid uppstart av `OfflineAssetManifestBuilder` direkt från ASP.NET Core:s publicerade `Phew.Web.staticwebassets.endpoints.json` (utan manuellt underhållna listor) och serveras med `Cache-Control: no-cache, no-store, must-revalidate`. Manifestet inkluderar samtliga publicerade `_content/*` JS-isoleringsmoduler (t.ex. Fluent UI `Components/**/*.razor.js`) och fingertryckt RCL-CSS, samtliga `_framework/*` WASM-körtidsfiler (exkl. `blazor.server.js`/`blazor.web.js`) och `Phew.Web.modules.json`, medan `.map`, `.txt`, `.gz` och `.br` exkluderas.
+  - Cache-namnet `phew-offline-shell-__OFFLINE_CACHE_HASH__-<manifestVersion>` beräknas dynamiskt i `Program.cs` från `OfflineShellBuildInfo.AssetManifest`, `Phew.Client`-assemblyns `ModuleVersionId`, `OfflineAssetManifest.Version`, `Phew.Web.staticwebassets.endpoints.json` och `/_framework/blazor.webassembly.js` (serveras med `Cache-Control: no-cache, no-store, must-revalidate`).
+  - `sw.js` precachear app-skalet samt manifestets `_framework/*`- och `_content/*`-filer i begränsade batcher med fail-safe `install` (avbryter utan `skipWaiting()` vid fel så att fungerande cache bevaras), matchar med `{ ignoreSearch: true, ignoreVary: true }` så versionerade query-strängar (t.ex. `?v=4.13.2.25331`) och `Vary: Accept-Encoding` aldrig ger cache-miss, rensar äldre `phew-offline-shell-*`-cacher vid `activate`, cachar receptbilder i `phew-recipe-images-v1` (max `100` bilder) och lämnar `/api/*` helt ocacheade.
+  - Som extra skyddslager kapslar `MainLayout.razor` `@Body` i en `<ErrorBoundary>` med svensk återhämtningsvy och automatisk återställning vid ruttbyte (`LocationChanged`).
 
 ---
 
@@ -375,8 +377,8 @@ PHEW! skiljer mellan två typer av säkerhetskopior:
 
 ## 20. Automatiserad Testning
 
-Testprojektet `tests/Phew.Tests` innehåller **52 C#-testfiler** och **8 Node.js-testfiler**:
+Testprojektet `tests/Phew.Tests` innehåller **53 C#-testfiler** och **9 Node.js-testfiler**:
 - **Domänenhetstester (`Core/`)**: `SwedishIngredientParser`, `VoiceShoppingListParser`, `ServingCalculator`, `ShoppingListAggregator`, `WeeklyMenuGenerator`, `CalendarRecurrenceExpander`, `CalendarMemberFilter`, `SwedishLocalDateProvider`, m.fl.
-- **Integrationstester (`Infrastructure/`, `Integration/`, `Backup/`, `Push/`, `Storage/`)**: SQLite-tester, `ZipBackupService`, `SsrfValidator`, Web Push, `OfflineMutationReceipts` samt `WebApplicationFactory<Program>` (`WasmApiEndpointsTests`, `ShoppingListSyncApiTests`, `WebAppIntegrationTests`).
+- **Integrationstester (`Infrastructure/`, `Integration/`, `Backup/`, `Push/`, `Storage/`)**: SQLite-tester, `ZipBackupService`, `SsrfValidator`, Web Push, `OfflineMutationReceipts` samt `WebApplicationFactory<Program>` (`WasmApiEndpointsTests`, `ShoppingListSyncApiTests`, `WebAppIntegrationTests`, `OfflineAssetsServiceWorkerTests`).
 - **Komponenttester (`Components/`)**: `WasmProductionComponentTests` (rök- och paritetstester för `Phew.Client`) samt kvarvarande validator-/hjälpartester. (Stegvis återuppbyggnad av full funktionell UI-testtäckning spåras under `TECH-DEBT-WASM-UI-TESTS` i [`BACKLOG.md`](BACKLOG.md).)
-- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `local-date.test.js`, `modal-scroll.test.js`, `offline-shopping-prod.test.js`, `quick-nav.test.js`, `shopping-wasm-bridge.test.js`, `swipe-gesture.test.js`, `todo-lifecycle.test.js`, `todo-wasm-bridge.test.js`.
+- **JavaScript-tester (`tests/Phew.Tests/js/`)**: `local-date.test.js`, `modal-scroll.test.js`, `offline-shopping-prod.test.js`, `quick-nav.test.js`, `service-worker-offline.test.js`, `shopping-wasm-bridge.test.js`, `swipe-gesture.test.js`, `todo-lifecycle.test.js`, `todo-wasm-bridge.test.js`.

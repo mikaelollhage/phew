@@ -93,12 +93,37 @@
         }
 
         <main class="app-content">
-            @Body
+            <ErrorBoundary @ref="_bodyErrorBoundary">
+                <ChildContent>
+                    @Body
+                </ChildContent>
+                <ErrorContent Context="ex">
+                    <div id="wasm-route-error-fallback" class="detail-card" role="alert" style="max-width: 560px; margin: 24px auto;">
+                        <h1 class="page-title" style="font-size: 20px; margin-bottom: 8px;">
+                            @(Connectivity.IsEffectivelyOnline ? "Sidan kunde inte visas" : "Sidan kunde inte laddas offline")
+                        </h1>
+                        <p style="color: var(--rb-text-secondary); margin-bottom: 16px;">
+                            @(Connectivity.IsEffectivelyOnline
+                                ? "Ett tillfälligt fel uppstod när sidan skulle visas. Försök igen eller gå tillbaka till startsidan."
+                                : "En del av sidan saknades i den lokala cachen. Du kan fortsätta använda övriga sidor eller försöka igen när anslutningen är tillbaka.")
+                        </p>
+                        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                            <button type="button" class="btn-primary-custom" @onclick="RecoverFromBodyError">
+                                Försök igen
+                            </button>
+                            <a href="/" class="btn-secondary-custom" @onclick="RecoverFromBodyError">
+                                Till startsidan
+                            </a>
+                        </div>
+                    </div>
+                </ErrorContent>
+            </ErrorBoundary>
         </main>
     </div>
 </div>
 
 @code {
+    private ErrorBoundary? _bodyErrorBoundary;
     private DotNetObjectReference<MainLayout>? _dotNetRef;
     private bool _isDisposed;
     private bool isDrawerOpen;
@@ -377,8 +402,14 @@
         });
     }
 
+    private void RecoverFromBodyError()
+    {
+        _bodyErrorBoundary?.Recover();
+    }
+
     private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
+        _bodyErrorBoundary?.Recover();
         if (NotificationService.HasNotification)
         {
             NotificationService.Clear();

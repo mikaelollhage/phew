@@ -2,15 +2,14 @@
 // Provides Web Push notifications, PWA installability, and WASM/offline shell caching.
 // Intentionally NEVER caches API/sync responses or SignalR circuits.
 
-try {
+if (typeof importScripts === 'function') {
     importScripts('/service-worker-assets.js');
-} catch (_) {
-    // service-worker-assets.js is generated on publish; local dev caches _framework/* on fetch
 }
 
 const ASSETS_VERSION = (self.assetsManifest && self.assetsManifest.version) ? `-${self.assetsManifest.version}` : '';
 const OFFLINE_CACHE_NAME = `phew-offline-shell-__OFFLINE_CACHE_HASH__${ASSETS_VERSION}`;
 const NAVIGATE_TIMEOUT_MS = 2500;
+const PRECACHE_CONCURRENCY = 8;
 
 const IMAGE_CACHE_NAME = 'phew-recipe-images-v1';
 const MAX_CACHED_IMAGES = 100;
@@ -68,26 +67,66 @@ async function handleBoundedImageRequest(request, url) {
     }
 }
 
+function normalizeManifestAssetUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') {
+        return null;
+    }
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+        return null;
+    }
+    return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function getManifestPrecacheUrls() {
+    if (!self.assetsManifest || !Array.isArray(self.assetsManifest.assets)) {
+        return [];
+    }
+    return self.assetsManifest.assets
+        .map((a) => (a && typeof a.url === 'string') ? normalizeManifestAssetUrl(a.url) : null)
+        .filter((url) => url !== null && (
+            url.startsWith('/_framework/') ||
+            url.startsWith('/_content/') ||
+            url === '/Phew.Web.modules.json'
+        ));
+}
+
+async function precacheAssetsBounded(cache, urls, concurrency) {
+    const queue = urls.slice();
+    const workerCount = Math.max(1, Math.min(concurrency, queue.length));
+    const failed = [];
+
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (queue.length > 0) {
+            const url = queue.shift();
+            if (!url) {
+                continue;
+            }
+            try {
+                const response = await fetch(new Request(url, { cache: 'reload' }));
+                if (!response || !response.ok) {
+                    failed.push(`${url} (HTTP ${response ? response.status : 'no-response'})`);
+                    continue;
+                }
+                await cache.put(url, response);
+            } catch (err) {
+                failed.push(`${url} (${err && err.message ? err.message : 'network error'})`);
+            }
+        }
+    });
+
+    await Promise.all(workers);
+    if (failed.length > 0) {
+        throw new Error(`Service worker precache failed for ${failed.length} asset(s): ${failed.slice(0, 5).join(', ')}`);
+    }
+}
+
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(OFFLINE_CACHE_NAME);
-        const manifestAssets = (self.assetsManifest && Array.isArray(self.assetsManifest.assets))
-            ? self.assetsManifest.assets
-                .filter((a) => a && typeof a.url === 'string' && (a.url.startsWith('_framework/') || a.url.startsWith('_content/')))
-                .map((a) => `/${a.url}`)
-            : [];
-
+        const manifestAssets = getManifestPrecacheUrls();
         const allAssets = Array.from(new Set([...OFFLINE_SHELL_ASSETS, ...manifestAssets]));
-        await Promise.all(allAssets.map(async (url) => {
-            try {
-                const response = await fetch(new Request(url, { cache: 'reload' }));
-                if (response && response.ok) {
-                    await cache.put(url, response);
-                }
-            } catch (_) {
-                // Ignore individual optional asset failures during install
-            }
-        }));
+        await precacheAssetsBounded(cache, allAssets, PRECACHE_CONCURRENCY);
         await self.skipWaiting();
     })());
 });
@@ -165,11 +204,13 @@ self.addEventListener('fetch', (event) => {
 
     if (url.pathname.startsWith('/_framework/') ||
         url.pathname.startsWith('/_content/') ||
+        url.pathname === '/Phew.Web.modules.json' ||
         OFFLINE_SHELL_ASSET_SET.has(url.pathname)) {
         event.respondWith((async () => {
             const cache = await caches.open(OFFLINE_CACHE_NAME);
-            const cached = await cache.match(url.pathname, { ignoreSearch: true })
-                || await cache.match(request, { ignoreSearch: true });
+            const matchOptions = { ignoreSearch: true, ignoreVary: true };
+            const cached = await cache.match(url.pathname, matchOptions)
+                || await cache.match(request, matchOptions);
             if (cached) {
                 return cached;
             }

@@ -167,10 +167,13 @@ if (enableHttpsRedirection)
 app.UseAntiforgery();
 app.UseRateLimiter();
 
+var endpointsManifestPath = Path.Combine(AppContext.BaseDirectory, "Phew.Web.staticwebassets.endpoints.json");
+var offlineAssetManifest = OfflineAssetManifestBuilder.Build(endpointsManifestPath, app.Environment.WebRootPath);
+
 var swVersionSeed = new System.Text.StringBuilder();
 swVersionSeed.Append(Phew.Web.OfflineShellBuildInfo.AssetManifest);
 swVersionSeed.Append('|').Append(typeof(Phew.Client.Pages.ShoppingListPage).Assembly.ManifestModule.ModuleVersionId);
-var endpointsManifestPath = Path.Combine(AppContext.BaseDirectory, "Phew.Web.staticwebassets.endpoints.json");
+swVersionSeed.Append('|').Append(offlineAssetManifest.Version);
 if (File.Exists(endpointsManifestPath))
 {
     var endpointsHash = Convert.ToHexString(
@@ -192,6 +195,18 @@ app.Use(async (context, next) =>
 {
     if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
     {
+        if (string.Equals(context.Request.Path.Value, "/service-worker-assets.js", StringComparison.Ordinal))
+        {
+            context.Response.ContentType = "application/javascript; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            context.Response.Headers.Pragma = "no-cache";
+            if (HttpMethods.IsGet(context.Request.Method))
+            {
+                await context.Response.WriteAsync(offlineAssetManifest.JavaScriptContent, context.RequestAborted);
+            }
+            return;
+        }
+
         if (string.Equals(context.Request.Path.Value, "/sw.js", StringComparison.Ordinal))
         {
             var swPath = Path.Combine(app.Environment.WebRootPath, "sw.js");
