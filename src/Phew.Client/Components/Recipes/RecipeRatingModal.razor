@@ -1,0 +1,319 @@
+@implements IDisposable
+@inject RecipeAndHomeClient RecipeClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+
+<FluentDialog Class="rating-modal-dialog"
+              Modal="true"
+              TrapFocus="true"
+              PreventScroll="true"
+              Hidden="@(!IsVisible)"
+              HiddenChanged="HandleHiddenChanged"
+              AriaLabelledby="@titleId">
+    @if (IsVisible)
+    {
+        <div class="rating-modal" @onkeydown="HandleKeyDown">
+            <div class="rating-modal-header">
+                <div class="rating-modal-title-group">
+                    <h2 id="@titleId" class="rating-modal-title">Familjens betyg</h2>
+                    @if (!string.IsNullOrWhiteSpace(RecipeTitle))
+                    {
+                        <p class="rating-modal-subtitle">@RecipeTitle</p>
+                    }
+                </div>
+                <button type="button"
+                        class="rating-modal-close"
+                        aria-label="Stäng betygsättning"
+                        title="Stäng"
+                        @onclick="CloseAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size24.Dismiss())" Color="Color.Neutral" />
+                </button>
+            </div>
+
+            @if (hasLoadedData || InitialSummary != null)
+            {
+                <div class="rating-modal-summary" aria-live="polite">
+                    @if (summary.HasRatings)
+                    {
+                        <span class="rating-modal-summary-star is-filled" aria-hidden="true">★</span>
+                        <span class="rating-modal-summary-score">@summary.FormatAverageSwedish()</span>
+                        <span class="rating-modal-summary-votes">(@summary.FormatVoteCountSwedish())</span>
+                    }
+                    else
+                    {
+                        <span class="rating-modal-summary-star is-empty" aria-hidden="true">☆</span>
+                        <span class="rating-modal-summary-empty">Inga betyg ännu</span>
+                    }
+                </div>
+            }
+
+            @if (hasLoadedData && (isShowingCachedData || !Connectivity.IsEffectivelyOnline))
+            {
+                <div class="offline-readonly-notice" role="status">
+                    <span>Offline — visar senast sparade betyg. Betygsättning kräver serveranslutning.</span>
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(errorMessage) && hasLoadedData)
+            {
+                <div class="rating-modal-error" role="alert">
+                    <span aria-hidden="true">⚠️</span>
+                    <span>@errorMessage</span>
+                </div>
+            }
+
+            @if (isLoading)
+            {
+                <div class="rating-modal-loading">
+                    <FluentProgressRing />
+                </div>
+            }
+            else if (loadFailed && !hasLoadedData)
+            {
+                <div class="rating-modal-error" role="alert">
+                    <span aria-hidden="true">⚠️</span>
+                    <span>@(errorMessage ?? "Kunde inte ladda betyg. Försök igen.")</span>
+                </div>
+                <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+                    <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadModalDataAsync">
+                        Försök igen
+                    </button>
+                </div>
+            }
+            else if (memberRows.Count == 0)
+            {
+                <div class="rating-modal-empty">
+                    <p>Inga aktiva familjemedlemmar är registrerade ännu. Lägg till familjemedlemmar i inställningarna för att kunna betygsätta recept.</p>
+                    <a href="/settings" class="btn-primary-custom" @onclick="CloseAsync">
+                        Gå till inställningar
+                    </a>
+                </div>
+            }
+            else
+            {
+                <div class="rating-member-list" role="list" aria-label="Familjemedlemmarnas betyg">
+                    @foreach (var row in memberRows)
+                    {
+                        var currentStars = row.Stars ?? 0;
+                        <div class="rating-member-row" role="listitem">
+                            <FamilyMemberLabel Name="@row.FamilyMemberName"
+                                               ColorKey="@row.ColorKey"
+                                               CssClass="rating-member-label"
+                                               TextCssClass="rating-member-name"
+                                               SingleLine="true" />
+                            <div class="rating-stars-group"
+                                 role="group"
+                                 aria-label="@($"Betyg för {row.FamilyMemberName}")">
+                                @for (int star = RecipeRating.MinStars; star <= RecipeRating.MaxStars; star++)
+                                {
+                                    var starValue = star;
+                                    var isFilled = starValue <= currentStars;
+                                    var isSelected = row.Stars == starValue;
+                                    <button type="button"
+                                            class="rating-star-btn @(isFilled ? "is-filled" : "is-empty")"
+                                            aria-label="@GetStarAriaLabel(row, starValue)"
+                                            aria-pressed="@(isSelected ? "true" : "false")"
+                                            disabled="@(isSaving || !Connectivity.IsEffectivelyOnline)"
+                                            @onclick="() => SelectStarAsync(row, starValue)">
+                                        <span aria-hidden="true">@(isFilled ? "★" : "☆")</span>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</FluentDialog>
+
+<ContextualFeedback State="successFeedback" Floating="true" CssClass="rating-modal-feedback" />
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public int RecipeId { get; set; }
+    [Parameter] public string RecipeTitle { get; set; } = string.Empty;
+    [Parameter] public RecipeRatingSummary? InitialSummary { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<RecipeRatingSummary> OnRatingChanged { get; set; }
+
+    private readonly string titleId = $"rating-modal-title-{Guid.NewGuid():N}";
+    private readonly FeedbackState successFeedback = new();
+
+    private List<FamilyMemberRatingRowDto> memberRows = new();
+    private RecipeRatingSummary summary = RecipeRatingSummary.Empty;
+    private bool isLoading;
+    private bool isSaving;
+    private bool hasLoadedData;
+    private bool isShowingCachedData;
+    private bool loadFailed;
+    private string? errorMessage;
+    private bool _wasVisible;
+    private int _loadedRecipeId;
+    private bool _isDisposed;
+
+    protected override void OnInitialized()
+    {
+        RealtimeEvents.OnModuleChanged += HandleExternalChange;
+        Connectivity.OnChanged += HandleConnectivityChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsVisible && (!_wasVisible || _loadedRecipeId != RecipeId))
+        {
+            _wasVisible = true;
+            _loadedRecipeId = RecipeId;
+            errorMessage = null;
+            hasLoadedData = false;
+            isShowingCachedData = false;
+            loadFailed = false;
+            summary = InitialSummary ?? RecipeRatingSummary.Empty;
+            memberRows = new();
+            await LoadModalDataAsync();
+        }
+        else if (!IsVisible && _wasVisible)
+        {
+            _wasVisible = false;
+            errorMessage = null;
+        }
+    }
+
+    private async Task LoadModalDataAsync()
+    {
+        if (RecipeId <= 0)
+        {
+            memberRows = new();
+            summary = RecipeRatingSummary.Empty;
+            hasLoadedData = true;
+            loadFailed = false;
+            isShowingCachedData = false;
+            return;
+        }
+
+        isLoading = true;
+        errorMessage = null;
+        loadFailed = false;
+        try
+        {
+            var (data, fromCache) = await RecipeClient.GetRatingsModalWithCacheAsync(RecipeId);
+            if (data != null)
+            {
+                summary = data.Summary;
+                memberRows = data.MemberRows.ToList();
+                hasLoadedData = true;
+                isShowingCachedData = fromCache;
+                loadFailed = false;
+            }
+            else
+            {
+                loadFailed = true;
+                if (!hasLoadedData)
+                {
+                    summary = InitialSummary ?? RecipeRatingSummary.Empty;
+                    memberRows = new();
+                }
+                errorMessage = Connectivity.IsEffectivelyOnline
+                    ? "Kunde inte ladda betyg. Försök igen."
+                    : "Offline — inga sparade betyg finns lokalt för det här receptet.";
+            }
+        }
+        catch
+        {
+            loadFailed = true;
+            errorMessage = Connectivity.IsEffectivelyOnline
+                ? "Kunde inte ladda betyg. Försök igen."
+                : "Offline — kunde inte ladda betyg.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SelectStarAsync(FamilyMemberRatingRowDto row, int stars)
+    {
+        if (isSaving || !Connectivity.IsEffectivelyOnline) return;
+
+        errorMessage = null;
+        isSaving = true;
+        try
+        {
+            var updated = await RecipeClient.SetRatingAsync(RecipeId, row.FamilyMemberId, stars);
+            if (updated != null)
+            {
+                summary = updated.Summary;
+                memberRows = updated.MemberRows.ToList();
+            }
+            else
+            {
+                var index = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
+                if (index >= 0) memberRows[index] = row with { Stars = stars };
+            }
+
+            successFeedback.ShowSuccess($"Betyg sparat för {row.FamilyMemberName}: {stars} av 5 stjärnor.");
+
+            if (OnRatingChanged.HasDelegate)
+            {
+                await OnRatingChanged.InvokeAsync(summary);
+            }
+        }
+        catch
+        {
+            errorMessage = "Kunde inte spara betyget. Försök igen.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private string GetStarAriaLabel(FamilyMemberRatingRowDto row, int star)
+    {
+        var baseLabel = $"Ge {row.FamilyMemberName} {star} av 5 stjärnor för {RecipeTitle}";
+        return row.Stars == star ? $"{baseLabel} (valt betyg: {star})" : baseLabel;
+    }
+
+    private void HandleExternalChange(string module, long version)
+    {
+        if (_isDisposed || !IsVisible || (module != "ratings" && module != "family")) return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed || !IsVisible) return;
+            await LoadModalDataAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (_isDisposed || !IsVisible) return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed || !IsVisible) return;
+            if (!isLoading && Connectivity.IsEffectivelyOnline && (isShowingCachedData || loadFailed))
+            {
+                await LoadModalDataAsync();
+            }
+            StateHasChanged();
+        });
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!IsVisible) return;
+        if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+    }
+
+    private Task HandleHiddenChanged(bool hidden) => hidden ? CloseAsync() : Task.CompletedTask;
+    private Task HandleKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? CloseAsync() : Task.CompletedTask;
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleExternalChange;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
+    }
+}

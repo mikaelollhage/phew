@@ -87,29 +87,36 @@
         if (path === '/' || path === '/hem') {
             return { destination: null, preserveGroup: false };
         }
-        if (path === '/inkopslista' || path.startsWith('/inkopslista/')) {
+        if (path === '/inkopslista' || path.startsWith('/inkopslista/') ||
+            path === '/shopping-list' || path.startsWith('/shopping-list/')) {
             return { destination: 'shopping-list', preserveGroup: false };
         }
-        if (path === '/kalender' || path.startsWith('/kalender/')) {
+        if (path === '/kalender' || path.startsWith('/kalender/') ||
+            path === '/calendar' || path.startsWith('/calendar/')) {
             return { destination: 'calendar', preserveGroup: false };
         }
-        if (path === '/veckomeny' || path.startsWith('/veckomeny/')) {
+        if (path === '/veckomeny' || path.startsWith('/veckomeny/') ||
+            path === '/weekly-menu' || path.startsWith('/weekly-menu/')) {
             return { destination: 'weekly-menu', preserveGroup: false };
         }
-        if (path === '/att-gora' || path.startsWith('/att-gora/')) {
+        if (path === '/att-gora' || path.startsWith('/att-gora/') ||
+            path === '/todo' || path.startsWith('/todo/')) {
             return { destination: 'todo', preserveGroup: false };
         }
-        if (path === '/favoriter' || path.startsWith('/favoriter/')) {
+        if (path === '/favoriter' || path.startsWith('/favoriter/') ||
+            path === '/favorites' || path.startsWith('/favorites/')) {
             return { destination: 'favorites', preserveGroup: false };
         }
-        if (path === '/kategorier' || path.startsWith('/kategorier/')) {
+        if (path === '/kategorier' || path.startsWith('/kategorier/') ||
+            path === '/categories' || path.startsWith('/categories/')) {
             return { destination: 'categories', preserveGroup: false };
         }
-        if (path === '/recept' || /^\/recept\/\d+$/.test(path)) {
+        if (path === '/recept' || /^\/recept\/\d+$/.test(path) ||
+            path === '/recipes' || /^\/recipes\/\d+$/.test(path)) {
             return { destination: 'recipes', preserveGroup: false };
         }
-        if (path.startsWith('/recept/')) {
-            // Excluded recipe workflows (/recept/ny, /recept/{id}/redigera, /recept/{id}/laga)
+        if (path.startsWith('/recept/') || path.startsWith('/recipes/')) {
+            // Excluded recipe workflows (/recipes/new, /recipes/{id}/edit, /recipes/{id}/cook)
             return { destination: null, preserveGroup: true, group: 'recipes' };
         }
 

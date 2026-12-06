@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
   <PropertyGroup>
-    <StaticWebAssetBasePath>poc</StaticWebAssetBasePath>
-    <ServiceWorkerAssetsManifest>poc-service-worker-assets.js</ServiceWorkerAssetsManifest>
+    <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
   </PropertyGroup>
 
   <ItemGroup>

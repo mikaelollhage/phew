@@ -1,0 +1,1416 @@
+@page "/shopping-list"
+@page "/inkopslista"
+@implements IAsyncDisposable
+@inject ShoppingListClient ShoppingListClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject LocalDateSyncService LocalDateSyncService
+@inject ServingCalculator ServingCalculator
+@inject IJSRuntime JSRuntime
+
+<PageTitle>Inköpslista — PHEW!</PageTitle>
+
+@{
+    var uncheckedItems = state.UncheckedItems;
+    var checkedItems = state.CheckedItems;
+    var totalCount = uncheckedItems.Count + checkedItems.Count;
+}
+
+<div class="shopping-page-container @(isShoppingMode ? "is-shopping-mode" : "")">
+    @if (isShoppingMode)
+    {
+        <div class="shopping-mode-topbar" role="region" aria-label="Handlingsläge">
+            <div class="shopping-mode-topbar-info">
+                <h1 class="shopping-mode-title">🛒 Inköpslista</h1>
+                <span class="shopping-mode-count" aria-live="polite">
+                    <strong>@uncheckedItems.Count</strong> kvar att handla
+                </span>
+            </div>
+            <button type="button"
+                    id="shopping-exit-mode-btn"
+                    class="btn-secondary-custom shopping-mode-exit-btn"
+                    @onclick="ExitShoppingModeAsync">
+                ✕ Avsluta handlingsläge
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="page-header shopping-page-header">
+            <div>
+                <h1 class="page-title">🛒 Inköpslista</h1>
+                @if (totalCount > 0)
+                {
+                    <p class="shopping-header-counts" aria-live="polite">
+                        <strong>@uncheckedItems.Count</strong> kvar att handla · <span>@checkedItems.Count klara</span>
+                    </p>
+                }
+                else
+                {
+                    <p class="page-subtitle shopping-page-subtitle">Sammanställ råvaror från dina recept eller lägg till egna varor.</p>
+                }
+            </div>
+
+            <div class="shopping-header-actions">
+                <button type="button"
+                        id="shopping-enter-mode-btn"
+                        class="btn-primary-custom shopping-mode-enter-btn"
+                        @onclick="EnterShoppingModeAsync">
+                    <span>🛒 Handla</span>
+                </button>
+
+                @if (totalCount > 0)
+                {
+                    <button type="button"
+                            class="btn-danger-custom shopping-clear-all-btn"
+                            disabled="@(!CanRunServerActions)"
+                            title="@(CanRunServerActions ? "Töm hela listan" : "Kräver serveranslutning")"
+                            @onclick="@(() => showClearAllConfirm = true)">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Error" />
+                        <span>Töm hela listan</span>
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    <ConfirmDialog IsVisible="showClearAllConfirm"
+                   Title="Töm inköpslistan"
+                   Message="Är du säker på att du vill ta bort alla varor från inköpslistan?"
+                   ConfirmText="Ja, töm listan"
+                   CancelText="Avbryt"
+                   OnConfirm="ConfirmClearAllAsync"
+                   OnCancel="@(() => showClearAllConfirm = false)" />
+
+    <WeeklyMenuShoppingPreview IsVisible="showWeeklyMenuPreview"
+                               InitialWeekDate="weeklyMenuPreviewDate"
+                               ReferenceToday="LocalDateSyncService.CurrentDate"
+                               AllowWeekNavigation="true"
+                               OnCancel="@(() => showWeeklyMenuPreview = false)"
+                               OnConfirmed="HandleWeeklyMenuAdditionsConfirmedAsync" />
+
+    <RecipePickerModal IsVisible="showRecipePicker"
+                       Recipes="pickerRecipes"
+                       Categories="pickerCategories"
+                       SelectedRecipeId="selectedRecipe?.Id"
+                       AllowClear="false"
+                       Title="Välj recept att handla för"
+                       OnSelected="HandleRecipePicked"
+                       OnCancel="CloseRecipePicker" />
+
+    <RecipeShoppingPreviewModal IsVisible="showRecipePreview"
+                                RecipeId="@(selectedRecipe?.Id ?? 0)"
+                                Servings="selectedRecipeServings"
+                                OnCancel="@(() => showRecipePreview = false)"
+                                OnConfirmed="HandleRecipeShoppingAdditionsConfirmedAsync" />
+
+    @if (state.HasIdentityMismatch)
+    {
+        <div id="shopping-identity-mismatch-banner" class="detail-card shopping-offline-notice" role="alert">
+            <p class="shopping-offline-notice-title">Inköpslistan på servern har återställts</p>
+            <p class="shopping-offline-notice-desc">
+                Serverns inköpslista har bytts ut eller återställts sedan din senaste synkronisering. Dina osparade ändringar finns kvar nedan så att ingenting går förlorat.
+            </p>
+            @if (state.PendingMismatchLabels.Count > 0)
+            {
+                <ul class="shopping-offline-conflict-list">
+                    @foreach (var label in state.PendingMismatchLabels)
+                    {
+                        <li>@label</li>
+                    }
+                </ul>
+            }
+            <div class="shopping-offline-notice-actions">
+                <button type="button" class="btn-primary-custom" @onclick="AcceptServerResetAsync">
+                    Uppdatera med serverns lista
+                </button>
+            </div>
+        </div>
+    }
+
+    @if (state.Conflicts.Count > 0)
+    {
+        <div id="shopping-conflict-banner" class="detail-card shopping-offline-notice" role="status" aria-live="polite">
+            <p class="shopping-offline-notice-title">Offlineändringar att granska</p>
+            <ul class="shopping-offline-conflict-list">
+                @foreach (var conflict in state.Conflicts)
+                {
+                    <li class="shopping-offline-conflict-item">
+                        <span>@conflict.Message</span>
+                        <button type="button"
+                                class="btn-secondary-custom shopping-offline-dismiss-btn"
+                                @onclick="@(() => DismissConflictAsync(conflict.ReviewId))">
+                            OK, stäng
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+
+    <div class="detail-card shopping-quick-add-card">
+        <div class="shopping-quick-add-row">
+            <input id="shopping-manual-input"
+                   @ref="manualInputElement"
+                   type="text"
+                   class="form-input-custom shopping-manual-input"
+                   placeholder="Lägg till vara, t.ex. 1,5 l mjölk..."
+                   enterkeyhint="done"
+                   aria-label="Lägg till vara manuellt"
+                   autocomplete="off"
+                   @bind="ManualInput"
+                   @bind:event="oninput"
+                   @onkeydown="HandleManualKeyDown" />
+            <button type="button"
+                    id="shopping-add-manual-btn"
+                    class="btn-primary-custom shopping-add-btn"
+                    @onclick="AddManualItemAsync">
+                + Lägg till
+            </button>
+        </div>
+
+        <ContextualFeedback State="manualAddFeedback" CssClass="shopping-manual-feedback" />
+
+        @if (!isShoppingMode)
+        {
+            <div class="shopping-recipe-expander">
+                <div class="shopping-source-toggles-row">
+                    <button type="button"
+                            id="shopping-recipe-toggle-btn"
+                            class="btn-secondary-custom shopping-recipe-toggle"
+                            aria-haspopup="dialog"
+                            disabled="@(!CanRunServerActions || isLoadingPicker)"
+                            title="@(CanRunServerActions ? "Lägg till från recept" : "Kräver serveranslutning")"
+                            @onclick="OpenRecipePickerAsync">
+                        <span>📖 Lägg till från recept</span>
+                    </button>
+
+                    <button type="button"
+                            id="shopping-weekly-menu-btn"
+                            class="btn-secondary-custom shopping-weekly-menu-toggle"
+                            aria-haspopup="dialog"
+                            disabled="@(!CanRunServerActions)"
+                            title="@(CanRunServerActions ? "Lägg till från veckomeny" : "Kräver serveranslutning")"
+                            @onclick="OpenWeeklyMenuPreview">
+                        <span>📅 Lägg till från veckomeny</span>
+                    </button>
+                </div>
+
+                @if (selectedRecipe != null)
+                {
+                    <div class="shopping-recipe-panel shopping-recipe-selected-panel" role="region" aria-label="Valt recept">
+                        <div class="shopping-selected-recipe-header">
+                            <span class="shopping-selected-recipe-title">
+                                🥘 <strong>@selectedRecipe.Title</strong>
+                            </span>
+                            <button type="button"
+                                    id="shopping-change-recipe-btn"
+                                    class="btn-secondary-custom shopping-change-recipe-btn"
+                                    disabled="@showRecipePreview"
+                                    @onclick="OpenRecipePickerAsync">
+                                Byt recept…
+                            </button>
+                        </div>
+
+                        <div class="form-group shopping-servings-group">
+                            <label class="form-label" for="shopping-recipe-servings">Antal portioner att handla för</label>
+                            <div class="shopping-servings-input-wrap">
+                                <input id="shopping-recipe-servings"
+                                       type="number"
+                                       min="1"
+                                       max="100"
+                                       class="form-input-custom shopping-recipe-servings-input"
+                                       disabled="@showRecipePreview"
+                                       @bind="selectedRecipeServings" />
+                                <span class="shopping-servings-unit">@selectedRecipe.ServingsUnit</span>
+                            </div>
+                        </div>
+
+                        <div class="shopping-selected-recipe-actions">
+                            <button type="button"
+                                    id="shopping-add-recipe-btn"
+                                    class="btn-primary-custom shopping-add-recipe-submit"
+                                    disabled="@showRecipePreview"
+                                    @onclick="OpenRecipePreview">
+                                <span>🛒 Lägg till ingredienser…</span>
+                            </button>
+                            <button type="button"
+                                    id="shopping-cancel-recipe-btn"
+                                    class="btn-secondary-custom shopping-cancel-recipe-btn"
+                                    disabled="@showRecipePreview"
+                                    @onclick="CancelSelectedRecipe">
+                                Avbryt
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                <ContextualFeedback State="recipeAddFeedback" Floating="@recipeAddFeedback.IsSuccess" CssClass="shopping-recipe-feedback" />
+            </div>
+        }
+    </div>
+
+    <div class="detail-card shopping-list-card">
+        <div class="detail-card-title shopping-section-header">
+            <span>Att handla (@uncheckedItems.Count)</span>
+            @if (totalCount > 0)
+            {
+                <span class="shopping-section-subcount">
+                    @checkedItems.Count av @totalCount klara
+                </span>
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(openMenuItemKey))
+        {
+            <div class="ingredient-row-menu-backdrop shopping-row-menu-backdrop"
+                 @onclick="CloseRowMenu"
+                 @onclick:stopPropagation="true"></div>
+        }
+
+        <ContextualFeedback State="listFeedback" CssClass="shopping-list-feedback" />
+        <ContextualFeedback State="undoCheckFeedback"
+                            Floating="true"
+                            CssClass="shopping-undo-feedback"
+                            ActionText="Ångra"
+                            OnAction="UndoLastActionAsync" />
+
+        @if (isInitializing)
+        {
+            <div class="shopping-loading-wrap">
+                <FluentProgressRing />
+            </div>
+        }
+        else if (!string.IsNullOrWhiteSpace(initErrorMessage))
+        {
+            <div id="shopping-init-error" class="shopping-empty-state" role="alert">
+                <div class="shopping-empty-icon" aria-hidden="true">⚠️</div>
+                <p class="shopping-empty-title">Kunde inte läsa in inköpslistan</p>
+                <p class="shopping-empty-desc">@initErrorMessage</p>
+                <button type="button" class="btn-primary-custom" @onclick="RetryInitializeAsync">
+                    Försök igen
+                </button>
+            </div>
+        }
+        else if (!state.HasSnapshot)
+        {
+            <div class="shopping-empty-state">
+                <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
+                <p class="shopping-empty-title">Ingen inköpslista hämtad ännu</p>
+                <p class="shopping-empty-desc">
+                    @(string.IsNullOrWhiteSpace(state.LastError)
+                        ? "Anslut till servern en gång så hämtas listan till den här enheten."
+                        : state.LastError)
+                </p>
+                <button type="button" class="btn-primary-custom" @onclick="SyncNowAsync">
+                    Hämta lista
+                </button>
+            </div>
+        }
+        else if (totalCount == 0)
+        {
+            <div class="shopping-empty-state">
+                <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
+                <p class="shopping-empty-title">Inköpslistan är tom</p>
+                <p class="shopping-empty-desc">Skriv in en vara i fältet ovan eller lägg till ingredienser direkt från ett recept.</p>
+            </div>
+        }
+        else
+        {
+            @if (uncheckedItems.Count == 0)
+            {
+                <div class="shopping-all-checked-banner" role="status">
+                    <span>🎉 Alla varor i listan är klara!</span>
+                </div>
+            }
+            else
+            {
+                <ul class="ingredient-list shopping-items-list shopping-unchecked-list" aria-label="Att handla">
+                    @for (int idx = 0; idx < uncheckedItems.Count; idx++)
+                    {
+                        var itemIndex = idx;
+                        var item = uncheckedItems[itemIndex];
+                        var isEditing = !isShoppingMode && editingItemKey == item.Key;
+                        var canMutateServerItem = CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly;
+                        var rowDragClass = GetRowDragCssClass(item, itemIndex, uncheckedItems);
+
+                        <li @key="item.Key"
+                            class="ingredient-item shopping-item-row @(isEditing ? "is-editing" : "") @(item.IsLocalOnly ? "is-local-only" : "") @rowDragClass"
+                            data-item-id="@(item.ServerItemId?.ToString() ?? string.Empty)"
+                            @ondragover="@(() => HandleDragOverItem(item.ServerItemId))"
+                            @ondragover:preventDefault="true"
+                            @ondragenter="@(() => HandleDragEnterItem(item.ServerItemId))"
+                            @ondragleave="@(() => HandleDragLeaveItem(item.ServerItemId))"
+                            @ondrop="@(() => HandleDropOnItemAsync(item.ServerItemId))">
+                            @if (isEditing)
+                            {
+                                <div class="shopping-edit-panel">
+                                    <div class="shopping-edit-fields">
+                                        <input type="text"
+                                               inputmode="decimal"
+                                               class="form-input-custom shopping-edit-qty"
+                                               placeholder="Mängd"
+                                               aria-label="Mängd"
+                                               @bind="editQuantityText"
+                                               @bind:event="oninput"
+                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        <input type="text"
+                                               class="form-input-custom shopping-edit-unit"
+                                               placeholder="Enhet"
+                                               aria-label="Enhet"
+                                               @bind="editUnit"
+                                               @bind:event="oninput"
+                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        <input type="text"
+                                               class="form-input-custom shopping-edit-name"
+                                               placeholder="Vara"
+                                               aria-label="Varans namn"
+                                               @bind="editName"
+                                               @bind:event="oninput"
+                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                    </div>
+                                    <div class="shopping-edit-actions">
+                                        <button type="button"
+                                                class="btn-primary-custom shopping-save-edit-btn"
+                                                disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(editName))"
+                                                @onclick="SaveEditAsync">
+                                            Spara
+                                        </button>
+                                        <button type="button"
+                                                class="btn-secondary-custom shopping-cancel-edit-btn"
+                                                @onclick="CancelEdit">
+                                            Avbryt
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="shopping-row-main-line">
+                                    <div class="shopping-row-drag">
+                                        <button type="button"
+                                                class="shopping-drag-handle"
+                                                draggable="@(canMutateServerItem ? "true" : "false")"
+                                                disabled="@(!canMutateServerItem)"
+                                                title="@(canMutateServerItem ? $"Dra för att flytta {item.Name}" : "Kräver serveranslutning och synkad vara")"
+                                                aria-label="@($"Dra för att flytta {item.Name}")"
+                                                @ondragstart="@(() => HandleDragStartItem(item.ServerItemId))"
+                                                @ondragend="HandleDragEndAsync"
+                                                @onclick:stopPropagation="true">
+                                            ⠿
+                                        </button>
+                                    </div>
+                                    <div class="shopping-row-check-target"
+                                         role="checkbox"
+                                         aria-checked="false"
+                                         tabindex="0"
+                                         aria-label="@($"Markera {item.DisplayText} som klar")"
+                                         @onclick="@(() => ToggleCheckedAsync(item, true))"
+                                         @onkeydown="@(e => HandleRowKeyDown(e, item, true))">
+                                        <div class="shopping-item-body">
+                                            <div class="shopping-item-text">
+                                                @if (item.Quantity.HasValue)
+                                                {
+                                                    <span class="shopping-item-qty">@($"{ServingCalculator.FormatQuantityRange(item.Quantity, item.QuantityMax).Replace('.', ',')} ")</span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(item.Unit))
+                                                {
+                                                    <span class="shopping-item-unit">@($"{item.Unit.Trim()} ")</span>
+                                                }
+                                                <span class="shopping-item-name">@item.Name</span>
+                                                @if (item.IsLocalOnly)
+                                                {
+                                                    <span class="shopping-local-badge" title="Väntar på synkronisering">Lokal</span>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="shopping-row-actions">
+                                        @RenderUncheckedRowMenu(item, itemIndex, uncheckedItems.Count, canMutateServerItem)
+                                    </div>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+
+            @if (checkedItems.Count > 0)
+            {
+                <div class="shopping-checked-section">
+                    <div class="shopping-checked-header">
+                        <h3 class="shopping-checked-title">
+                            Klart (@checkedItems.Count)
+                        </h3>
+                        @if (!isShoppingMode)
+                        {
+                            <button type="button"
+                                    class="btn-secondary-custom shopping-clear-checked-btn"
+                                    disabled="@(!CanRunServerActions || isMutatingServer)"
+                                    title="@(CanRunServerActions ? "Rensa avbockade varor" : "Kräver serveranslutning")"
+                                    @onclick="ClearCheckedAsync">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Neutral" />
+                                <span>Rensa klara (@checkedItems.Count)</span>
+                            </button>
+                        }
+                    </div>
+                    <ul class="ingredient-list shopping-items-list shopping-checked-list" aria-label="Klart">
+                        @foreach (var item in checkedItems)
+                        {
+                            var canMutateChecked = CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly;
+                            <li @key="item.Key"
+                                class="ingredient-item checked shopping-item-row"
+                                data-item-id="@(item.ServerItemId?.ToString() ?? string.Empty)">
+                                <div class="shopping-row-check-target"
+                                     role="checkbox"
+                                     aria-checked="true"
+                                     tabindex="0"
+                                     aria-label="@($"Återställ {item.DisplayText} till att handla")"
+                                     @onclick="@(() => ToggleCheckedAsync(item, false))"
+                                     @onkeydown="@(e => HandleRowKeyDown(e, item, false))">
+                                    <div class="shopping-item-body">
+                                        <span class="shopping-checked-text">@FormatDisplayText(item)</span>
+                                    </div>
+                                </div>
+                                @if (!isShoppingMode)
+                                {
+                                    <div class="shopping-row-actions">
+                                        @RenderCheckedRowMenu(item, canMutateChecked)
+                                    </div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private ShoppingWasmStateDto state = new();
+    private DotNetObjectReference<ShoppingListPage>? _dotNetRef;
+    private ElementReference manualInputElement;
+    private bool isInitializing = true;
+    private string? initErrorMessage;
+    private bool isDisposed;
+    private bool isShoppingMode;
+    private bool isMutatingServer;
+    private bool showClearAllConfirm;
+    private bool showRecipePicker;
+    private bool isLoadingPicker;
+    private bool showRecipePreview;
+    private bool showWeeklyMenuPreview;
+    private DateOnly weeklyMenuPreviewDate;
+    private RecipePickerItemDto? selectedRecipe;
+    private int selectedRecipeServings = 4;
+    private List<RecipePickerItemDto> pickerRecipes = new();
+    private List<CategoryDto> pickerCategories = new();
+
+    private string manualInput = string.Empty;
+    private string ManualInput
+    {
+        get => manualInput;
+        set
+        {
+            manualInput = value;
+            if (manualAddFeedback.HasMessage)
+            {
+                manualAddFeedback.Clear();
+            }
+        }
+    }
+
+    private string? editingItemKey;
+    private int? editingServerItemId;
+    private string editQuantityText = string.Empty;
+    private string? editUnit;
+    private string editName = string.Empty;
+    private string? editComment;
+
+    private string? openMenuItemKey;
+    private bool _isDragging;
+    private bool _hasPendingBridgeUpdate;
+    private int? draggedItemId;
+    private int? dragOverItemId;
+
+    private string? undoCheckedItemKey;
+    private ShoppingItemSnapshotDto? undoDeletedSnapshot;
+
+    private readonly FeedbackState manualAddFeedback = new();
+    private readonly FeedbackState recipeAddFeedback = new();
+    private readonly FeedbackState listFeedback = new();
+    private readonly FeedbackState undoCheckFeedback = new();
+
+    private bool CanRunServerActions => state.BrowserOnline && state.ServerReachable;
+
+    protected override void OnInitialized()
+    {
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !isDisposed)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await InitializeBridgeAsync();
+        }
+    }
+
+    private async Task InitializeBridgeAsync()
+    {
+        isInitializing = true;
+        initErrorMessage = null;
+        try
+        {
+            try
+            {
+                await JSRuntime.InvokeAsync<IJSObjectReference>("import", "/js/offline/shopping-wasm-bridge.js");
+            }
+            catch
+            {
+                // Ignore in test environments where ESM dynamic import is not mocked
+            }
+
+            var initial = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.init", _dotNetRef);
+            ApplyState(initial);
+
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.registerRowMenuHost", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phew.registerShoppingTouchDrag", _dotNetRef);
+            }
+            catch
+            {
+                // Optional in test environments
+            }
+        }
+        catch (Exception)
+        {
+            initErrorMessage = "Kunde inte starta inköpslistans lokala lagring. Kontrollera anslutning och webbläsarlagring och försök igen.";
+            listFeedback.ShowError("Kunde inte starta inköpslistans lokala lagring.");
+        }
+        finally
+        {
+            isInitializing = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task RetryInitializeAsync() => InitializeBridgeAsync();
+
+    [JSInvokable]
+    public Task OnBridgeStateChangedAsync(ShoppingWasmStateDto newState)
+    {
+        if (isDisposed) return Task.CompletedTask;
+        if (_isDragging)
+        {
+            _hasPendingBridgeUpdate = true;
+            return Task.CompletedTask;
+        }
+        ApplyState(newState);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task CloseRowMenuFromJs()
+    {
+        if (isDisposed) return Task.CompletedTask;
+        if (!string.IsNullOrEmpty(openMenuItemKey))
+        {
+            openMenuItemKey = null;
+            StateHasChanged();
+        }
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnTouchDragStartAsync(int itemId)
+    {
+        if (isDisposed) return Task.CompletedTask;
+        openMenuItemKey = null;
+        _isDragging = true;
+        draggedItemId = itemId;
+        dragOverItemId = null;
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public async Task OnTouchDropAsync(int sourceItemId, int targetItemId)
+    {
+        if (isDisposed) return;
+        await InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            await DropItemOnTargetAsync(sourceItemId, targetItemId);
+            StateHasChanged();
+        });
+    }
+
+    [JSInvokable]
+    public async Task OnTouchDragCancelAsync()
+    {
+        if (isDisposed) return;
+        await InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            await HandleDragEndAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void ApplyState(ShoppingWasmStateDto newState)
+    {
+        state = newState;
+        Connectivity.UpdateBrowserOnline(newState.BrowserOnline);
+        Connectivity.UpdateServerReachable(newState.ServerReachable);
+        Connectivity.TryRecordSuccessfulSyncIso(newState.LastSyncedAt);
+        Connectivity.UpdateModuleSyncState("shopping", newState.IsSyncing, newState.PendingCount, newState.LastError);
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (isDisposed || !string.Equals(module, "shopping", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        _ = InvokeAsync(SyncNowAsync);
+    }
+
+    private async Task SyncNowAsync()
+    {
+        if (isDisposed) return;
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.syncNow", true);
+            ApplyState(updated);
+            StateHasChanged();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private RenderFragment RenderUncheckedRowMenu(ShoppingWasmItemDto item, int itemIndex, int uncheckedCount, bool canMutateServerItem) => __builder =>
+    {
+        var isMenuOpen = openMenuItemKey == item.Key;
+        var itemLabel = string.IsNullOrWhiteSpace(item.Name) ? "vara" : item.Name;
+
+        <div class="ingredient-row-menu-anchor shopping-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
+             @onkeydown="@(e => HandleMenuKeyDown(e))"
+             @onclick:stopPropagation="true">
+            <button type="button"
+                    class="btn-secondary-custom ingredient-row-menu-btn shopping-row-menu-btn @(isMenuOpen ? "is-active" : "")"
+                    title="Radåtgärder"
+                    aria-label="@($"Åtgärder för {itemLabel}")"
+                    aria-haspopup="menu"
+                    aria-expanded="@(isMenuOpen ? "true" : "false")"
+                    @onclick="@(() => ToggleRowMenu(item.Key))"
+                    @onclick:stopPropagation="true">
+                <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+
+            @if (isMenuOpen)
+            {
+                <div class="ingredient-row-menu-popover shopping-row-menu-popover"
+                     role="menu"
+                     aria-label="@($"Åtgärder för {itemLabel}")"
+                     @onclick:stopPropagation="true">
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item shopping-move-up-btn"
+                            disabled="@(!canMutateServerItem || isMutatingServer || itemIndex == 0)"
+                            aria-label="@($"Flytta {itemLabel} uppåt")"
+                            @onclick="@(() => MoveItemAsync(item, itemIndex - 1))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">↑</span>
+                        <span>Flytta upp</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item shopping-move-down-btn"
+                            disabled="@(!canMutateServerItem || isMutatingServer || itemIndex >= uncheckedCount - 1)"
+                            aria-label="@($"Flytta {itemLabel} nedåt")"
+                            @onclick="@(() => MoveItemAsync(item, itemIndex + 1))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">↓</span>
+                        <span>Flytta ned</span>
+                    </button>
+                    @if (!isShoppingMode)
+                    {
+                        <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                        <button type="button"
+                                role="menuitem"
+                                class="ingredient-row-menu-item shopping-menu-edit-btn"
+                                disabled="@(!canMutateServerItem || isMutatingServer)"
+                                @onclick="@(() => BeginEdit(item))">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Redigera</span>
+                        </button>
+                        <button type="button"
+                                role="menuitem"
+                                class="ingredient-row-menu-item shopping-menu-delete-btn is-danger"
+                                disabled="@(!canMutateServerItem || isMutatingServer)"
+                                @onclick="@(() => DeleteItemAsync(item))">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Ta bort</span>
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderCheckedRowMenu(ShoppingWasmItemDto item, bool canMutateChecked) => __builder =>
+    {
+        var isMenuOpen = openMenuItemKey == item.Key;
+        var itemLabel = string.IsNullOrWhiteSpace(item.DisplayText) ? item.Name : item.DisplayText;
+
+        <div class="ingredient-row-menu-anchor shopping-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
+             @onkeydown="@(e => HandleMenuKeyDown(e))"
+             @onclick:stopPropagation="true">
+            <button type="button"
+                    class="btn-secondary-custom ingredient-row-menu-btn shopping-row-menu-btn @(isMenuOpen ? "is-active" : "")"
+                    title="Radåtgärder"
+                    aria-label="@($"Åtgärder för {itemLabel}")"
+                    aria-haspopup="menu"
+                    aria-expanded="@(isMenuOpen ? "true" : "false")"
+                    @onclick="@(() => ToggleRowMenu(item.Key))"
+                    @onclick:stopPropagation="true">
+                <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+
+            @if (isMenuOpen)
+            {
+                <div class="ingredient-row-menu-popover shopping-row-menu-popover"
+                     role="menu"
+                     aria-label="@($"Åtgärder för {itemLabel}")"
+                     @onclick:stopPropagation="true">
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item shopping-menu-delete-btn is-danger"
+                            disabled="@(!canMutateChecked || isMutatingServer)"
+                            @onclick="@(() => DeleteItemAsync(item))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Ta bort</span>
+                    </button>
+                </div>
+            }
+        </div>
+    };
+
+    private void ToggleRowMenu(string itemKey)
+    {
+        draggedItemId = null;
+        dragOverItemId = null;
+        openMenuItemKey = openMenuItemKey == itemKey ? null : itemKey;
+    }
+
+    private void CloseRowMenu() => openMenuItemKey = null;
+
+    private void HandleMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            openMenuItemKey = null;
+        }
+    }
+
+    private async Task HandleManualKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(manualInput))
+        {
+            await AddManualItemAsync();
+        }
+    }
+
+    private async Task HandleRowKeyDown(KeyboardEventArgs e, ShoppingWasmItemDto item, bool targetChecked)
+    {
+        if (e.Key is " " or "Spacebar" or "Enter")
+        {
+            await ToggleCheckedAsync(item, targetChecked);
+        }
+    }
+
+    private async Task HandleEditKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SaveEditAsync();
+        }
+        else if (e.Key == "Escape")
+        {
+            CancelEdit();
+        }
+    }
+
+    private async Task AddManualItemAsync()
+    {
+        var text = manualInput.Trim();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        openMenuItemKey = null;
+        manualAddFeedback.Clear();
+        listFeedback.Clear();
+        manualInput = string.Empty;
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.enqueueAddItem", text);
+            ApplyState(updated);
+            try { await manualInputElement.FocusAsync(); } catch { }
+        }
+        catch (Exception)
+        {
+            manualAddFeedback.ShowError("Kunde inte lägga till varan i inköpslistan. Försök igen.");
+        }
+    }
+
+    private async Task ToggleCheckedAsync(ShoppingWasmItemDto item, bool isChecked)
+    {
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.enqueueSetChecked", item.Key, isChecked);
+            ApplyState(updated);
+
+            if (isChecked)
+            {
+                if (recipeAddFeedback.IsSuccess) recipeAddFeedback.Clear();
+                undoDeletedSnapshot = null;
+                undoCheckedItemKey = item.Key;
+                undoCheckFeedback.ShowSuccess($"\"{item.Name}\" markerad som klar.");
+            }
+            else if (undoCheckedItemKey == item.Key)
+            {
+                undoCheckedItemKey = null;
+                undoCheckFeedback.Clear();
+            }
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte uppdatera varan. Försök igen.");
+        }
+    }
+
+    private async Task UndoLastActionAsync()
+    {
+        if (undoDeletedSnapshot != null)
+        {
+            var snapshot = undoDeletedSnapshot;
+            undoDeletedSnapshot = null;
+            undoCheckedItemKey = null;
+            undoCheckFeedback.Clear();
+            listFeedback.Clear();
+            try
+            {
+                var restored = await ShoppingListClient.RestoreDeletedItemAsync(snapshot);
+                await SyncNowAsync();
+                if (!restored)
+                {
+                    listFeedback.ShowWarning("Varan kunde inte återställas.");
+                }
+            }
+            catch (Exception)
+            {
+                listFeedback.ShowError("Kunde inte återställa varan. Försök igen.");
+            }
+            return;
+        }
+
+        if (string.IsNullOrEmpty(undoCheckedItemKey)) return;
+
+        var keyToRestore = undoCheckedItemKey;
+        undoCheckedItemKey = null;
+        undoCheckFeedback.Clear();
+        listFeedback.Clear();
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.enqueueSetChecked", keyToRestore, false);
+            ApplyState(updated);
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte återställa varan. Försök igen.");
+        }
+    }
+
+    private void BeginEdit(ShoppingWasmItemDto item)
+    {
+        if (!item.ServerItemId.HasValue) return;
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        editingItemKey = item.Key;
+        editingServerItemId = item.ServerItemId;
+        editQuantityText = item.Quantity.HasValue ? ServingCalculator.FormatQuantityRange(item.Quantity, item.QuantityMax) : string.Empty;
+        editUnit = item.Unit;
+        editName = item.Name;
+        editComment = item.Comment;
+    }
+
+    private void CancelEdit()
+    {
+        openMenuItemKey = null;
+        editingItemKey = null;
+        editingServerItemId = null;
+        listFeedback.Clear();
+    }
+
+    private async Task SaveEditAsync()
+    {
+        openMenuItemKey = null;
+        if (!editingServerItemId.HasValue || isMutatingServer) return;
+        if (string.IsNullOrWhiteSpace(editName))
+        {
+            listFeedback.ShowError("Ange ett namn på varan.");
+            return;
+        }
+
+        if (!TryParseEditQuantityRange(editQuantityText, out var parsedQty, out var parsedQtyMax))
+        {
+            listFeedback.ShowError("Ange en giltig mängd (t.ex. 2 eller 1–2).");
+            return;
+        }
+
+        listFeedback.Clear();
+        isMutatingServer = true;
+        try
+        {
+            var ok = await ShoppingListClient.UpdateItemAsync(editingServerItemId.Value, new UpdateShoppingItemRequest
+            {
+                Quantity = parsedQty,
+                QuantityMax = parsedQtyMax,
+                Unit = string.IsNullOrWhiteSpace(editUnit) ? null : editUnit.Trim(),
+                Name = editName.Trim(),
+                Comment = string.IsNullOrWhiteSpace(editComment) ? null : editComment.Trim()
+            });
+
+            CancelEdit();
+            await SyncNowAsync();
+            if (!ok)
+            {
+                listFeedback.ShowWarning("Varan kunde inte uppdateras eftersom den har tagits bort.");
+            }
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte spara ändringen. Försök igen.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private static bool TryParseEditQuantityRange(string? rawText, out decimal? quantity, out decimal? quantityMax)
+    {
+        quantity = null;
+        quantityMax = null;
+        if (string.IsNullOrWhiteSpace(rawText)) return true;
+
+        var rangeParts = rawText.Trim().Split(new[] { '–', '—', '-' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (rangeParts.Length == 2)
+        {
+            if (TryParseSingleDecimal(rangeParts[0], out var minVal) &&
+                TryParseSingleDecimal(rangeParts[1], out var maxVal) &&
+                minVal >= 0 && maxVal >= minVal)
+            {
+                quantity = minVal;
+                quantityMax = maxVal > minVal ? maxVal : null;
+                return true;
+            }
+            return false;
+        }
+
+        if (rangeParts.Length == 1 && TryParseSingleDecimal(rangeParts[0], out var singleVal) && singleVal >= 0)
+        {
+            quantity = singleVal;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseSingleDecimal(string text, out decimal value)
+    {
+        var normalized = text.Trim().Replace(',', '.');
+        return decimal.TryParse(
+            normalized,
+            System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out value);
+    }
+
+    private async Task DeleteItemAsync(ShoppingWasmItemDto item)
+    {
+        if (!item.ServerItemId.HasValue || isMutatingServer) return;
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        isMutatingServer = true;
+        try
+        {
+            var resp = await ShoppingListClient.DeleteItemAsync(item.ServerItemId.Value);
+            await SyncNowAsync();
+
+            if (resp != null && resp.Deleted && resp.Snapshot != null)
+            {
+                if (recipeAddFeedback.IsSuccess) recipeAddFeedback.Clear();
+                undoCheckedItemKey = null;
+                undoDeletedSnapshot = resp.Snapshot;
+                undoCheckFeedback.ShowSuccess($"\"{item.Name}\" borttagen.");
+            }
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte ta bort varan. Försök igen.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private void HandleDragStartItem(int? itemId)
+    {
+        if (!itemId.HasValue) return;
+        openMenuItemKey = null;
+        _isDragging = true;
+        draggedItemId = itemId;
+        dragOverItemId = null;
+    }
+
+    private void HandleDragOverItem(int? itemId)
+    {
+        if (draggedItemId.HasValue && itemId.HasValue && draggedItemId.Value != itemId.Value)
+        {
+            dragOverItemId = itemId.Value;
+        }
+    }
+
+    private void HandleDragEnterItem(int? itemId)
+    {
+        if (draggedItemId.HasValue && itemId.HasValue && draggedItemId.Value != itemId.Value)
+        {
+            dragOverItemId = itemId.Value;
+        }
+    }
+
+    private void HandleDragLeaveItem(int? itemId)
+    {
+        if (dragOverItemId == itemId)
+        {
+            dragOverItemId = null;
+        }
+    }
+
+    private async Task HandleDropOnItemAsync(int? targetItemId)
+    {
+        if (!draggedItemId.HasValue || !targetItemId.HasValue) return;
+        await DropItemOnTargetAsync(draggedItemId.Value, targetItemId.Value);
+    }
+
+    private async Task HandleDragEndAsync()
+    {
+        _isDragging = false;
+        draggedItemId = null;
+        dragOverItemId = null;
+
+        if (_hasPendingBridgeUpdate)
+        {
+            _hasPendingBridgeUpdate = false;
+            await SyncNowAsync();
+        }
+    }
+
+    private string GetRowDragCssClass(ShoppingWasmItemDto item, int itemIndex, List<ShoppingWasmItemDto> uncheckedItems)
+    {
+        if (!item.ServerItemId.HasValue) return string.Empty;
+        var itemId = item.ServerItemId.Value;
+        var classes = new List<string>(3);
+        if (draggedItemId == itemId)
+        {
+            classes.Add("is-dragging");
+        }
+
+        if (dragOverItemId == itemId && draggedItemId.HasValue && draggedItemId.Value != itemId)
+        {
+            classes.Add("drag-over");
+            var sourceIndex = uncheckedItems.FindIndex(x => x.ServerItemId == draggedItemId.Value);
+            if (sourceIndex > itemIndex)
+            {
+                classes.Add("drag-over-above");
+            }
+            else if (sourceIndex >= 0 && sourceIndex < itemIndex)
+            {
+                classes.Add("drag-over-below");
+            }
+        }
+
+        return string.Join(" ", classes);
+    }
+
+    private async Task DropItemOnTargetAsync(int sourceItemId, int targetItemId)
+    {
+        _isDragging = false;
+        draggedItemId = null;
+        dragOverItemId = null;
+        _hasPendingBridgeUpdate = false;
+        if (sourceItemId == targetItemId) return;
+
+        var sourceItem = state.UncheckedItems.FirstOrDefault(x => x.ServerItemId == sourceItemId);
+        var targetIndex = state.UncheckedItems.FindIndex(x => x.ServerItemId == targetItemId);
+        if (sourceItem == null || targetIndex < 0) return;
+
+        await MoveItemAsync(sourceItem, targetIndex);
+    }
+
+    private async Task MoveItemAsync(ShoppingWasmItemDto item, int targetIndex)
+    {
+        if (!item.ServerItemId.HasValue || isMutatingServer || targetIndex < 0 || targetIndex >= state.UncheckedItems.Count)
+        {
+            return;
+        }
+
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        isMutatingServer = true;
+        try
+        {
+            var orderingVersion = await ShoppingListClient.GetOrderingVersionAsync();
+            var result = await ShoppingListClient.MoveItemAsync(item.ServerItemId.Value, targetIndex, orderingVersion);
+            await SyncNowAsync();
+            if (result != null && result.IsConflict)
+            {
+                listFeedback.ShowWarning(result.ErrorMessage ?? "Ordningen ändrades på en annan enhet. Listan har uppdaterats.");
+            }
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte spara den nya sorteringsordningen. Försök igen.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private async Task ClearCheckedAsync()
+    {
+        if (isMutatingServer) return;
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        undoCheckedItemKey = null;
+        undoDeletedSnapshot = null;
+        undoCheckFeedback.Clear();
+        isMutatingServer = true;
+        try
+        {
+            await ShoppingListClient.ClearCheckedItemsAsync();
+            await SyncNowAsync();
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte rensa klara varor. Försök igen.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private async Task ConfirmClearAllAsync()
+    {
+        showClearAllConfirm = false;
+        editingItemKey = null;
+        editingServerItemId = null;
+        openMenuItemKey = null;
+        undoCheckedItemKey = null;
+        undoDeletedSnapshot = null;
+        undoCheckFeedback.Clear();
+        listFeedback.Clear();
+        if (isMutatingServer) return;
+        isMutatingServer = true;
+        try
+        {
+            await ShoppingListClient.ClearAllItemsAsync();
+            await SyncNowAsync();
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte tömma inköpslistan. Försök igen.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private async Task OpenRecipePickerAsync()
+    {
+        if (!CanRunServerActions || isLoadingPicker) return;
+        openMenuItemKey = null;
+        recipeAddFeedback.Clear();
+        isLoadingPicker = true;
+        try
+        {
+            var data = await ShoppingListClient.GetRecipePickerDataAsync();
+            pickerRecipes = data.Recipes;
+            pickerCategories = data.Categories;
+            showRecipePicker = true;
+        }
+        catch (Exception)
+        {
+            recipeAddFeedback.ShowError("Kunde inte hämta receptlistan. Kontrollera anslutningen.");
+        }
+        finally
+        {
+            isLoadingPicker = false;
+        }
+    }
+
+    private void CloseRecipePicker() => showRecipePicker = false;
+
+    private void HandleRecipePicked(RecipePickerItemDto recipe)
+    {
+        showRecipePicker = false;
+        selectedRecipe = recipe;
+        selectedRecipeServings = recipe.Servings > 0 ? recipe.Servings : 4;
+        recipeAddFeedback.Clear();
+    }
+
+    private void CancelSelectedRecipe()
+    {
+        selectedRecipe = null;
+        showRecipePreview = false;
+        recipeAddFeedback.Clear();
+    }
+
+    private void OpenRecipePreview()
+    {
+        if (selectedRecipe == null) return;
+        if (selectedRecipeServings < 1 || selectedRecipeServings > 100)
+        {
+            recipeAddFeedback.ShowError("Ange ett giltigt antal portioner (1–100).");
+            return;
+        }
+        recipeAddFeedback.Clear();
+        showRecipePreview = true;
+    }
+
+    private async Task HandleRecipeShoppingAdditionsConfirmedAsync(RecipeShoppingConfirmResult result)
+    {
+        showRecipePreview = false;
+        var recipeTitle = selectedRecipe?.Title ?? "Receptet";
+        var servings = selectedRecipeServings;
+        var servingsUnit = selectedRecipe?.ServingsUnit ?? "portioner";
+        selectedRecipe = null;
+        await SyncNowAsync();
+        undoCheckedItemKey = null;
+        undoDeletedSnapshot = null;
+        undoCheckFeedback.Clear();
+        recipeAddFeedback.ShowSuccess(result.Message ?? $"{result.AddedItemsCount} ingredienser från \"{recipeTitle}\" ({servings} {servingsUnit}) lades till i inköpslistan.");
+    }
+
+    private void OpenWeeklyMenuPreview()
+    {
+        openMenuItemKey = null;
+        recipeAddFeedback.Clear();
+        listFeedback.Clear();
+        weeklyMenuPreviewDate = LocalDateSyncService.CurrentDate;
+        showWeeklyMenuPreview = true;
+    }
+
+    private async Task HandleWeeklyMenuAdditionsConfirmedAsync(WeeklyMenuShoppingConfirmResult result)
+    {
+        showWeeklyMenuPreview = false;
+        await SyncNowAsync();
+        undoCheckedItemKey = null;
+        undoDeletedSnapshot = null;
+        undoCheckFeedback.Clear();
+        recipeAddFeedback.ShowSuccess(!string.IsNullOrWhiteSpace(result.Message)
+            ? result.Message
+            : $"{result.AddedItemsCount} varor lades till från veckomenyn.");
+    }
+
+    private async Task EnterShoppingModeAsync()
+    {
+        isShoppingMode = true;
+        openMenuItemKey = null;
+        CancelEdit();
+        try { await JSRuntime.InvokeVoidAsync("phew.requestWakeLock"); } catch { }
+    }
+
+    private async Task ExitShoppingModeAsync()
+    {
+        isShoppingMode = false;
+        openMenuItemKey = null;
+        try { await JSRuntime.InvokeVoidAsync("phew.releaseWakeLock"); } catch { }
+    }
+
+    private async Task AcceptServerResetAsync()
+    {
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.acceptServerReset");
+            ApplyState(updated);
+            listFeedback.ShowSuccess("Inköpslistan har uppdaterats från servern.");
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte återställa listan från servern.");
+        }
+    }
+
+    private async Task DismissConflictAsync(string reviewId)
+    {
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.dismissConflict", reviewId);
+            ApplyState(updated);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private string FormatDisplayText(ShoppingWasmItemDto item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.DisplayText)) return item.DisplayText;
+        var parts = new List<string>();
+        if (item.Quantity.HasValue)
+        {
+            parts.Add(ServingCalculator.FormatQuantityRange(item.Quantity, item.QuantityMax));
+        }
+        if (!string.IsNullOrWhiteSpace(item.Unit)) parts.Add(item.Unit.Trim());
+        parts.Add(item.Name);
+        return string.Join(" ", parts);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        Connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null);
+        if (isShoppingMode)
+        {
+            try { await JSRuntime.InvokeVoidAsync("phew.releaseWakeLock"); } catch { }
+        }
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phewShoppingWasm.dispose");
+            if (_dotNetRef != null)
+            {
+                await JSRuntime.InvokeVoidAsync("phew.unregisterRowMenuHost", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phew.unregisterShoppingTouchDrag");
+            }
+        }
+        catch
+        {
+        }
+        _dotNetRef?.Dispose();
+    }
+}

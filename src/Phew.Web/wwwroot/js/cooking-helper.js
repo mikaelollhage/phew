@@ -415,6 +415,19 @@ window.phew = {
         }
     },
 
+    registerShoppingTouchDrag: function (dotNetRef) {
+        try {
+            this.unregisterShoppingSyncListeners();
+            this._initShoppingTouchDrag(dotNetRef);
+        } catch (err) {
+            console.debug('registerShoppingTouchDrag misslyckades:', err);
+        }
+    },
+
+    unregisterShoppingTouchDrag: function () {
+        this.unregisterShoppingSyncListeners();
+    },
+
     _initShoppingTouchDrag: function (dotNetRef) {
         const LONG_PRESS_MS = 350;
         const MOVE_THRESHOLD_PX = 9;

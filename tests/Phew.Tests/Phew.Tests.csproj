@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Phew.Client\Phew.Client.csproj" />
     <ProjectReference Include="..\..\src\Phew.Core\Phew.Core.csproj" />
     <ProjectReference Include="..\..\src\Phew.Infrastructure\Phew.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Phew.Web\Phew.Web.csproj" />

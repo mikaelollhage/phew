@@ -5,6 +5,7 @@ WORKDIR /src
 # Copy solution and project files for layer-cached restore
 COPY Directory.Build.props ./
 COPY Phew.sln ./
+COPY src/Phew.Client/Phew.Client.csproj src/Phew.Client/
 COPY src/Phew.Core/Phew.Core.csproj src/Phew.Core/
 COPY src/Phew.Infrastructure/Phew.Infrastructure.csproj src/Phew.Infrastructure/
 COPY src/Phew.Web/Phew.Web.csproj src/Phew.Web/
@@ -14,8 +15,9 @@ RUN dotnet restore src/Phew.Web/Phew.Web.csproj
 # Copy source code, publish, and verify critical static web assets exist
 COPY src/ src/
 RUN dotnet publish src/Phew.Web/Phew.Web.csproj -c Release -o /app/publish /p:UseAppHost=false && \
-    test -f /app/publish/wwwroot/_framework/blazor.web.js && \
-    test -f /app/publish/wwwroot/Phew.Web.styles.css && \
+    test -f /app/publish/wwwroot/_framework/blazor.webassembly.js && \
+    test -f /app/publish/wwwroot/Phew.Client.styles.css && \
+    test -f /app/publish/wwwroot/app.html && \
     test -f /app/publish/Phew.Web.staticwebassets.endpoints.json
 
 # Stage 2: Runtime (.NET 10 ASP.NET Core Linux container)

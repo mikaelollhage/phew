@@ -456,9 +456,11 @@ $requiredEntries = @(
     "src/Phew.Infrastructure/Backup/ZipBackupService.cs",
     "src/Phew.Infrastructure/Storage/LocalImageStorageService.cs",
     "src/Phew.Infrastructure/Migrations/AppDbContextModelSnapshot.cs",
+    "src/Phew.Client/Phew.Client.csproj",
+    "src/Phew.Client/WasmApp.razor",
     "src/Phew.Web/Phew.Web.csproj",
     "src/Phew.Web/Program.cs",
-    "src/Phew.Web/Components/App.razor"
+    "src/Phew.Web/wwwroot/app.html"
 )
 
 foreach ($req in $requiredEntries) {

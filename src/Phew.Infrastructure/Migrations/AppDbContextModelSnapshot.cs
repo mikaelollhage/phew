@@ -502,6 +502,34 @@ namespace Phew.Infrastructure.Migrations
                     b.ToTable("PushSubscriptions");
                 });
 
+
+            modelBuilder.Entity("Phew.Core.Models.OfflineMutationReceipt", b =>
+                {
+                    b.Property<string>("Module")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EntityId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("RestoreGeneration")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Module", "OperationId");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("IX_OfflineMutationReceipts_CreatedAt");
+
+                    b.ToTable("OfflineMutationReceipts");
+                });
+
             modelBuilder.Entity("Phew.Core.Models.Recipe", b =>
                 {
                     b.Property<int>("Id")
@@ -1296,6 +1324,34 @@ namespace Phew.Infrastructure.Migrations
             modelBuilder.Entity("Phew.Core.Models.Category", b =>
                 {
                     b.Navigation("RecipeCategories");
+                });
+
+
+            modelBuilder.Entity("Phew.Core.Models.OfflineMutationReceipt", b =>
+                {
+                    b.Property<string>("Module")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OperationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EntityId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("RestoreGeneration")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Module", "OperationId");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("IX_OfflineMutationReceipts_CreatedAt");
+
+                    b.ToTable("OfflineMutationReceipts");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.Recipe", b =>

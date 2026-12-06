@@ -1,6 +1,6 @@
 using FluentAssertions;
 using Phew.Core.Models;
-using Phew.Web.Components.Calendar;
+using Phew.Client.Components.Calendar;
 using Xunit;
 
 namespace Phew.Tests.Components;

@@ -1,0 +1,105 @@
+<button type="button"
+        class="recipe-picker-card @(IsSelected ? "is-selected" : "")"
+        aria-label="@AccessibleLabel"
+        aria-current="@(IsSelected ? "true" : null)"
+        @onclick="HandleClick">
+    <span class="recipe-picker-card-image-wrap">
+        @if (!string.IsNullOrWhiteSpace(Recipe.ImagePath) && !imageLoadFailed)
+        {
+            <img src="@($"/{Recipe.ImagePath}")" alt="" class="recipe-picker-card-image" loading="lazy" @onerror="HandleImageError" />
+        }
+        else
+        {
+            <span class="recipe-picker-card-placeholder" aria-hidden="true">🥘</span>
+        }
+
+        @if (Recipe.IsFavorite)
+        {
+            <span class="recipe-picker-card-fav" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
+            </span>
+        }
+
+        @if (IsSelected)
+        {
+            <span class="recipe-picker-card-selected" aria-hidden="true">✓ Valt</span>
+        }
+    </span>
+
+    <span class="recipe-picker-card-body">
+        <span class="recipe-picker-card-title">@Recipe.Title</span>
+
+        <span class="recipe-picker-card-meta">
+            @if (Recipe.TotalMinutes.HasValue)
+            {
+                <span class="recipe-picker-card-meta-item">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Timer())" Color="Color.Neutral" />
+                    @Recipe.TotalMinutes min
+                </span>
+            }
+            <span class="recipe-picker-card-meta-item">
+                <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Neutral" />
+                @Recipe.Servings @Recipe.ServingsUnit
+            </span>
+        </span>
+
+        @if (Recipe.Categories.Count > 0)
+        {
+            <span class="recipe-picker-card-cats">
+                @foreach (var category in Recipe.Categories.Take(2))
+                {
+                    <span class="recipe-picker-card-cat">
+                        @if (!string.IsNullOrWhiteSpace(category.ColorHex))
+                        {
+                            <span class="category-dot" style="background-color: @category.ColorHex;"></span>
+                        }
+                        @category.Name
+                    </span>
+                }
+            </span>
+        }
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public RecipePickerItemDto Recipe { get; set; } = null!;
+    [Parameter] public bool IsSelected { get; set; }
+    [Parameter] public EventCallback<RecipePickerItemDto> OnSelect { get; set; }
+
+    private bool imageLoadFailed;
+    private string? lastImagePath;
+
+    private string AccessibleLabel
+    {
+        get
+        {
+            var parts = new List<string> { Recipe.Title };
+            if (Recipe.TotalMinutes.HasValue)
+            {
+                parts.Add($"{Recipe.TotalMinutes} minuter");
+            }
+            parts.Add($"{Recipe.Servings} {Recipe.ServingsUnit}");
+            if (Recipe.IsFavorite)
+            {
+                parts.Add("favorit");
+            }
+            if (IsSelected)
+            {
+                parts.Add("nuvarande val");
+            }
+            return string.Join(", ", parts);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!string.Equals(lastImagePath, Recipe.ImagePath, StringComparison.Ordinal))
+        {
+            lastImagePath = Recipe.ImagePath;
+            imageLoadFailed = false;
+        }
+    }
+
+    private Task HandleClick() => OnSelect.InvokeAsync(Recipe);
+    private void HandleImageError() => imageLoadFailed = true;
+}

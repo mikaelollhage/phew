@@ -1,0 +1,142 @@
+@page "/backup"
+@inject AdminClient AdminClient
+@inject ConnectivityService Connectivity
+
+<PageTitle>Säkerhetskopiering — PHEW!</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">💾 Säkerhetskopiering &amp; Återställning</h1>
+        <p class="page-subtitle">Säkerhetskopiera och återställ familjens recept, veckomenyer, att göra-listor och kalender. Inköpslistan ingår inte i säkerhetskopian och bevaras vid återställning.</p>
+    </div>
+</div>
+
+@if (!Connectivity.IsEffectivelyOnline)
+{
+    <div class="detail-card" role="status">
+        <p style="margin: 0; color: var(--rb-text-secondary);">Säkerhetskopiering och återställning kräver serveranslutning.</p>
+    </div>
+}
+else
+{
+    <div class="recipe-detail-grid">
+        <div class="detail-card">
+            <div class="detail-card-title">
+                <span>📦 Exportera säkerhetskopia</span>
+            </div>
+
+            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 10px; line-height: 1.6;">
+                Skapar en säkerhetskopia (.zip) med familjens sparade uppgifter:
+            </p>
+            <ul style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 12px; padding-left: 20px; line-height: 1.6;">
+                <li>Recept, ingredienser, kategorier, receptbetyg och bilder.</li>
+                <li>Att göra-listor, inklusive uppgifter och arkiverade listor.</li>
+                <li>Veckomenyer.</li>
+                <li>Familjekalendern, inklusive återkommande händelser.</li>
+                <li>Familjemedlemmar (aktiva och inaktiva).</li>
+            </ul>
+            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 20px; line-height: 1.6;">
+                Inköpslistan ingår inte i säkerhetskopian.
+            </p>
+
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                <a href="/api/backup/export" class="btn-primary-custom" download>
+                    ⬇️ Ladda ner säkerhetskopia (.zip)
+                </a>
+            </div>
+        </div>
+
+        <div class="detail-card">
+            <div class="detail-card-title">
+                <span>♻️ Återställ från säkerhetskopia</span>
+            </div>
+
+            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 10px; line-height: 1.6;">
+                Välj en tidigare säkerhetskopia (.zip) från PHEW!. Familjens sparade uppgifter (recept, ingredienser, kategorier, receptbetyg, bilder, att göra-listor, veckomenyer, familjemedlemmar och familjekalendern) ersätts med innehållet i säkerhetskopian.
+            </p>
+            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 16px; line-height: 1.6;">
+                Inköpslistan ingår inte i säkerhetskopian, så din aktuella inköpslista bevaras vid återställning. Veckomenyns tidigare överföringar till inköpslistan återställs inte. Om något går fel avbryts återställningen utan att dina uppgifter ändras.
+            </p>
+
+            <div class="form-group">
+                <label class="form-label">Välj säkerhetskopia (.zip, max 100 MB)</label>
+                <InputFile OnChange="HandleBackupFileSelected" accept=".zip,application/zip" class="form-input-custom" />
+            </div>
+
+            <ContextualFeedback State="restoreFeedback" CssClass="backup-restore-feedback" />
+
+            @if (selectedFile != null)
+            {
+                <div style="margin-top: 16px;">
+                    <button type="button"
+                            class="btn-primary-custom"
+                            disabled="@isRestoring"
+                            @onclick="@(() => showRestoreConfirm = true)">
+                        @if (isRestoring)
+                        {
+                            <span>Återställer säkerhetskopia...</span>
+                        }
+                        else
+                        {
+                            <span>🚀 Starta återställning (@selectedFile.Name)</span>
+                        }
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="showRestoreConfirm"
+               Title="Bekräfta återställning av säkerhetskopia"
+               Message="Är du säker? Familjens sparade recept, veckomenyer, att göra-listor, familjemedlemmar och kalenderhändelser ersätts med innehållet i säkerhetskopian. Din aktuella inköpslista bevaras, men veckomenyns tidigare överföringar till inköpslistan återställs inte."
+               ConfirmText="Ja, återställ nu"
+               CancelText="Avbryt"
+               OnConfirm="ExecuteRestoreAsync"
+               OnCancel="@(() => showRestoreConfirm = false)" />
+
+@code {
+    private IBrowserFile? selectedFile;
+    private bool isRestoring;
+    private bool showRestoreConfirm;
+    private readonly FeedbackState restoreFeedback = new();
+
+    private void HandleBackupFileSelected(InputFileChangeEventArgs e)
+    {
+        selectedFile = e.File;
+        restoreFeedback.Clear();
+    }
+
+    private async Task ExecuteRestoreAsync()
+    {
+        showRestoreConfirm = false;
+        if (selectedFile == null || isRestoring)
+            return;
+
+        isRestoring = true;
+        restoreFeedback.Clear();
+
+        try
+        {
+            var result = await AdminClient.RestoreBackupAsync(selectedFile, replaceExisting: true);
+
+            if (result.Success)
+            {
+                restoreFeedback.ShowSuccess($"Återställningen lyckades! {result.RestoredRecipes} recept, {result.RestoredCategories} kategorier, {result.RestoredImages} bilder, {result.RestoredWeeklyMenus} veckomenyer, {result.RestoredCalendarEvents} kalenderhändelser, {result.RestoredTodoLists} att göra-listor ({result.RestoredTodoItems} uppgifter) och {result.RestoredFamilyMembers} familjemedlemmar återställdes. Din aktuella inköpslista har bevarats.");
+                selectedFile = null;
+            }
+            else
+            {
+                restoreFeedback.ShowError(result.ErrorMessage ?? "Återställningen misslyckades. Ingen data ändrades.");
+            }
+        }
+        catch (Exception ex)
+        {
+            restoreFeedback.ShowError($"Återställningen misslyckades: {ex.Message}");
+        }
+        finally
+        {
+            isRestoring = false;
+        }
+    }
+}

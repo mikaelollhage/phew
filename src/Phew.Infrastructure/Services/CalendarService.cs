@@ -110,11 +110,17 @@ public class CalendarService
 
     public async Task<CalendarEvent> CreateEventAsync(
         CalendarEventInput input,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? clientOperationId = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         var normalized = ValidateAndNormalizeEventInput(input);
         var participantMemberIds = NormalizeParticipantIds(input.ParticipantMemberIds);
+        var normalizedOpId = string.IsNullOrWhiteSpace(clientOperationId)
+            ? null
+            : (clientOperationId.Trim().Length > OfflineMutationReceipt.MaxOperationIdLength
+                ? clientOperationId.Trim()[..OfflineMutationReceipt.MaxOperationIdLength]
+                : clientOperationId.Trim());
 
         var now = _timeProvider.GetUtcNow();
         var entity = new CalendarEvent
@@ -138,6 +144,31 @@ public class CalendarService
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
+        if (normalizedOpId != null)
+        {
+            var existingReceipt = await db.OfflineMutationReceipts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Module == "calendar" && r.OperationId == normalizedOpId, cancellationToken);
+
+            if (existingReceipt != null)
+            {
+                var existingEvent = await db.CalendarEvents
+                    .AsNoTracking()
+                    .Include(e => e.Participants)
+                    .FirstOrDefaultAsync(e => e.Id == existingReceipt.EntityId, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return existingEvent ?? new CalendarEvent
+                {
+                    Id = existingReceipt.EntityId,
+                    Title = normalized.Title,
+                    StartDate = input.StartDate,
+                    IsAllDay = input.IsAllDay,
+                    CreatedAt = existingReceipt.CreatedAt,
+                    UpdatedAt = existingReceipt.CreatedAt
+                };
+            }
+        }
+
         await ValidateParticipantMemberIdsAsync(db, participantMemberIds, cancellationToken);
         foreach (var memberId in participantMemberIds)
         {
@@ -150,6 +181,20 @@ public class CalendarService
         db.CalendarEvents.Add(entity);
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (normalizedOpId != null)
+        {
+            db.OfflineMutationReceipts.Add(new OfflineMutationReceipt
+            {
+                Module = "calendar",
+                OperationId = normalizedOpId,
+                EntityId = entity.Id,
+                RestoreGeneration = 0,
+                CreatedAt = now
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
 
         _notifier.NotifyChanged();

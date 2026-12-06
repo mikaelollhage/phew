@@ -1,0 +1,764 @@
+@page "/settings"
+@page "/installningar"
+@using System.Globalization
+@implements IDisposable
+@inject AdminClient AdminClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject AppThemeService ThemeService
+@inject IJSRuntime JSRuntime
+
+<PageTitle>Inställningar — PHEW!</PageTitle>
+
+@{
+    var activeMembers = allMembers
+        .Where(m => m.IsActive)
+        .OrderBy(m => m.Name, SwedishNameComparer)
+        .ThenBy(m => m.Id)
+        .ToList();
+    var currentPreference = ThemeService.Preference;
+}
+
+<ContextualFeedback State="familySuccessFeedback"
+                    Floating="true"
+                    CssClass="settings-success-toast" />
+
+<div class="settings-page-container">
+    <div class="page-header settings-page-header">
+        <h1 class="page-title">⚙️ Inställningar</h1>
+    </div>
+
+    <div class="settings-sections-grid">
+        <section class="detail-card settings-card settings-appearance-card" aria-label="Utseende">
+            <div class="settings-card-header">
+                <h2 class="detail-card-title">🎨 Utseende</h2>
+                <p class="settings-section-desc">
+                    Välj hur PHEW! ska se ut på den här enheten.
+                </p>
+            </div>
+
+            <div class="settings-theme-options" role="radiogroup" aria-label="Välj tema för utseende">
+                <button type="button"
+                        id="settings-theme-light-btn"
+                        @ref="_themeLightBtnRef"
+                        role="radio"
+                        aria-checked="@(currentPreference == ThemePreference.Light ? "true" : "false")"
+                        tabindex="@(currentPreference == ThemePreference.Light ? "0" : "-1")"
+                        data-theme-option="light"
+                        class="settings-theme-option-btn @(currentPreference == ThemePreference.Light ? "is-selected" : "")"
+                        @onclick="@(() => SelectThemePreferenceAsync(ThemePreference.Light))"
+                        @onkeydown="@(e => HandleThemeOptionKeyDownAsync(e, ThemePreference.Light))">
+                    <span class="settings-theme-preview settings-theme-preview-light" aria-hidden="true">
+                        <span class="settings-theme-preview-header">
+                            <span class="settings-theme-preview-dot"></span>
+                            <span class="settings-theme-preview-bar"></span>
+                        </span>
+                        <span class="settings-theme-preview-card">
+                            <span class="settings-theme-preview-lines">
+                                <span class="settings-theme-preview-line"></span>
+                                <span class="settings-theme-preview-line is-short"></span>
+                            </span>
+                            <span class="settings-theme-preview-action"></span>
+                        </span>
+                    </span>
+                    <span class="settings-theme-option-label-row">
+                        <span class="settings-theme-option-icon" aria-hidden="true">☀️</span>
+                        <span class="settings-theme-option-text">Ljust</span>
+                    </span>
+                </button>
+
+                <button type="button"
+                        id="settings-theme-dark-btn"
+                        @ref="_themeDarkBtnRef"
+                        role="radio"
+                        aria-checked="@(currentPreference == ThemePreference.Dark ? "true" : "false")"
+                        tabindex="@(currentPreference == ThemePreference.Dark ? "0" : "-1")"
+                        data-theme-option="dark"
+                        class="settings-theme-option-btn @(currentPreference == ThemePreference.Dark ? "is-selected" : "")"
+                        @onclick="@(() => SelectThemePreferenceAsync(ThemePreference.Dark))"
+                        @onkeydown="@(e => HandleThemeOptionKeyDownAsync(e, ThemePreference.Dark))">
+                    <span class="settings-theme-preview settings-theme-preview-dark" aria-hidden="true">
+                        <span class="settings-theme-preview-header">
+                            <span class="settings-theme-preview-dot"></span>
+                            <span class="settings-theme-preview-bar"></span>
+                        </span>
+                        <span class="settings-theme-preview-card">
+                            <span class="settings-theme-preview-lines">
+                                <span class="settings-theme-preview-line"></span>
+                                <span class="settings-theme-preview-line is-short"></span>
+                            </span>
+                            <span class="settings-theme-preview-action"></span>
+                        </span>
+                    </span>
+                    <span class="settings-theme-option-label-row">
+                        <span class="settings-theme-option-icon" aria-hidden="true">🌙</span>
+                        <span class="settings-theme-option-text">Mörkt</span>
+                    </span>
+                </button>
+
+                <button type="button"
+                        id="settings-theme-system-btn"
+                        @ref="_themeSystemBtnRef"
+                        role="radio"
+                        aria-checked="@(currentPreference == ThemePreference.System ? "true" : "false")"
+                        tabindex="@(currentPreference == ThemePreference.System ? "0" : "-1")"
+                        data-theme-option="system"
+                        class="settings-theme-option-btn @(currentPreference == ThemePreference.System ? "is-selected" : "")"
+                        @onclick="@(() => SelectThemePreferenceAsync(ThemePreference.System))"
+                        @onkeydown="@(e => HandleThemeOptionKeyDownAsync(e, ThemePreference.System))">
+                    <span class="settings-theme-preview settings-theme-preview-system" aria-hidden="true">
+                        <span class="settings-theme-preview-header">
+                            <span class="settings-theme-preview-dot"></span>
+                            <span class="settings-theme-preview-bar"></span>
+                        </span>
+                        <span class="settings-theme-preview-card">
+                            <span class="settings-theme-preview-lines">
+                                <span class="settings-theme-preview-line"></span>
+                                <span class="settings-theme-preview-line is-short"></span>
+                            </span>
+                            <span class="settings-theme-preview-action"></span>
+                        </span>
+                    </span>
+                    <span class="settings-theme-option-label-row">
+                        <span class="settings-theme-option-icon" aria-hidden="true">🖥️</span>
+                        <span class="settings-theme-option-text">System</span>
+                    </span>
+                </button>
+            </div>
+        </section>
+
+        <section class="detail-card settings-card settings-family-card"
+                 aria-label="Familjemedlemmar"
+                 data-phew-unsaved="@(activeDraft?.IsDirty == true ? "true" : null)"
+                 data-phew-pending="@((isBusy || isSavingMember) ? "true" : null)">
+            <div class="settings-card-header">
+                <h2 class="detail-card-title">👥 Familjemedlemmar (@activeMembers.Count)</h2>
+            </div>
+
+            @if (!Connectivity.IsEffectivelyOnline)
+            {
+                <p class="settings-empty-state">Hantering av familjemedlemmar kräver serveranslutning.</p>
+            }
+            else
+            {
+                <form class="settings-add-member-form" @onsubmit="AddMemberAsync" @onsubmit:preventDefault>
+                    <input id="settings-new-member-input"
+                           type="text"
+                           class="form-input-custom"
+                           maxlength="@FamilyMember.MaxNameLength"
+                           placeholder="Lägg till familjemedlem..."
+                           aria-label="Namn på ny familjemedlem"
+                           @bind="NewMemberName"
+                           @bind:event="oninput"
+                           disabled="@isBusy" />
+                    <button type="submit"
+                            id="settings-add-member-btn"
+                            class="btn-primary-custom settings-icon-btn settings-add-member-btn"
+                            title="Lägg till familjemedlem"
+                            aria-label="Lägg till familjemedlem"
+                            disabled="@(isBusy || string.IsNullOrWhiteSpace(newMemberName))">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.PersonAdd())" Color="Color.Custom" CustomColor="currentColor" />
+                    </button>
+                </form>
+
+                <ContextualFeedback State="familyErrorFeedback" CssClass="settings-family-feedback" />
+
+                @if (isLoading)
+                {
+                    <div class="settings-loading-state">
+                        <FluentProgressRing />
+                    </div>
+                }
+                else if (activeMembers.Count == 0)
+                {
+                    <p class="settings-empty-state">Inga familjemedlemmar ännu.</p>
+                }
+                else
+                {
+                    <div class="settings-member-list" role="list" aria-label="Familjemedlemmar">
+                        @foreach (var member in activeMembers)
+                        {
+                            var isEditing = activeDraft?.MemberId == member.Id;
+                            var editToggleId = $"settings-member-edit-btn-{member.Id}";
+                            var editorId = $"settings-member-editor-{member.Id}";
+                            var nameInputId = $"settings-member-name-input-{member.Id}";
+                            var colorLabelId = $"settings-member-color-label-{member.Id}";
+
+                            <div @key="member.Id"
+                                 class="settings-member-row @(isEditing ? "is-editing" : "")"
+                                 role="listitem"
+                                 data-member-id="@member.Id">
+                                <div class="settings-member-row-main">
+                                    <FamilyMemberLabel Name="@member.Name"
+                                                       ColorKey="@member.ColorKey"
+                                                       CssClass="settings-member-label"
+                                                       TextCssClass="settings-member-name" />
+                                    <div class="settings-member-actions">
+                                        <button type="button"
+                                                id="@editToggleId"
+                                                class="btn-secondary-custom settings-icon-btn settings-member-edit-btn @(isEditing ? "is-open" : "")"
+                                                title="@($"Redigera {member.Name}")"
+                                                aria-label="@($"Redigera {member.Name}")"
+                                                aria-expanded="@(isEditing ? "true" : "false")"
+                                                aria-controls="@editorId"
+                                                disabled="@(isBusy || isSavingMember)"
+                                                @onclick="@(() => ToggleEdit(member))"
+                                                @onkeydown="@(e => HandleEditToggleKeyDown(e, member.Id))">
+                                            @if (isEditing)
+                                            {
+                                                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                                            }
+                                            else
+                                            {
+                                                <FluentIcon Value="@(new Icons.Regular.Size20.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                            }
+                                        </button>
+                                    </div>
+                                </div>
+
+                                @if (isEditing && activeDraft != null)
+                                {
+                                    <div id="@editorId"
+                                         class="settings-member-editor"
+                                         role="region"
+                                         aria-label="@($"Redigera {member.Name}")"
+                                         @onkeydown="@(e => HandleEditorKeyDown(e, member.Id))">
+                                        <form class="settings-member-edit-form" @onsubmit="SaveEditAsync" @onsubmit:preventDefault>
+                                            <div class="settings-editor-field">
+                                                <label class="settings-editor-label" for="@nameInputId">Namn</label>
+                                                <input id="@nameInputId"
+                                                       type="text"
+                                                       class="form-input-custom settings-member-edit-input"
+                                                       maxlength="@FamilyMember.MaxNameLength"
+                                                       @bind="DraftName"
+                                                       @bind:event="oninput"
+                                                       disabled="@isSavingMember" />
+                                            </div>
+
+                                            <div class="settings-editor-field">
+                                                <span class="settings-editor-label" id="@colorLabelId">Personlig färg</span>
+                                                <div class="settings-color-grid" role="group" aria-labelledby="@colorLabelId">
+                                                    @foreach (var option in FamilyMemberColorPalette.Options)
+                                                    {
+                                                        var isSelected = string.Equals(activeDraft.DraftColorKey, option.Key, StringComparison.Ordinal);
+                                                        <button type="button"
+                                                                class="settings-color-option @(isSelected ? "is-selected" : "")"
+                                                                data-color-option="@option.Key"
+                                                                aria-label="@option.SwedishName"
+                                                                aria-pressed="@(isSelected ? "true" : "false")"
+                                                                disabled="@isSavingMember"
+                                                                @onclick="@(() => SelectDraftColor(option.Key))">
+                                                            <span class="settings-color-option-swatch"
+                                                                  style="@($"--member-color: {option.Hex};")"
+                                                                  aria-hidden="true">
+                                                                @if (isSelected)
+                                                                {
+                                                                    <span class="settings-color-option-check" aria-hidden="true">✓</span>
+                                                                }
+                                                            </span>
+                                                            <span class="settings-color-option-label">@option.SwedishName</span>
+                                                        </button>
+                                                    }
+                                                </div>
+                                            </div>
+
+                                            <ContextualFeedback State="editorErrorFeedback" CssClass="settings-inline-error" />
+
+                                            <div class="settings-member-editor-actions">
+                                                <button type="button"
+                                                        class="btn-secondary-custom settings-editor-cancel-btn"
+                                                        disabled="@isSavingMember"
+                                                        @onclick="CancelEdit">
+                                                    Avbryt
+                                                </button>
+                                                <button type="submit"
+                                                        class="btn-primary-custom settings-editor-save-btn"
+                                                        disabled="@(isSavingMember || !CanSaveDraft)">
+                                                    Spara
+                                                </button>
+                                            </div>
+                                        </form>
+
+                                        <hr class="settings-editor-separator" />
+
+                                        <div class="settings-editor-danger-zone">
+                                            <button type="button"
+                                                    class="settings-editor-delete-btn"
+                                                    disabled="@isSavingMember"
+                                                    @onclick="@(() => PromptDelete(member))">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                                <span>Ta bort familjemedlem</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </section>
+
+        <section class="detail-card settings-card settings-notifications-card" aria-label="Notiser">
+            <div class="settings-card-header">
+                <h2 class="detail-card-title">🔔 Notiser</h2>
+                <p class="settings-section-desc">
+                    Notisinställningarna gäller bara den här enheten och webbläsaren, inte globalt för alla familjemedlemmar.
+                </p>
+            </div>
+
+            <CalendarPushSettingsCard @ref="_pushSettingsCard"
+                                      OnSuccessFeedbackShown="HandlePushSuccessFeedbackShown" />
+        </section>
+
+        <section class="detail-card settings-card settings-about-card" aria-label="Om PHEW!">
+            <div class="settings-about-layout">
+                <img src="/phew-logo.webp"
+                     alt="PHEW! – Family life, sorted."
+                     width="136"
+                     height="136"
+                     class="settings-about-logo"
+                     loading="lazy"
+                     decoding="async" />
+                <div class="settings-about-body">
+                    <h2 class="detail-card-title settings-about-title">Om PHEW!</h2>
+                    <p class="settings-about-tagline">Family life, sorted.</p>
+                    <p class="settings-section-desc settings-about-desc">
+                        Vardagsorganisation för familjen — recept, veckomeny, inköpslista, kalender och att göra-listor på ett ställe.
+                    </p>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<ConfirmDialog IsVisible="@(memberToDelete != null)"
+               Title="Ta bort familjemedlem permanent"
+               Message="@GetDeleteConfirmationMessage()"
+               ConfirmText="Ja, ta bort permanent"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDeleteAsync"
+               OnCancel="@(() => memberToDelete = null)" />
+
+<ConfirmDialog IsVisible="@showDiscardDraftDialog"
+               Title="Vill du lämna redigeringen?"
+               Message="Dina osparade ändringar försvinner."
+               ConfirmText="Lämna utan att spara"
+               CancelText="Fortsätt redigera"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDiscardDraft"
+               OnCancel="CancelDiscardDraft" />
+
+@code {
+    private static readonly StringComparer SwedishNameComparer =
+        StringComparer.Create(CultureInfo.GetCultureInfo("sv-SE"), ignoreCase: true);
+
+    private List<FamilyMemberSummaryDto> allMembers = new();
+    private bool isLoading = true;
+    private bool isBusy;
+    private bool _isDisposed;
+
+    private string newMemberName = string.Empty;
+    private string NewMemberName
+    {
+        get => newMemberName;
+        set
+        {
+            newMemberName = value;
+            if (familyErrorFeedback.HasMessage) familyErrorFeedback.Clear();
+        }
+    }
+
+    private sealed class MemberEditDraft
+    {
+        public int MemberId { get; init; }
+        public string OriginalName { get; init; } = string.Empty;
+        public string OriginalColorKey { get; init; } = FamilyMemberColorPalette.DefaultKey;
+        public string DraftName { get; set; } = string.Empty;
+        public string DraftColorKey { get; set; } = FamilyMemberColorPalette.DefaultKey;
+
+        public bool IsNameDirty => !string.Equals(DraftName.Trim(), OriginalName, StringComparison.Ordinal);
+        public bool IsColorDirty => !string.Equals(DraftColorKey, OriginalColorKey, StringComparison.Ordinal);
+        public bool IsDirty => IsNameDirty || IsColorDirty;
+    }
+
+    private MemberEditDraft? activeDraft;
+    private bool isSavingMember;
+    private bool showDiscardDraftDialog;
+    private FamilyMemberSummaryDto? pendingSwitchTarget;
+    private bool pendingCollapseWithFocus;
+
+    private string DraftName
+    {
+        get => activeDraft?.DraftName ?? string.Empty;
+        set
+        {
+            if (activeDraft != null)
+            {
+                activeDraft.DraftName = value;
+                if (editorErrorFeedback.HasMessage) editorErrorFeedback.Clear();
+            }
+        }
+    }
+
+    private bool CanSaveDraft =>
+        activeDraft != null
+        && activeDraft.IsDirty
+        && !string.IsNullOrWhiteSpace(activeDraft.DraftName);
+
+    private FamilyMemberSummaryDto? memberToDelete;
+    private CalendarPushSettingsCard? _pushSettingsCard;
+    private ElementReference _themeLightBtnRef;
+    private ElementReference _themeDarkBtnRef;
+    private ElementReference _themeSystemBtnRef;
+    private string? _pendingFocusElementId;
+    private readonly FeedbackState familyErrorFeedback = new();
+    private readonly FeedbackState editorErrorFeedback = new();
+    private readonly FeedbackState familySuccessFeedback = new();
+
+    private void HandlePushSuccessFeedbackShown()
+    {
+        familySuccessFeedback.Clear();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        ThemeService.OnChange += HandleThemeChanged;
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        await LoadMembersAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_isDisposed)
+        {
+            await ThemeService.InitializeAsync<SettingsPage>(JSRuntime);
+        }
+
+        if (!string.IsNullOrEmpty(_pendingFocusElementId) && !_isDisposed)
+        {
+            var focusId = _pendingFocusElementId;
+            _pendingFocusElementId = null;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.focusElement", focusId);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    private async Task SelectThemePreferenceAsync(ThemePreference preference, bool focusButton = false)
+    {
+        await ThemeService.SetPreferenceAsync(JSRuntime, preference);
+        if (focusButton)
+        {
+            _pendingFocusElementId = preference switch
+            {
+                ThemePreference.Light => "settings-theme-light-btn",
+                ThemePreference.Dark => "settings-theme-dark-btn",
+                _ => "settings-theme-system-btn"
+            };
+        }
+    }
+
+    private async Task HandleThemeOptionKeyDownAsync(KeyboardEventArgs e, ThemePreference current)
+    {
+        ThemePreference? next = e.Key switch
+        {
+            "ArrowRight" or "ArrowDown" => current switch
+            {
+                ThemePreference.Light => ThemePreference.Dark,
+                ThemePreference.Dark => ThemePreference.System,
+                _ => ThemePreference.Light
+            },
+            "ArrowLeft" or "ArrowUp" => current switch
+            {
+                ThemePreference.Light => ThemePreference.System,
+                ThemePreference.Dark => ThemePreference.Light,
+                _ => ThemePreference.Dark
+            },
+            "Home" => ThemePreference.Light,
+            "End" => ThemePreference.System,
+            _ => null
+        };
+
+        if (next.HasValue)
+        {
+            await SelectThemePreferenceAsync(next.Value, focusButton: true);
+        }
+    }
+
+    private void HandleThemeChanged()
+    {
+        if (!_isDisposed) InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadMembersAsync()
+    {
+        try
+        {
+            var (members, _) = await AdminClient.GetFamilyMembersWithCacheAsync(includeInactive: false);
+            if (members != null)
+            {
+                allMembers = members;
+            }
+        }
+        catch
+        {
+            familyErrorFeedback.ShowError("Kunde inte ladda familjemedlemmar.");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task AddMemberAsync()
+    {
+        if (isBusy || string.IsNullOrWhiteSpace(newMemberName)) return;
+
+        isBusy = true;
+        familyErrorFeedback.Clear();
+
+        try
+        {
+            var created = await AdminClient.CreateFamilyMemberAsync(newMemberName.Trim());
+            newMemberName = string.Empty;
+            await LoadMembersAsync();
+            _pushSettingsCard?.ClearSuccessFeedback();
+            familySuccessFeedback.ShowSuccess($"Familjemedlemmen \"{created.Name}\" lades till.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            familyErrorFeedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            familyErrorFeedback.ShowError("Kunde inte lägga till familjemedlemmen.");
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void OpenEditor(FamilyMemberSummaryDto member)
+    {
+        var resolvedColor = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey).Key;
+        activeDraft = new MemberEditDraft
+        {
+            MemberId = member.Id,
+            OriginalName = member.Name,
+            OriginalColorKey = resolvedColor,
+            DraftName = member.Name,
+            DraftColorKey = resolvedColor
+        };
+        familyErrorFeedback.Clear();
+        editorErrorFeedback.Clear();
+    }
+
+    private void ToggleEdit(FamilyMemberSummaryDto member)
+    {
+        if (isBusy || isSavingMember) return;
+
+        if (activeDraft?.MemberId == member.Id)
+        {
+            RequestCloseOrSwitch(targetMember: null, restoreFocus: true);
+            return;
+        }
+
+        RequestCloseOrSwitch(targetMember: member, restoreFocus: false);
+    }
+
+    private void RequestCloseOrSwitch(FamilyMemberSummaryDto? targetMember, bool restoreFocus)
+    {
+        if (activeDraft == null || !activeDraft.IsDirty)
+        {
+            var closingMemberId = activeDraft?.MemberId;
+            if (targetMember != null)
+                OpenEditor(targetMember);
+            else
+                CloseEditor(restoreFocus, closingMemberId);
+            return;
+        }
+
+        pendingSwitchTarget = targetMember;
+        pendingCollapseWithFocus = restoreFocus;
+        showDiscardDraftDialog = true;
+    }
+
+    private void ConfirmDiscardDraft()
+    {
+        var closingMemberId = activeDraft?.MemberId;
+        var target = pendingSwitchTarget;
+        var restoreFocus = pendingCollapseWithFocus;
+
+        showDiscardDraftDialog = false;
+        pendingSwitchTarget = null;
+        pendingCollapseWithFocus = false;
+
+        if (target != null)
+            OpenEditor(target);
+        else
+            CloseEditor(restoreFocus, closingMemberId);
+    }
+
+    private void CancelDiscardDraft()
+    {
+        showDiscardDraftDialog = false;
+        pendingSwitchTarget = null;
+        pendingCollapseWithFocus = false;
+    }
+
+    private void SelectDraftColor(string colorKey)
+    {
+        if (activeDraft == null || isSavingMember) return;
+
+        if (FamilyMemberColorPalette.TryNormalizeKey(colorKey, out var normalized))
+        {
+            activeDraft.DraftColorKey = normalized;
+            if (editorErrorFeedback.HasMessage) editorErrorFeedback.Clear();
+        }
+    }
+
+    private void CloseEditor(bool restoreFocus, int? memberId)
+    {
+        activeDraft = null;
+        editorErrorFeedback.Clear();
+        if (restoreFocus && memberId.HasValue)
+        {
+            _pendingFocusElementId = $"settings-member-edit-btn-{memberId.Value}";
+        }
+    }
+
+    private void CancelEdit()
+    {
+        if (isSavingMember) return;
+        CloseEditor(restoreFocus: true, activeDraft?.MemberId);
+    }
+
+    private void HandleEditToggleKeyDown(KeyboardEventArgs e, int memberId)
+    {
+        if (e.Key == "Escape" && activeDraft?.MemberId == memberId && !isSavingMember)
+            RequestCloseOrSwitch(targetMember: null, restoreFocus: true);
+    }
+
+    private void HandleEditorKeyDown(KeyboardEventArgs e, int memberId)
+    {
+        if (e.Key == "Escape" && activeDraft?.MemberId == memberId && !isSavingMember && !showDiscardDraftDialog && memberToDelete == null)
+            RequestCloseOrSwitch(targetMember: null, restoreFocus: true);
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (isBusy || isSavingMember || activeDraft == null || !CanSaveDraft) return;
+
+        isSavingMember = true;
+        editorErrorFeedback.Clear();
+        var draft = activeDraft;
+
+        try
+        {
+            var updated = await AdminClient.UpdateFamilyMemberAsync(draft.MemberId, new UpdateFamilyMemberRequest
+            {
+                Name = draft.DraftName.Trim(),
+                ColorKey = draft.DraftColorKey,
+                ExpectedOriginalName = draft.OriginalName,
+                ExpectedOriginalColorKey = draft.OriginalColorKey
+            });
+
+            activeDraft = null;
+            await LoadMembersAsync();
+            _pendingFocusElementId = $"settings-member-edit-btn-{updated.Id}";
+            _pushSettingsCard?.ClearSuccessFeedback();
+            familySuccessFeedback.ShowSuccess($"Uppgifterna för \"{updated.Name}\" sparades.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        {
+            editorErrorFeedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            editorErrorFeedback.ShowError("Familjemedlemmen kunde inte sparas. Försök igen.");
+        }
+        finally
+        {
+            isSavingMember = false;
+        }
+    }
+
+    private void PromptDelete(FamilyMemberSummaryDto member)
+    {
+        familyErrorFeedback.Clear();
+        memberToDelete = member;
+    }
+
+    private string GetDeleteConfirmationMessage()
+    {
+        if (memberToDelete == null) return string.Empty;
+        return $"Vill du ta bort '{memberToDelete.Name}' permanent? Medlemmen tas bort för gott, och eventuella kopplingar till kalenderhändelser samt individuella receptbetyg tas också bort. Själva kalenderhändelserna och recepten finns kvar. Detta kan inte ångras utan att återställa en säkerhetskopia.";
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (memberToDelete == null || isBusy) return;
+
+        var target = memberToDelete;
+        memberToDelete = null;
+        isBusy = true;
+        familyErrorFeedback.Clear();
+
+        try
+        {
+            await AdminClient.DeleteFamilyMemberAsync(target.Id);
+            if (activeDraft?.MemberId == target.Id)
+            {
+                activeDraft = null;
+                editorErrorFeedback.Clear();
+            }
+            await LoadMembersAsync();
+            _pushSettingsCard?.ClearSuccessFeedback();
+            familySuccessFeedback.ShowSuccess($"\"{target.Name}\" togs bort permanent.");
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
+        {
+            familyErrorFeedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            familyErrorFeedback.ShowError("Kunde inte ta bort familjemedlemmen.");
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (_isDisposed || !string.Equals(module, "family", StringComparison.Ordinal)) return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            await LoadMembersAsync();
+            if (activeDraft != null && !activeDraft.IsDirty && allMembers.All(m => m.Id != activeDraft.MemberId))
+            {
+                activeDraft = null;
+                editorErrorFeedback.Clear();
+            }
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed) return;
+        _isDisposed = true;
+        ThemeService.OnChange -= HandleThemeChanged;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+    }
+}

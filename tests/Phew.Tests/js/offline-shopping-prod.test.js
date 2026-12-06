@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const assert = require('assert').strict;
 const path = require('path');
@@ -31,15 +31,13 @@ async function loadModules() {
     const modelUrl = pathToFileURL(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline/shopping-sync-model.js')).href;
     const storeUrl = pathToFileURL(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline/shopping-offline-store.js')).href;
     const engineUrl = pathToFileURL(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline/shopping-sync-engine.js')).href;
-    const reconnectUrl = path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/reconnect-handler.js');
 
     const dbMod = await import(dbUrl);
     const modelMod = await import(modelUrl);
     const storeMod = await import(storeUrl);
     const engineMod = await import(engineUrl);
-    const reconnectMod = require(reconnectUrl);
 
-    return { dbMod, modelMod, storeMod, engineMod, reconnectMod };
+    return { dbMod, modelMod, storeMod, engineMod };
 }
 
 function getByKeyPath(record, keyPath) {
@@ -206,8 +204,8 @@ function makeSnapshot(overrides = {}) {
         serverRevision: 10,
         generatedAtUtc: '2026-12-05T10:00:00Z',
         items: [
-            { id: 101, displayText: '1,5 l mellanmjölk', name: 'mellanmjölk', quantity: 1.5, quantityMax: null, unit: 'l', isChecked: false, sortOrder: 1 },
-            { id: 102, displayText: '1 pkt smör', name: 'smör', quantity: 1, quantityMax: null, unit: 'pkt', isChecked: true, sortOrder: 2 }
+            { id: 101, displayText: '1,5 l mellanmjÃ¶lk', name: 'mellanmjÃ¶lk', quantity: 1.5, quantityMax: null, unit: 'l', isChecked: false, sortOrder: 1 },
+            { id: 102, displayText: '1 pkt smÃ¶r', name: 'smÃ¶r', quantity: 1, quantityMax: null, unit: 'pkt', isChecked: true, sortOrder: 2 }
         ]
     }, overrides);
 }
@@ -237,7 +235,7 @@ test('enqueueSetChecked includes ExpectedState for server items and rejects miss
     const { op } = await store.enqueueSetChecked({ key: 'srv:101', desiredChecked: true });
     assert.equal(op.targetServerItemId, 101);
     assert.equal(op.desiredChecked, true);
-    assert.deepEqual(op.expectedState, { quantity: 1.5, quantityMax: null, unit: 'l', name: 'mellanmjölk' });
+    assert.deepEqual(op.expectedState, { quantity: 1.5, quantityMax: null, unit: 'l', name: 'mellanmjÃ¶lk' });
 });
 
 test('lost response retry sends same opId and handles duplicate with OriginalOutcome', async () => {
@@ -309,7 +307,7 @@ test('in-flight new operations are preserved and synced in subsequent batch', as
     const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
     await store.saveServerSnapshot(makeSnapshot());
 
-    const first = await store.enqueueAddItem('Mjöl');
+    const first = await store.enqueueAddItem('MjÃ¶l');
     let secondOp = null;
     let callCount = 0;
 
@@ -318,7 +316,7 @@ test('in-flight new operations are preserved and synced in subsequent batch', as
         const body = JSON.parse(opts.body);
         if (callCount === 1) {
             // Simulate user adding another item while batch 1 is in flight!
-            const added = await store.enqueueAddItem('Ägg');
+            const added = await store.enqueueAddItem('Ã„gg');
             secondOp = added.op;
             return {
                 ok: true,
@@ -429,7 +427,7 @@ test('HTTP 409 identity_mismatch preserves pending ops until explicit reset', as
     const db = new dbMod.PhewOfflineDatabase(createInMemoryIndexedDb());
     const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
     await store.saveServerSnapshot(makeSnapshot());
-    await store.enqueueAddItem('Bröd');
+    await store.enqueueAddItem('BrÃ¶d');
 
     const fetchFn = async (url, opts) => {
         if (opts.method === 'POST') {
@@ -495,52 +493,6 @@ test('IndexedDB write failure surfaces STORAGE_ERROR without silent loss', async
     );
 });
 
-test('reconnect-handler reveals Fortsätt handla offline button when snapshot exists', async () => {
-    const { reconnectMod } = await loadModules();
-    const listeners = new Map();
-    const offlineBtn = {
-        hidden: true,
-        addEventListener: (ev, fn) => listeners.set('btn:' + ev, fn),
-        removeEventListener: () => {}
-    };
-    const modal = {
-        attributes: {},
-        setAttribute(k, v) { this.attributes[k] = v; },
-        addEventListener: (ev, fn) => listeners.set('modal:' + ev, fn),
-        removeEventListener: () => {},
-        querySelector: () => null,
-        querySelectorAll: (sel) => sel === '[data-reconnect-action="offline-shopping"]' ? [offlineBtn] : []
-    };
-
-    let navigated = false;
-    const ctrl = reconnectMod.createReconnectController({
-        documentObj: {
-            visibilityState: 'visible',
-            documentElement: { classList: { add() {}, remove() {} } },
-            getElementById: (id) => id === 'components-reconnect-modal' ? modal : null,
-            addEventListener() {},
-            removeEventListener() {},
-            querySelector: () => null,
-            querySelectorAll: () => []
-        },
-        windowObj: { addEventListener() {}, removeEventListener() {}, location: { pathname: '/', search: '' } },
-        navigatorObj: { onLine: false },
-        storageObj: null,
-        blazorObj: {},
-        hasOfflineShoppingFn: async () => true,
-        navigateOfflineFn: () => { navigated = true; }
-    });
-
-    ctrl.handleReconnectStateChanged({ detail: { state: 'failed' } });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(offlineBtn.hidden, false);
-
-    listeners.get('btn:click')();
-    assert.equal(navigated, true);
-
-    ctrl.dispose();
-});
-
 test('P0: identity reset allocates fresh clientId, preserves unresolved ops for review, and syncs new ops cleanly after rollback', async () => {
     const { dbMod, storeMod, engineMod } = await loadModules();
     const db = new dbMod.PhewOfflineDatabase(createInMemoryIndexedDb());
@@ -548,7 +500,7 @@ test('P0: identity reset allocates fresh clientId, preserves unresolved ops for 
     await store.saveServerSnapshot(makeSnapshot({ datasetId: 'ds-1', syncEpoch: 'ep-1', serverRevision: 10 }));
 
     // Client 1 syncs seq 1..2 before rollback
-    const op1 = await store.enqueueAddItem('Mjölk');
+    const op1 = await store.enqueueAddItem('MjÃ¶lk');
     const originalClientId = op1.meta.clientId;
     assert.ok(originalClientId);
 
@@ -608,10 +560,10 @@ test('P0: identity reset allocates fresh clientId, preserves unresolved ops for 
     assert.equal(state.pendingOps.length, 0);
     assert.equal(state.conflicts.length, 1);
     assert.equal(state.conflicts[0].outcome, 'identity_reset_preserved');
-    assert.equal(state.conflicts[0].itemLabel, 'Mjölk');
+    assert.equal(state.conflicts[0].itemLabel, 'MjÃ¶lk');
 
     // New offline op after rollback must sync at seq=1 under fresh clientId
-    await store.enqueueAddItem('Smör');
+    await store.enqueueAddItem('SmÃ¶r');
     const syncRes = await engine.syncNow();
     assert.equal(syncRes.status, 'synced');
     assert.notEqual(lastPostedPayload.clientId, originalClientId);
@@ -708,15 +660,15 @@ test('P2: local-item set_checked populates itemLabel and conflict messages are c
     const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
     await store.saveServerSnapshot(makeSnapshot());
 
-    const added = await store.enqueueAddItem('3 st päron');
+    const added = await store.enqueueAddItem('3 st pÃ¤ron');
     const checked = await store.enqueueSetChecked({ key: `loc:${added.op.localItemId}`, desiredChecked: true });
-    assert.equal(checked.op.itemLabel, '3 st päron');
+    assert.equal(checked.op.itemLabel, '3 st pÃ¤ron');
 
     const msg = modelMod.formatConflictMessageSv({
         outcome: modelMod.OUTCOMES.CONFLICT_MISSING_MAPPING,
         itemLabel: checked.op.itemLabel
     });
-    assert.ok(msg.includes('3 st päron'));
+    assert.ok(msg.includes('3 st pÃ¤ron'));
     assert.ok(!msg.includes('mapping'));
 });
 
@@ -796,63 +748,6 @@ test('withOfflineLock cleans up in-process lock map and serializes concurrent ca
     assert.deepEqual(order, ['a-start', 'a-end', 'b-start', 'b-end']);
 });
 
-test('reconnect-handler protects unsaved drafts with confirmation before navigating to offline shopping', async () => {
-    const { reconnectMod } = await loadModules();
-    const listeners = new Map();
-    const offlineBtn = {
-        hidden: true,
-        addEventListener: (ev, fn) => listeners.set('btn:' + ev, fn),
-        removeEventListener: () => {}
-    };
-    const modal = {
-        attributes: {},
-        setAttribute(k, v) { this.attributes[k] = v; },
-        addEventListener: (ev, fn) => listeners.set('modal:' + ev, fn),
-        removeEventListener: () => {},
-        querySelector: () => null,
-        querySelectorAll: (sel) => sel === '[data-reconnect-action="offline-shopping"]' ? [offlineBtn] : []
-    };
-
-    let confirmAnswer = false;
-    let confirmCalls = 0;
-    let navigated = false;
-
-    const ctrl = reconnectMod.createReconnectController({
-        documentObj: {
-            visibilityState: 'visible',
-            documentElement: { classList: { add() {}, remove() {} } },
-            getElementById: (id) => id === 'components-reconnect-modal' ? modal : null,
-            addEventListener() {},
-            removeEventListener() {},
-            querySelector: (sel) => sel === '[data-phew-unsaved="true"]' ? {} : null,
-            querySelectorAll: () => []
-        },
-        windowObj: { addEventListener() {}, removeEventListener() {}, location: { pathname: '/', search: '' } },
-        navigatorObj: { onLine: false },
-        storageObj: null,
-        blazorObj: {},
-        hasOfflineShoppingFn: async () => true,
-        confirmFn: () => { confirmCalls++; return confirmAnswer; },
-        navigateOfflineFn: () => { navigated = true; }
-    });
-
-    ctrl.handleReconnectStateChanged({ detail: { state: 'failed' } });
-    await new Promise((r) => setTimeout(r, 10));
-
-    // User cancels confirmation -> must not navigate
-    listeners.get('btn:click')();
-    assert.equal(confirmCalls, 1);
-    assert.equal(navigated, false);
-
-    // User confirms -> navigates
-    confirmAnswer = true;
-    listeners.get('btn:click')();
-    assert.equal(confirmCalls, 2);
-    assert.equal(navigated, true);
-
-    ctrl.dispose();
-});
-
 test('deriveShoppingListState orders checked items by CheckedOrder DESC with zero jump after sync', async () => {
     const { modelMod } = await loadModules();
     const snapshot = modelMod.normalizeServerSnapshot({
@@ -860,10 +755,10 @@ test('deriveShoppingListState orders checked items by CheckedOrder DESC with zer
         syncEpoch: 'ep-1',
         serverRevision: 10,
         items: [
-            { id: 1, name: 'Mjölk', displayText: '1 l mjölk', isChecked: false, checkedOrder: null, sortOrder: 1 },
-            { id: 2, name: 'Bröd', displayText: 'Bröd', isChecked: false, checkedOrder: null, sortOrder: 2 },
-            { id: 3, name: 'Smör', displayText: 'Smör', isChecked: true, checkedOrder: 5, sortOrder: 3 },
-            { id: 4, name: 'Ägg', displayText: 'Ägg', isChecked: true, checkedOrder: null, sortOrder: 4 }
+            { id: 1, name: 'MjÃ¶lk', displayText: '1 l mjÃ¶lk', isChecked: false, checkedOrder: null, sortOrder: 1 },
+            { id: 2, name: 'BrÃ¶d', displayText: 'BrÃ¶d', isChecked: false, checkedOrder: null, sortOrder: 2 },
+            { id: 3, name: 'SmÃ¶r', displayText: 'SmÃ¶r', isChecked: true, checkedOrder: 5, sortOrder: 3 },
+            { id: 4, name: 'Ã„gg', displayText: 'Ã„gg', isChecked: true, checkedOrder: null, sortOrder: 4 }
         ]
     });
 
@@ -875,10 +770,10 @@ test('deriveShoppingListState orders checked items by CheckedOrder DESC with zer
     ];
 
     const optimistic = modelMod.deriveShoppingListState(snapshot, pendingOps, [], []);
-    // Unchecked: Mjölk (1) and Smör (3, unchecked by op-4) in original SortOrder
-    assert.deepEqual(optimistic.uncheckedItems.map((i) => i.name), ['Mjölk', 'Smör']);
-    // Checked: Kaffe (checkedOrder 7) -> Bröd (checkedOrder 6) -> Ägg (legacy null)
-    assert.deepEqual(optimistic.checkedItems.map((i) => i.name), ['Kaffe', 'Bröd', 'Ägg']);
+    // Unchecked: MjÃ¶lk (1) and SmÃ¶r (3, unchecked by op-4) in original SortOrder
+    assert.deepEqual(optimistic.uncheckedItems.map((i) => i.name), ['MjÃ¶lk', 'SmÃ¶r']);
+    // Checked: Kaffe (checkedOrder 7) -> BrÃ¶d (checkedOrder 6) -> Ã„gg (legacy null)
+    assert.deepEqual(optimistic.checkedItems.map((i) => i.name), ['Kaffe', 'BrÃ¶d', 'Ã„gg']);
 
     // Authoritative server snapshot after sync must produce the exact same order
     const syncedSnapshot = modelMod.normalizeServerSnapshot({
@@ -886,114 +781,15 @@ test('deriveShoppingListState orders checked items by CheckedOrder DESC with zer
         syncEpoch: 'ep-1',
         serverRevision: 11,
         items: [
-            { id: 1, name: 'Mjölk', displayText: '1 l mjölk', isChecked: false, checkedOrder: null, sortOrder: 1 },
-            { id: 3, name: 'Smör', displayText: 'Smör', isChecked: false, checkedOrder: null, sortOrder: 3 },
+            { id: 1, name: 'MjÃ¶lk', displayText: '1 l mjÃ¶lk', isChecked: false, checkedOrder: null, sortOrder: 1 },
+            { id: 3, name: 'SmÃ¶r', displayText: 'SmÃ¶r', isChecked: false, checkedOrder: null, sortOrder: 3 },
             { id: 5, name: 'Kaffe', displayText: 'Kaffe', isChecked: true, checkedOrder: 7, sortOrder: 5 },
-            { id: 2, name: 'Bröd', displayText: 'Bröd', isChecked: true, checkedOrder: 6, sortOrder: 2 },
-            { id: 4, name: 'Ägg', displayText: 'Ägg', isChecked: true, checkedOrder: null, sortOrder: 4 }
+            { id: 2, name: 'BrÃ¶d', displayText: 'BrÃ¶d', isChecked: true, checkedOrder: 6, sortOrder: 2 },
+            { id: 4, name: 'Ã„gg', displayText: 'Ã„gg', isChecked: true, checkedOrder: null, sortOrder: 4 }
         ]
     });
 
     const synced = modelMod.deriveShoppingListState(syncedSnapshot, [], [], []);
     assert.deepEqual(synced.uncheckedItems.map((i) => i.name), optimistic.uncheckedItems.map((i) => i.name));
     assert.deepEqual(synced.checkedItems.map((i) => i.name), optimistic.checkedItems.map((i) => i.name));
-});
-
-test('offline transition coordinator handles guarded auto-return, conflict blocking, interaction debounce, and prolonged outage recovery', async () => {
-    const coordUrl = pathToFileURL(path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline/offline-transition-coordinator.js')).href;
-    const { createOfflineTransitionCoordinator } = await import(coordUrl);
-
-    let nowMs = 100000;
-    let nextId = 1;
-    const timers = new Map();
-    const storageMap = new Map();
-    const storage = {
-        getItem: (k) => storageMap.has(k) ? storageMap.get(k) : null,
-        setItem: (k, v) => storageMap.set(k, String(v))
-    };
-
-    const setTimeoutFn = (fn, ms) => {
-        const id = nextId++;
-        timers.set(id, { fn, runAt: nowMs + ms });
-        return id;
-    };
-    const clearTimeoutFn = (id) => timers.delete(id);
-    const advanceBy = async (ms) => {
-        nowMs += ms;
-        const due = [...timers.entries()].filter(([, t]) => t.runAt <= nowMs).sort((a, b) => a[1].runAt - b[1].runAt);
-        for (const [id, t] of due) {
-            timers.delete(id);
-            await t.fn();
-        }
-    };
-
-    let ctx = {
-        isVisible: true,
-        checkedOnce: true,
-        browserOnline: true,
-        serverReachable: false,
-        isSyncing: false,
-        hasSnapshot: true,
-        pendingCount: 0,
-        conflictCount: 1,
-        hasIdentityMismatch: false,
-        hasPartialStorageLoss: false,
-        hasActiveError: false,
-        hasUnsavedQuickAdd: false
-    };
-
-    let probeCount = 0;
-    let navigatedUrl = null;
-
-    const coord = createOfflineTransitionCoordinator({
-        storageObj: storage,
-        setTimeoutFn,
-        clearTimeoutFn,
-        nowFn: () => nowMs,
-        getContextFn: () => ctx,
-        runRecoveryProbeFn: async () => {
-            probeCount++;
-            if (probeCount === 2) {
-                ctx.serverReachable = true;
-            }
-        },
-        navigateOnlineFn: (url) => { navigatedUrl = url; }
-    });
-
-    // 1. Prolonged server outage while navigator.onLine=true: probes at 10s then 20s
-    coord.evaluate();
-    await advanceBy(9999);
-    assert.equal(probeCount, 0);
-    await advanceBy(1);
-    assert.equal(probeCount, 1);
-
-    await advanceBy(19999);
-    assert.equal(probeCount, 1);
-    await advanceBy(1);
-    assert.equal(probeCount, 2);
-    assert.equal(ctx.serverReachable, true);
-
-    // 2. Conflict blocks automatic return even when server is reachable
-    coord.evaluate();
-    await advanceBy(5000);
-    assert.equal(navigatedUrl, null);
-
-    // 3. Unsaved quick-add input blocks automatic return
-    ctx.conflictCount = 0;
-    ctx.hasUnsavedQuickAdd = true;
-    coord.evaluate();
-    await advanceBy(5000);
-    assert.equal(navigatedUrl, null);
-
-    // 4. Clearing quick-add starts 2500ms stability debounce; user tap resets it
-    ctx.hasUnsavedQuickAdd = false;
-    coord.evaluate();
-    await advanceBy(2000);
-    coord.noteUserInteraction();
-    await advanceBy(1000);
-    assert.equal(navigatedUrl, null, 'Interaction must reset 2500ms stability debounce');
-    await advanceBy(1500);
-    assert.equal(navigatedUrl, '/inkopslista');
-
-    coord.dispose();
 });

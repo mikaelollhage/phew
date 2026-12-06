@@ -1,0 +1,213 @@
+<section class="calendar-day-card calendar-day-section @(IsToday ? "is-today" : "") @(OrderedOccurrences.Count == 0 ? "is-empty" : "has-events")"
+         data-date="@Date.ToString("yyyy-MM-dd")"
+         aria-label="@CalendarDisplayHelper.FormatDayHeadingSentenceCase(Date)">
+    <div class="calendar-day-header">
+        <div class="calendar-day-title-group">
+            <h2 class="calendar-day-heading">@CalendarDisplayHelper.FormatDayHeadingSentenceCase(Date)</h2>
+            @if (IsToday)
+            {
+                <span class="calendar-day-today-indicator">Idag</span>
+            }
+        </div>
+
+        <button type="button"
+                class="calendar-day-add-btn"
+                aria-label="@($"Lägg till händelse {CalendarDisplayHelper.FormatDayHeadingSentenceCase(Date).ToLower(CalendarDisplayHelper.SwedishCulture)}")"
+                title="@($"Lägg till händelse {CalendarWeek.GetSwedishDayName(Date).ToLower(CalendarDisplayHelper.SwedishCulture)}")"
+                @onclick="HandleAddClicked">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </div>
+
+    @if (OrderedOccurrences.Count == 0)
+    {
+        <div class="calendar-day-empty">
+            <span class="calendar-day-empty-text">@EmptyMessage</span>
+        </div>
+    }
+    else
+    {
+        <ul class="calendar-events-list" aria-label="@($"Händelser {CalendarWeek.GetSwedishDayName(Date)}")">
+            @foreach (var occurrence in OrderedOccurrences)
+            {
+                var timeLabel = CalendarDisplayHelper.FormatTimeRange(occurrence.IsAllDay, occurrence.StartTime, occurrence.EndTime);
+                var reminderLabel = CalendarDisplayHelper.FormatReminderLabel(occurrence.IsAllDay, occurrence.ReminderMinutesBefore);
+                var occurrenceKey = CalendarDisplayHelper.GetOccurrenceKey(occurrence);
+                var isExpanded = ExpandedOccurrenceKeys?.Contains(occurrenceKey) == true;
+                var hasDetailsMeta = !string.IsNullOrWhiteSpace(occurrence.Location) ||
+                                     occurrence.FamilyMembers.Count >= 2 ||
+                                     !string.IsNullOrWhiteSpace(occurrence.Notes);
+                var isShared = occurrence.ParticipantMemberIds.Count == 0 && occurrence.FamilyMembers.Count == 0;
+                var participantText = occurrence.FamilyMembers.Count == 1
+                    ? occurrence.FamilyMembers[0]
+                    : occurrence.FamilyMembers.Count >= 2
+                        ? $"{occurrence.FamilyMembers.Count} deltagare"
+                        : isShared
+                            ? "Gemensam"
+                            : null;
+
+                <li class="calendar-event-item @(occurrence.IsAllDay ? "is-all-day" : "is-timed") @(isExpanded ? "is-expanded" : "")"
+                    data-event-id="@occurrence.CalendarEventId"
+                    data-occurrence-key="@occurrenceKey">
+                    <button type="button"
+                            class="calendar-event-summary-btn @(isExpanded ? "is-expanded" : "")"
+                            aria-expanded="@(isExpanded ? "true" : "false")"
+                            aria-label="@(isExpanded ? $"Dölj detaljer för {occurrence.Title}" : $"Visa detaljer för {occurrence.Title}")"
+                            @onclick="@(() => HandleToggleExpandedClicked(occurrenceKey))">
+                        <span class="calendar-row-time @(occurrence.IsAllDay ? "is-all-day" : "")">@timeLabel</span>
+
+                        <span class="calendar-row-content">
+                            <span class="calendar-event-title">
+                                @occurrence.Title
+                                @if (occurrence.CalendarEventId < 0)
+                                {
+                                    <span class="shopping-local-badge" title="Sparad lokalt — väntar på synkronisering">Lokal</span>
+                                }
+                            </span>
+
+                            @if (!string.IsNullOrEmpty(participantText) || occurrence.IsRecurring || occurrence.ReminderMinutesBefore.HasValue)
+                            {
+                                <span class="calendar-row-meta">
+                                    @if (!string.IsNullOrEmpty(participantText))
+                                    {
+                                        <span class="calendar-event-participant-text"
+                                              title="@(occurrence.FamilyMembers.Count >= 2 ? string.Join(", ", occurrence.FamilyMembers) : participantText)">
+                                            @participantText
+                                        </span>
+                                    }
+
+                                    @if (occurrence.IsRecurring || occurrence.ReminderMinutesBefore.HasValue)
+                                    {
+                                        <span class="calendar-event-indicators">
+                                            @if (occurrence.IsRecurring)
+                                            {
+                                                var recurrenceTooltip = CalendarDisplayHelper.FormatRecurrenceSummary(
+                                                    occurrence.RecurrenceIntervalWeeks,
+                                                    occurrence.RecurrenceDaysOfWeekMask);
+                                                <span class="calendar-row-indicator calendar-recurring-indicator"
+                                                      title="@($"Återkommande: {recurrenceTooltip}")"
+                                                      aria-label="@($"Återkommande: {recurrenceTooltip}")">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" />
+                                                </span>
+                                            }
+                                            @if (occurrence.ReminderMinutesBefore.HasValue)
+                                            {
+                                                <span class="calendar-row-indicator calendar-reminder-indicator"
+                                                      title="@($"Påminnelse: {reminderLabel}")"
+                                                      aria-label="@($"Påminnelse: {reminderLabel}")">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" />
+                                                </span>
+                                            }
+                                        </span>
+                                    }
+                                </span>
+                            }
+                        </span>
+
+                        <span class="calendar-event-chevron @(isExpanded ? "is-expanded" : "")" aria-hidden="true">
+                            @if (isExpanded)
+                            {
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                            }
+                            else
+                            {
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                            }
+                        </span>
+                    </button>
+
+                    @if (isExpanded)
+                    {
+                        <div class="calendar-event-details">
+                            @if (hasDetailsMeta)
+                            {
+                                <div class="calendar-event-details-meta">
+                                    @if (!string.IsNullOrWhiteSpace(occurrence.Location))
+                                    {
+                                        <div class="calendar-event-detail-row calendar-event-location">
+                                            <span class="calendar-event-detail-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Location())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span>@occurrence.Location</span>
+                                        </div>
+                                    }
+                                    @if (occurrence.FamilyMembers.Count >= 2)
+                                    {
+                                        <div class="calendar-event-detail-row calendar-event-members" aria-label="Tilldelade personer">
+                                            <span class="calendar-event-detail-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span class="calendar-event-members-text">@string.Join(", ", occurrence.FamilyMembers)</span>
+                                        </div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(occurrence.Notes))
+                                    {
+                                        <p class="calendar-event-notes">@occurrence.Notes</p>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="calendar-event-empty-details">Ingen övrig information.</p>
+                            }
+
+                            @if (!DisableServerMutations && occurrence.CalendarEventId > 0)
+                            {
+                                <div class="calendar-event-details-actions">
+                                    <button type="button"
+                                            class="calendar-event-action-btn calendar-event-edit-btn"
+                                            aria-label="Redigera"
+                                            title="Redigera"
+                                            @onclick="@(() => HandleEditClicked(occurrence))">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                        <span class="calendar-event-action-label">Redigera</span>
+                                    </button>
+                                    <button type="button"
+                                            class="calendar-event-action-btn calendar-event-delete-btn"
+                                            aria-label="Radera"
+                                            title="Radera"
+                                            @onclick="@(() => HandleDeleteClicked(occurrence))">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                        <span class="calendar-event-action-label">Radera</span>
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly Date { get; set; }
+    [Parameter] public bool IsToday { get; set; }
+    [Parameter] public bool DisableServerMutations { get; set; }
+    [Parameter] public IReadOnlyList<CalendarOccurrenceDto> Occurrences { get; set; } = [];
+    [Parameter] public string EmptyMessage { get; set; } = "Inga aktiviteter";
+    [Parameter] public IReadOnlySet<string>? ExpandedOccurrenceKeys { get; set; }
+    [Parameter] public EventCallback<string> OnToggleEventExpanded { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnAddEvent { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnEditEvent { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnDeleteEvent { get; set; }
+
+    private IReadOnlyList<CalendarOccurrenceDto> OrderedOccurrences => Occurrences
+        .OrderBy(o => o.IsAllDay ? 0 : 1)
+        .ThenBy(o => o.StartTime)
+        .ThenBy(o => o.EndTime)
+        .ThenBy(o => o.Title, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private Task HandleToggleExpandedClicked(string occurrenceKey) =>
+        OnToggleEventExpanded.HasDelegate ? OnToggleEventExpanded.InvokeAsync(occurrenceKey) : Task.CompletedTask;
+
+    private Task HandleAddClicked() =>
+        OnAddEvent.HasDelegate ? OnAddEvent.InvokeAsync(Date) : Task.CompletedTask;
+
+    private Task HandleEditClicked(CalendarOccurrenceDto occurrence) =>
+        OnEditEvent.HasDelegate ? OnEditEvent.InvokeAsync(occurrence) : Task.CompletedTask;
+
+    private Task HandleDeleteClicked(CalendarOccurrenceDto occurrence) =>
+        OnDeleteEvent.HasDelegate ? OnDeleteEvent.InvokeAsync(occurrence) : Task.CompletedTask;
+}

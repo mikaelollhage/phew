@@ -43,6 +43,7 @@ public class AppDbContext : DbContext
     public DbSet<ShoppingListSyncClient> ShoppingListSyncClients => Set<ShoppingListSyncClient>();
     public DbSet<ShoppingListSyncReceipt> ShoppingListSyncReceipts => Set<ShoppingListSyncReceipt>();
     public DbSet<ShoppingListSyncItemMapping> ShoppingListSyncItemMappings => Set<ShoppingListSyncItemMapping>();
+    public DbSet<OfflineMutationReceipt> OfflineMutationReceipts => Set<OfflineMutationReceipt>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -510,6 +511,20 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => new { e.ClientId, e.LocalItemId })
                 .IsUnique()
                 .HasDatabaseName("IX_ShoppingListSyncItemMappings_ClientId_LocalItemId");
+        });
+
+        // OfflineMutationReceipt (durable restart-safe idempotency for Todo and Calendar offline mutations)
+        modelBuilder.Entity<OfflineMutationReceipt>(entity =>
+        {
+            entity.HasKey(e => new { e.Module, e.OperationId });
+            entity.Property(e => e.Module).IsRequired().HasMaxLength(OfflineMutationReceipt.MaxModuleLength);
+            entity.Property(e => e.OperationId).IsRequired().HasMaxLength(OfflineMutationReceipt.MaxOperationIdLength);
+            entity.Property(e => e.EntityId).IsRequired();
+            entity.Property(e => e.RestoreGeneration).IsRequired();
+            entity.Property(e => e.CreatedAt).IsRequired();
+
+            entity.HasIndex(e => e.CreatedAt)
+                .HasDatabaseName("IX_OfflineMutationReceipts_CreatedAt");
         });
     }
 }

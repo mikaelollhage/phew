@@ -1,0 +1,430 @@
+@inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject AppNotificationService NotificationService
+@inject AppThemeService ThemeService
+@inject LocalDateSyncService LocalDateSyncService
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject CalendarAndMenuClient CalendarClient
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+
+<FluentDesignTheme Mode="@ThemeService.FluentMode" />
+<FluentDialogProvider />
+
+<div class="app-container">
+    <div class="app-drawer-backdrop @(isDrawerOpen ? "is-open" : "")"
+         @onclick="DismissDrawerAsync"
+         aria-hidden="true"></div>
+
+    <aside id="app-navigation-drawer"
+           class="app-sidebar @(isDrawerOpen ? "is-open" : "")"
+           role="@(isMobileNavMode ? "dialog" : null)"
+           aria-modal="@(isMobileNavMode && isDrawerOpen ? "true" : null)"
+           aria-hidden="@(isMobileNavMode && !isDrawerOpen ? "true" : null)"
+           aria-label="Huvudmeny"
+           tabindex="@(isMobileNavMode ? "-1" : null)">
+        <div class="app-drawer-top-bar">
+            <button type="button"
+                    id="mobile-drawer-close-btn"
+                    class="app-drawer-close-btn"
+                    aria-label="Stäng meny"
+                    @onclick="DismissDrawerAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+        </div>
+        <NavMenu OnNavigate="HandleNavMenuNavigateAsync" />
+    </aside>
+
+    <div class="app-main" inert="@(isMobileNavMode && isDrawerOpen)">
+        <div class="app-top-chrome">
+            <header class="app-mobile-header">
+                <button type="button"
+                        id="mobile-nav-toggle-btn"
+                        class="mobile-nav-toggle-btn"
+                        aria-label="Öppna meny"
+                        aria-expanded="@isDrawerOpen.ToString().ToLowerInvariant()"
+                        aria-controls="app-navigation-drawer"
+                        @onclick="OpenDrawerAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size24.Navigation())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+                <a href="" class="mobile-header-brand-link" aria-label="PHEW! – Family life, sorted.">
+                    <div class="brand-compact" aria-hidden="true">
+                        <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                        <div class="brand-text">
+                            <div class="brand-title">PHEW<span>!</span></div>
+                            <div class="brand-subtitle">Family life, sorted.</div>
+                        </div>
+                    </div>
+                </a>
+            </header>
+
+            @if (ShowConnectivityBanner)
+            {
+                <div id="wasm-connectivity-banner"
+                     class="offline-status-banner @GetConnectivityBannerCssClass()"
+                     role="status"
+                     aria-live="polite">
+                    <div class="offline-status-banner-inner">
+                        <span class="offline-status-dot" aria-hidden="true"></span>
+                        <span class="offline-status-text">@GetConnectivityBannerText()</span>
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (NotificationService.HasNotification)
+        {
+            var bannerClass = NotificationService.IsSuccess ? "app-top-banner-success" : (NotificationService.IsError ? "app-top-banner-error" : "app-top-banner-warning");
+            var icon = NotificationService.IsSuccess ? "✓" : (NotificationService.IsError ? "✕" : "⚠");
+            var bannerRole = NotificationService.IsError ? "alert" : "status";
+            <div class="app-top-banner @bannerClass" role="@bannerRole">
+                <div class="app-top-banner-content">
+                    <span class="app-top-banner-icon" aria-hidden="true">@icon</span>
+                    <div class="app-top-banner-text">
+                        <div class="app-top-banner-title">@NotificationService.Title</div>
+                        <div class="app-top-banner-desc">@NotificationService.Message</div>
+                    </div>
+                </div>
+                <button type="button" class="app-top-banner-close" @onclick="NotificationService.Clear" aria-label="Stäng meddelande" title="Stäng meddelande">
+                    ✕ Stäng
+                </button>
+            </div>
+        }
+
+        <main class="app-content">
+            @Body
+        </main>
+    </div>
+</div>
+
+@code {
+    private DotNetObjectReference<MainLayout>? _dotNetRef;
+    private bool _isDisposed;
+    private bool isDrawerOpen;
+    private bool isMobileNavMode;
+
+    private sealed record ClientLocalDateInfo(string? Date, string? TimeZone);
+
+    private bool ShowConnectivityBanner =>
+        !Connectivity.IsEffectivelyOnline ||
+        Connectivity.IsSyncing ||
+        !string.IsNullOrWhiteSpace(Connectivity.LastSyncError) ||
+        !string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage);
+
+    private string GetConnectivityBannerCssClass()
+    {
+        if (!Connectivity.IsEffectivelyOnline)
+        {
+            return "is-offline";
+        }
+        if (!string.IsNullOrWhiteSpace(Connectivity.LastSyncError))
+        {
+            return "is-error";
+        }
+        if (Connectivity.IsSyncing)
+        {
+            return "is-syncing";
+        }
+        if (!string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage))
+        {
+            return "is-synced";
+        }
+        return "is-online";
+    }
+
+    private string GetConnectivityBannerText()
+    {
+        if (!Connectivity.IsEffectivelyOnline)
+        {
+            var lastSynced = Connectivity.FormatLastSyncedLocal();
+            var baseText = !string.IsNullOrWhiteSpace(lastSynced)
+                ? $"Offline-läge · Senast synkad {lastSynced}"
+                : "Offline-läge";
+            return Connectivity.PendingCount > 0
+                ? $"{baseText} · {Connectivity.PendingCount} väntande"
+                : baseText;
+        }
+        if (!string.IsNullOrWhiteSpace(Connectivity.LastSyncError))
+        {
+            return Connectivity.LastSyncError!;
+        }
+        if (Connectivity.IsSyncing)
+        {
+            return Connectivity.PendingCount > 0
+                ? $"Synkroniserar {Connectivity.PendingCount} ändring{(Connectivity.PendingCount == 1 ? "" : "ar")}…"
+                : "Synkroniserar…";
+        }
+        if (!string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage))
+        {
+            return Connectivity.TransientStatusMessage!;
+        }
+        return "Ansluten";
+    }
+
+    protected override void OnInitialized()
+    {
+        ThemeService.OnChange += OnThemeChanged;
+        NotificationService.OnChange += OnNotificationChanged;
+        Connectivity.OnChanged += OnConnectivityChanged;
+        Connectivity.OnLastSyncedAtChanged += OnLastSyncedAtChanged;
+        RealtimeEvents.OnReconnected += OnRealtimeReconnected;
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_isDisposed)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await ThemeService.InitializeAsync(JSRuntime, _dotNetRef);
+            await RealtimeEvents.StartAsync();
+
+            try
+            {
+                var storedLastSynced = await JSRuntime.InvokeAsync<string?>("phewRealtime.getLastSyncedAt");
+                Connectivity.TryRecordSuccessfulSyncIso(storedLastSynced);
+            }
+            catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+
+            try
+            {
+                isMobileNavMode = await JSRuntime.InvokeAsync<bool>("phew.registerNavDrawerListener", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phewQuickNav.init");
+                var clientDateInfo = await JSRuntime.InvokeAsync<ClientLocalDateInfo?>("phewLocalDate.init", _dotNetRef);
+                if (clientDateInfo != null &&
+                    DateOnly.TryParseExact(clientDateInfo.Date, "yyyy-MM-dd", out var clientDate))
+                {
+                    LocalDateSyncService.UpdateClientDate(clientDate, clientDateInfo.TimeZone);
+                }
+                StateHasChanged();
+            }
+            catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Ignore in test hosts without JS implementation
+            }
+        }
+    }
+
+    [JSInvokable]
+    public Task OnClientLocalDateChangedAsync(string? dateStr, string? timeZoneId)
+    {
+        if (_isDisposed || !DateOnly.TryParseExact(dateStr, "yyyy-MM-dd", out var clientDate))
+        {
+            return Task.CompletedTask;
+        }
+
+        LocalDateSyncService.UpdateClientDate(clientDate, timeZoneId);
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnClientThemeChangedAsync(string? preference, string? resolved)
+    {
+        if (_isDisposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        ThemeService.UpdateFromClient(preference, resolved);
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public async Task OnNavigationModeChangedAsync(bool isMobile)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        isMobileNavMode = isMobile;
+        if (!isMobile && isDrawerOpen)
+        {
+            await CloseDrawerInternalAsync(restoreFocus: false);
+        }
+        else
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnDrawerEscapeAsync()
+    {
+        if (_isDisposed || !isDrawerOpen)
+        {
+            return;
+        }
+
+        await CloseDrawerInternalAsync(restoreFocus: true);
+    }
+
+    public async Task OpenDrawerAsync()
+    {
+        if (_isDisposed || isDrawerOpen)
+        {
+            return;
+        }
+
+        isMobileNavMode = true;
+        isDrawerOpen = true;
+        await SyncDrawerJsStateAsync(isOpen: true, restoreFocus: false);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public async Task DismissDrawerAsync()
+    {
+        if (_isDisposed || !isDrawerOpen)
+        {
+            return;
+        }
+
+        await CloseDrawerInternalAsync(restoreFocus: true);
+    }
+
+    public async Task HandleNavMenuNavigateAsync()
+    {
+        if (_isDisposed || !isDrawerOpen)
+        {
+            return;
+        }
+
+        await CloseDrawerInternalAsync(restoreFocus: false);
+    }
+
+    private async Task CloseDrawerInternalAsync(bool restoreFocus)
+    {
+        isDrawerOpen = false;
+        await SyncDrawerJsStateAsync(isOpen: false, restoreFocus: restoreFocus);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SyncDrawerJsStateAsync(bool isOpen, bool restoreFocus)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.setNavDrawerState", isOpen, restoreFocus);
+        }
+        catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void OnThemeChanged()
+    {
+        if (!_isDisposed)
+        {
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnNotificationChanged()
+    {
+        if (!_isDisposed)
+        {
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnConnectivityChanged()
+    {
+        if (!_isDisposed)
+        {
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnLastSyncedAtChanged(DateTimeOffset syncedAtUtc)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phewRealtime.setLastSyncedAt", syncedAtUtc.ToString("O"));
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private void OnRealtimeReconnected()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            try
+            {
+                await CalendarClient.FlushPendingSingleEventsAsync();
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (NotificationService.HasNotification)
+        {
+            NotificationService.Clear();
+        }
+        if (!_isDisposed)
+        {
+            if (isDrawerOpen)
+            {
+                await CloseDrawerInternalAsync(restoreFocus: false);
+            }
+            else
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+        ThemeService.OnChange -= OnThemeChanged;
+        NotificationService.OnChange -= OnNotificationChanged;
+        Connectivity.OnChanged -= OnConnectivityChanged;
+        Connectivity.OnLastSyncedAtChanged -= OnLastSyncedAtChanged;
+        RealtimeEvents.OnReconnected -= OnRealtimeReconnected;
+        Navigation.LocationChanged -= OnLocationChanged;
+
+        if (_dotNetRef != null)
+        {
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.unregisterThemeListener", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phew.unregisterNavDrawerListener", _dotNetRef);
+                await JSRuntime.InvokeVoidAsync("phewLocalDate.dispose");
+                await JSRuntime.InvokeVoidAsync("phewQuickNav.dispose");
+            }
+            catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+            _dotNetRef.Dispose();
+            _dotNetRef = null;
+        }
+    }
+}

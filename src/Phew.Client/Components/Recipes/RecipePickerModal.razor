@@ -1,0 +1,308 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<FluentDialog Class="recipe-picker-dialog"
+              Modal="true"
+              TrapFocus="true"
+              PreventScroll="true"
+              Hidden="@(!IsVisible)"
+              HiddenChanged="HandleHiddenChanged"
+              AriaLabelledby="@titleId">
+    @if (IsVisible)
+    {
+        <div class="recipe-picker" @onkeydown="HandleKeyDown">
+            <div class="recipe-picker-header">
+                <h2 id="@titleId" class="recipe-picker-title">@Title</h2>
+                <button type="button" class="recipe-picker-close" aria-label="Stäng receptväljaren" @onclick="CancelAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size24.Dismiss())" Color="Color.Neutral" />
+                </button>
+            </div>
+
+            <div class="recipe-picker-toolbar">
+                <input type="search"
+                       class="form-input-custom recipe-picker-search"
+                       @ref="searchInput"
+                       aria-label="Sök recept"
+                       placeholder="Sök på namn, ingrediens eller kategori…"
+                       autocomplete="off"
+                       enterkeyhint="search"
+                       @bind="SearchText"
+                       @bind:event="oninput"
+                       @bind:after="HandleFilterChanged" />
+                <button type="button"
+                        class="category-badge recipe-picker-favorites @(favoritesOnly ? "active" : "")"
+                        aria-pressed="@(favoritesOnly ? "true" : "false")"
+                        @onclick="ToggleFavoritesOnly">
+                    <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="@(favoritesOnly ? "#fff" : "var(--rb-accent-gold)")" />
+                    Favoriter
+                </button>
+            </div>
+
+            @if (Categories.Count > 0)
+            {
+                <div class="recipe-picker-categories" role="group" aria-label="Filtrera på kategori">
+                    <button type="button"
+                            class="category-badge @(selectedCategoryId == null ? "active" : "")"
+                            aria-pressed="@(selectedCategoryId == null ? "true" : "false")"
+                            @onclick="() => SelectCategory(null)">
+                        Alla kategorier
+                    </button>
+                    @foreach (var category in Categories)
+                    {
+                        var isActive = selectedCategoryId == category.Id;
+                        <button type="button"
+                                class="category-badge @(isActive ? "active" : "")"
+                                aria-pressed="@(isActive ? "true" : "false")"
+                                @onclick="() => SelectCategory(category.Id)">
+                            @if (!string.IsNullOrWhiteSpace(category.ColorHex))
+                            {
+                                <span class="category-dot" style="background-color: @category.ColorHex;"></span>
+                            }
+                            @category.Name
+                        </button>
+                    }
+                </div>
+            }
+
+            <div class="recipe-picker-scroll">
+                @if (filteredRecipes.Count == 0)
+                {
+                    <div class="recipe-picker-empty" role="status">
+                        <div class="recipe-picker-empty-icon" aria-hidden="true">🔍</div>
+                        @if (Recipes.Count == 0)
+                        {
+                            <p class="recipe-picker-empty-title">Det finns inga sparade recept ännu.</p>
+                        }
+                        else
+                        {
+                            <p class="recipe-picker-empty-title">Inga recept matchar din sökning.</p>
+                            <p class="recipe-picker-empty-text">Prova ett annat sökord eller ta bort filtren.</p>
+                            <button type="button" class="btn-secondary-custom recipe-picker-reset" @onclick="ResetFilters">
+                                Rensa sökning och filter
+                            </button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="recipe-picker-count" role="status" aria-live="polite">
+                        @if (visibleRecipes.Count < filteredRecipes.Count)
+                        {
+                            <text>Visar @visibleRecipes.Count av @filteredRecipes.Count recept</text>
+                        }
+                        else
+                        {
+                            <text>@filteredRecipes.Count recept</text>
+                        }
+                    </p>
+
+                    <ul class="recipe-picker-grid" aria-label="Recept">
+                        @foreach (var recipe in visibleRecipes)
+                        {
+                            <li @key="recipe.Id">
+                                <RecipePickerCard Recipe="recipe"
+                                                  IsSelected="@(SelectedRecipeId == recipe.Id)"
+                                                  OnSelect="SelectRecipeAsync" />
+                            </li>
+                        }
+                    </ul>
+
+                    @if (visibleRecipes.Count < filteredRecipes.Count)
+                    {
+                        <div class="recipe-picker-more">
+                            <button type="button" class="btn-secondary-custom" @onclick="ShowMore">
+                                Visa fler recept (@(filteredRecipes.Count - visibleRecipes.Count) kvar)
+                            </button>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="recipe-picker-footer">
+                @if (AllowClear && SelectedRecipeId.HasValue)
+                {
+                    <button type="button" class="btn-secondary-custom recipe-picker-clear" @onclick="ClearAsync">
+                        @ClearText
+                    </button>
+                }
+                <button type="button" class="btn-secondary-custom recipe-picker-cancel" @onclick="CancelAsync">
+                    Avbryt
+                </button>
+            </div>
+        </div>
+    }
+</FluentDialog>
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public List<RecipePickerItemDto> Recipes { get; set; } = new();
+    [Parameter] public List<CategoryDto> Categories { get; set; } = new();
+    [Parameter] public int? SelectedRecipeId { get; set; }
+    [Parameter] public bool AllowClear { get; set; } = true;
+    [Parameter] public string ClearText { get; set; } = "Ta bort val";
+    [Parameter] public string Title { get; set; } = "Välj recept";
+    [Parameter] public EventCallback<RecipePickerItemDto> OnSelected { get; set; }
+    [Parameter] public EventCallback OnCleared { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private const int PageSize = 36;
+    private readonly string titleId = $"recipe-picker-title-{Guid.NewGuid():N}";
+
+    private ElementReference searchInput;
+    private IJSObjectReference? jsModule;
+    private bool focusPendingOnOpen;
+    private bool restoreFocusPendingOnClose;
+    private string SearchText { get; set; } = string.Empty;
+    private bool favoritesOnly;
+    private int? selectedCategoryId;
+    private int visibleLimit = PageSize;
+    private bool wasVisible;
+    private bool isDisposed;
+    private List<RecipePickerItemDto> filteredRecipes = new();
+    private List<RecipePickerItemDto> visibleRecipes = new();
+
+    protected override void OnParametersSet()
+    {
+        if (IsVisible && !wasVisible)
+        {
+            SearchText = string.Empty;
+            favoritesOnly = false;
+            selectedCategoryId = null;
+            visibleLimit = PageSize;
+            focusPendingOnOpen = true;
+            restoreFocusPendingOnClose = false;
+        }
+        else if (!IsVisible && wasVisible)
+        {
+            focusPendingOnOpen = false;
+            restoreFocusPendingOnClose = true;
+        }
+        wasVisible = IsVisible;
+        RecomputeList();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (isDisposed) return;
+
+        if (focusPendingOnOpen && IsVisible)
+        {
+            focusPendingOnOpen = false;
+            try
+            {
+                jsModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "/js/recipe-picker.js");
+                await jsModule.InvokeVoidAsync("captureOpener");
+            }
+            catch { }
+
+            try
+            {
+                await searchInput.FocusAsync();
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException)
+            {
+            }
+        }
+        else if (restoreFocusPendingOnClose && !IsVisible)
+        {
+            restoreFocusPendingOnClose = false;
+            try
+            {
+                if (jsModule != null)
+                {
+                    await jsModule.InvokeVoidAsync("restoreOpener");
+                }
+            }
+            catch { }
+        }
+    }
+
+    private void RecomputeList()
+    {
+        var query = Recipes.AsEnumerable();
+        if (favoritesOnly)
+        {
+            query = query.Where(r => r.IsFavorite);
+        }
+        if (selectedCategoryId.HasValue)
+        {
+            var catId = selectedCategoryId.Value;
+            query = query.Where(r => r.Categories.Any(c => c.Id == catId));
+        }
+        if (!string.IsNullOrWhiteSpace(SearchText))
+        {
+            var term = SearchText.Trim();
+            query = query.Where(r =>
+                r.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                r.Categories.Any(c => c.Name.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                r.IngredientNames.Any(n => n.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        filteredRecipes = query.ToList();
+        visibleRecipes = filteredRecipes.Take(visibleLimit).ToList();
+    }
+
+    private void HandleFilterChanged()
+    {
+        visibleLimit = PageSize;
+        RecomputeList();
+    }
+
+    private void ToggleFavoritesOnly()
+    {
+        favoritesOnly = !favoritesOnly;
+        HandleFilterChanged();
+    }
+
+    private void SelectCategory(int? catId)
+    {
+        selectedCategoryId = catId;
+        HandleFilterChanged();
+    }
+
+    private void ResetFilters()
+    {
+        SearchText = string.Empty;
+        favoritesOnly = false;
+        selectedCategoryId = null;
+        HandleFilterChanged();
+    }
+
+    private void ShowMore()
+    {
+        visibleLimit += PageSize;
+        visibleRecipes = filteredRecipes.Take(visibleLimit).ToList();
+    }
+
+    private Task SelectRecipeAsync(RecipePickerItemDto recipe) => OnSelected.InvokeAsync(recipe);
+    private Task ClearAsync() => OnCleared.InvokeAsync();
+    private Task CancelAsync() => OnCancel.InvokeAsync();
+
+    private Task HandleHiddenChanged(bool hidden)
+    {
+        if (hidden && IsVisible)
+        {
+            return CancelAsync();
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            return CancelAsync();
+        }
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        isDisposed = true;
+        if (jsModule != null)
+        {
+            try { await jsModule.DisposeAsync(); } catch { }
+            jsModule = null;
+        }
+    }
+}

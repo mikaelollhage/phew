@@ -7,17 +7,6 @@ using Phew.Infrastructure.Data;
 
 namespace Phew.Infrastructure.Services;
 
-public sealed record FamilyMemberRatingRowDto(
-    int FamilyMemberId,
-    string FamilyMemberName,
-    int? Stars,
-    string ColorKey = FamilyMemberColorPalette.DefaultKey);
-
-public sealed record RecipeRatingModalDataDto(
-    int RecipeId,
-    RecipeRatingSummary Summary,
-    IReadOnlyList<FamilyMemberRatingRowDto> MemberRows);
-
 public class RecipeRatingService
 {
     private static readonly SemaphoreSlim WriteLock = new(1, 1);

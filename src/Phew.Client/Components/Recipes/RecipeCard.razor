@@ -1,0 +1,110 @@
+@inject RecipeAndHomeClient RecipeClient
+@inject ConnectivityService Connectivity
+@inject NavigationManager Navigation
+
+<div class="recipe-card" @onclick="NavigateToDetail" style="cursor: pointer;">
+    <div class="recipe-card-image-wrap">
+        @if (!string.IsNullOrWhiteSpace(Recipe.ImagePath) && !imageLoadFailed)
+        {
+            <img src="@($"/{Recipe.ImagePath}")" alt="@Recipe.Title" class="recipe-card-image" loading="lazy" @onerror="() => imageLoadFailed = true" />
+        }
+        else
+        {
+            <div class="recipe-card-placeholder">
+                🥘
+            </div>
+        }
+
+        <button type="button"
+                class="recipe-card-fav-btn @(Recipe.IsFavorite ? "is-fav" : "")"
+                disabled="@(!Connectivity.IsEffectivelyOnline || isToggling)"
+                @onclick="ToggleFavorite"
+                @onclick:stopPropagation="true"
+                aria-label="@(Recipe.IsFavorite ? "Ta bort från favoriter" : "Spara som favorit")"
+                aria-pressed="@Recipe.IsFavorite.ToString().ToLowerInvariant()"
+                title="@(Connectivity.IsEffectivelyOnline ? "Favorit" : "Kräver serveranslutning")">
+            @if (Recipe.IsFavorite)
+            {
+                <FluentIcon Value="@(new Icons.Filled.Size20.Star())" Color="Color.Custom" CustomColor="#F5C542" />
+            }
+            else
+            {
+                <FluentIcon Value="@(new Icons.Regular.Size20.Star())" Color="Color.Custom" CustomColor="#FFFFFF" />
+            }
+        </button>
+    </div>
+
+    <div class="recipe-card-body">
+        @if (Recipe.Categories.Count > 0)
+        {
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
+                @foreach (var cat in Recipe.Categories.Take(3))
+                {
+                    <CategoryBadge Name="@cat.Name" ColorHex="@cat.ColorHex" />
+                }
+            </div>
+        }
+
+        <h3 class="recipe-card-title">
+            <a href="@($"/recipes/{Recipe.Id}")" class="recipe-card-link" @onclick:stopPropagation="true">@Recipe.Title</a>
+        </h3>
+
+        @if (!string.IsNullOrWhiteSpace(Recipe.Description))
+        {
+            <p class="recipe-card-desc">@Recipe.Description</p>
+        }
+
+        <div class="recipe-card-meta">
+            @if (Recipe.TotalTimeMinutes.HasValue)
+            {
+                <div class="meta-item">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Timer())" Color="Color.Neutral" />
+                    <span>@Recipe.TotalTimeMinutes min</span>
+                </div>
+            }
+            <div class="meta-item">
+                <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Neutral" />
+                <span>@Recipe.Servings @Recipe.ServingsUnit</span>
+            </div>
+            @if (Recipe.RatingSummary.HasRatings)
+            {
+                <div class="meta-item recipe-card-rating-meta"
+                     title="@($"Betyg {Recipe.RatingSummary.FormatAverageSwedish()} av 5 ({Recipe.RatingSummary.FormatVoteCountSwedish()})")">
+                    <span class="recipe-card-rating-star" aria-hidden="true">★</span>
+                    <span>@Recipe.RatingSummary.FormatAverageSwedish() (@Recipe.RatingSummary.FormatVoteCountSwedish())</span>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RecipeListItemDto Recipe { get; set; } = null!;
+    [Parameter] public EventCallback<RecipeListItemDto> OnFavoriteToggled { get; set; }
+
+    private bool imageLoadFailed;
+    private bool isToggling;
+
+    private void NavigateToDetail()
+    {
+        Navigation.NavigateTo($"/recipes/{Recipe.Id}");
+    }
+
+    private async Task ToggleFavorite()
+    {
+        if (isToggling || !Connectivity.IsEffectivelyOnline) return;
+        isToggling = true;
+        try
+        {
+            Recipe.IsFavorite = await RecipeClient.ToggleFavoriteAsync(Recipe.Id);
+            if (OnFavoriteToggled.HasDelegate)
+            {
+                await OnFavoriteToggled.InvokeAsync(Recipe);
+            }
+        }
+        finally
+        {
+            isToggling = false;
+        }
+    }
+}

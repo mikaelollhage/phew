@@ -14,52 +14,41 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.0" />
-    <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components" Version="4.13.2" />
-    <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components.Icons" Version="4.13.2" />
   </ItemGroup>
 
   <Target Name="ComputeOfflineShellCacheVersion" BeforeTargets="CoreCompile">
     <ItemGroup>
-      <_OfflineShellAsset Include="wwwroot\offline-shopping.html" />
+      <_OfflineShellAsset Include="wwwroot\app.html" />
       <_OfflineShellAsset Include="wwwroot\app.css" />
-      <_OfflineShellAsset Include="wwwroot\css\offline-shopping.css" />
+      <_OfflineShellAsset Include="wwwroot\js\cooking-helper.js" />
+      <_OfflineShellAsset Include="wwwroot\js\local-date.js" />
+      <_OfflineShellAsset Include="wwwroot\js\quick-nav.js" />
+      <_OfflineShellAsset Include="wwwroot\js\recipe-picker.js" />
+      <_OfflineShellAsset Include="wwwroot\js\swipe-gesture.js" />
+      <_OfflineShellAsset Include="wwwroot\js\calendar-push.js" />
+      <_OfflineShellAsset Include="wwwroot\js\wasm-realtime.js" />
+      <_OfflineShellAsset Include="wwwroot\js\pwa.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\phew-offline-db.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-sync-model.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-offline-store.js" />
       <_OfflineShellAsset Include="wwwroot\js\offline\shopping-sync-engine.js" />
-      <_OfflineShellAsset Include="wwwroot\js\offline\offline-transition-coordinator.js" />
-      <_OfflineShellAsset Include="wwwroot\js\offline\offline-shopping-app.js" />
+      <_OfflineShellAsset Include="wwwroot\js\offline\shopping-wasm-bridge.js" />
+      <_OfflineShellAsset Include="wwwroot\js\offline\todo-wasm-bridge.js" />
+      <_OfflineShellAsset Include="wwwroot\js\offline\tier2-snapshot-store.js" />
       <_OfflineShellAsset Include="wwwroot\favicon.svg" />
       <_OfflineShellAsset Include="wwwroot\icons\icon-192.png" />
       <_OfflineShellAsset Include="wwwroot\manifest.webmanifest" />
     </ItemGroup>
-    <ItemGroup>
-      <_PocShellAsset Include="wwwroot\poc\index.html" />
-      <_PocShellAsset Include="wwwroot\poc\poc-shopping-bridge.js" />
-      <_PocShellAsset Include="wwwroot\poc\manifest.webmanifest" />
-      <_PocShellAsset Include="wwwroot\app.css" />
-      <_PocShellAsset Include="wwwroot\css\offline-shopping.css" />
-      <_PocShellAsset Include="wwwroot\js\offline\phew-offline-db.js" />
-      <_PocShellAsset Include="wwwroot\js\offline\shopping-sync-model.js" />
-      <_PocShellAsset Include="wwwroot\js\offline\shopping-offline-store.js" />
-      <_PocShellAsset Include="wwwroot\js\offline\shopping-sync-engine.js" />
-      <_PocShellAsset Include="wwwroot\favicon.svg" />
-      <_PocShellAsset Include="wwwroot\icons\icon-192.png" />
-    </ItemGroup>
     <GetFileHash Files="@(_OfflineShellAsset)" Algorithm="SHA256" HashEncoding="Hex">
       <Output TaskParameter="Items" ItemName="_OfflineShellHashedAsset" />
     </GetFileHash>
-    <GetFileHash Files="@(_PocShellAsset)" Algorithm="SHA256" HashEncoding="Hex">
-      <Output TaskParameter="Items" ItemName="_PocShellHashedAsset" />
-    </GetFileHash>
     <PropertyGroup>
       <_OfflineShellManifest>@(_OfflineShellHashedAsset->'%(Identity)=%(FileHash)', '|')</_OfflineShellManifest>
-      <_PocShellManifest>@(_PocShellHashedAsset->'%(Identity)=%(FileHash)', '|')</_PocShellManifest>
       <_OfflineShellHashFile>$(IntermediateOutputPath)OfflineShellBuildInfo.g.cs</_OfflineShellHashFile>
     </PropertyGroup>
     <WriteLinesToFile
       File="$(_OfflineShellHashFile)"
-      Lines="// &lt;auto-generated /&gt;;namespace Phew.Web%3B;internal static class OfflineShellBuildInfo;{;    internal const string AssetManifest = &quot;$(_OfflineShellManifest.Replace('\', '/'))&quot;%3B;    internal const string PocAssetManifest = &quot;$(_PocShellManifest.Replace('\', '/'))&quot;%3B;}"
+      Lines="// &lt;auto-generated /&gt;;namespace Phew.Web%3B;internal static class OfflineShellBuildInfo;{;    internal const string AssetManifest = &quot;$(_OfflineShellManifest.Replace('\', '/'))&quot;%3B;}"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
     <ItemGroup>

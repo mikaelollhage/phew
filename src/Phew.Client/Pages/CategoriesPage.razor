@@ -1,0 +1,366 @@
+@page "/categories"
+@page "/kategorier"
+@implements IDisposable
+@inject AdminClient AdminClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+
+<PageTitle>Kategorier — PHEW!</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">🏷️ Kategorier</h1>
+        <p class="page-subtitle">Organisera dina recept med anpassade taggar och färger.</p>
+    </div>
+</div>
+
+@if (!Connectivity.IsEffectivelyOnline)
+{
+    <div id="categories-offline-notice" class="offline-readonly-notice" role="status">
+        <span>Offline — befintliga kategorier visas skrivskyddat. Skapande och redigering kräver serveranslutning.</span>
+    </div>
+}
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 32px; align-items: start;">
+    <div class="form-section">
+        <h2 class="form-section-title">
+            @(editingCategoryId.HasValue ? "Redigera kategori" : "Skapa ny kategori")
+        </h2>
+
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+            <FluentTextField @bind-Value="FormName"
+                             Immediate="true"
+                             Label="Kategorinamn"
+                             Placeholder="t.ex. Snabblunch, Helgmiddag"
+                             Disabled="@(!Connectivity.IsEffectivelyOnline)"
+                             Style="width: 100%;" />
+
+            <div>
+                <label style="display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--rb-text-secondary);">
+                    Välj färgkod
+                </label>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;" role="group" aria-label="Välj färgkod">
+                    @foreach (var color in presetColors)
+                    {
+                        var isSelected = formColor == color;
+                        <button type="button"
+                                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                @onclick="@(() => formColor = color)"
+                                class="category-color-swatch @(isSelected ? "selected" : "")"
+                                style="width: 32px; height: 32px; border-radius: 50%; background-color: @color; cursor: pointer; border: 2px solid @(isSelected ? "#fff" : "transparent"); box-shadow: @(isSelected ? "0 0 0 2px var(--rb-accent)" : "none"); padding: 0;"
+                                title="@color"
+                                aria-label="@($"Välj färg {color}")"
+                                aria-pressed="@(isSelected ? "true" : "false")">
+                        </button>
+                    }
+                    <input type="color"
+                           @bind="formColor"
+                           disabled="@(!Connectivity.IsEffectivelyOnline)"
+                           title="Anpassad färgkod"
+                           aria-label="Välj anpassad färgkod"
+                           style="background: none; border: 1px solid var(--rb-border); border-radius: 4px; width: 36px; height: 36px; cursor: pointer;" />
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(formName))
+            {
+                <div style="margin-top: 8px;">
+                    <span style="font-size: 13px; color: var(--rb-text-muted); display: block; margin-bottom: 6px;">Förhandsvisning:</span>
+                    <CategoryBadge Name="@formName" ColorHex="@formColor" />
+                </div>
+            }
+
+            <ContextualFeedback State="formFeedback" Floating="@formFeedback.IsSuccess" CssClass="category-form-feedback" />
+
+            <div style="display: flex; gap: 10px; margin-top: 8px;">
+                <button type="button"
+                        class="btn-primary-custom"
+                        @onclick="SaveCategory"
+                        disabled="@(!Connectivity.IsEffectivelyOnline || isMutating || string.IsNullOrWhiteSpace(formName))">
+                    @(editingCategoryId.HasValue ? "Spara ändringar" : "Lägg till kategori")
+                </button>
+                @if (editingCategoryId.HasValue)
+                {
+                    <button type="button" class="btn-secondary-custom" @onclick="CancelEdit">
+                        Avbryt
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="detail-card">
+        <h2 class="detail-card-title">
+            @(hasLoadedData ? $"Befintliga kategorier ({categories.Count})" : "Befintliga kategorier")
+        </h2>
+
+        <ContextualFeedback State="listFeedback" Floating="@listFeedback.IsSuccess" CssClass="category-list-feedback" />
+
+        @if (isLoading)
+        {
+            <div style="display: flex; justify-content: center; padding: 24px;">
+                <FluentProgressRing />
+            </div>
+        }
+        else if (!hasLoadedData)
+        {
+            <div id="categories-load-error" role="alert" style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start;">
+                <p style="color: var(--rb-text-secondary); font-size: 14px; margin: 0;">
+                    @(loadError ?? "Kunde inte läsa in kategorier. Försök igen.")
+                </p>
+                <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadCategories">
+                    Försök igen
+                </button>
+            </div>
+        }
+        else if (categories.Count == 0)
+        {
+            <p style="color: var(--rb-text-muted); font-size: 14px;">Inga kategorier skapade än.</p>
+        }
+        else
+        {
+            <div class="category-list">
+                @foreach (var cat in categories)
+                {
+                    <div class="category-row">
+                        <div class="category-row-info">
+                            <div class="category-row-header">
+                                <span class="category-dot category-row-dot" style="background-color: @cat.ColorHex;"></span>
+                                <span class="category-row-name">@cat.Name</span>
+                            </div>
+                            <span class="category-row-count">(@cat.RecipeCount recept)</span>
+                        </div>
+                        <div class="category-row-actions">
+                            <button type="button"
+                                    class="btn-secondary-custom btn-sm"
+                                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                    title="@(Connectivity.IsEffectivelyOnline ? "Redigera kategori" : "Kräver serveranslutning")"
+                                    @onclick="@(() => StartEdit(cat))">
+                                Redigera
+                            </button>
+                            <button type="button"
+                                    class="btn-danger-custom btn-sm"
+                                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                    title="@(Connectivity.IsEffectivelyOnline ? "Radera kategori" : "Kräver serveranslutning")"
+                                    @onclick="@(() => PromptDeleteCategory(cat))">
+                                Radera
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+<ConfirmDialog IsVisible="@(categoryToDelete != null)"
+               Title="Radera kategori"
+               Message="@(categoryToDelete != null ? $"Är du säker på att du vill radera kategorin '{categoryToDelete.Name}'?" : "")"
+               ConfirmText="Ja, radera"
+               CancelText="Avbryt"
+               OnConfirm="ConfirmDeleteCategory"
+               OnCancel="@(() => categoryToDelete = null)" />
+
+@code {
+    private List<CategorySummaryDto> categories = new();
+    private bool isLoading = true;
+    private bool hasLoadedData;
+    private bool isOfflineCached;
+    private string? loadError;
+    private bool isMutating;
+    private bool _isDisposed;
+
+    private int? editingCategoryId;
+    private string formName = string.Empty;
+    private string FormName
+    {
+        get => formName;
+        set
+        {
+            formName = value;
+            if (formFeedback.HasMessage && formFeedback.Severity == FeedbackSeverity.Error)
+                formFeedback.Clear();
+        }
+    }
+    private string formColor = "#e07a5f";
+    private CategorySummaryDto? categoryToDelete;
+
+    private readonly FeedbackState formFeedback = new();
+    private readonly FeedbackState listFeedback = new();
+
+    private readonly List<string> presetColors = new()
+    {
+        "#397b4d", "#8bcb91", "#e07a5f", "#f2a65a", "#e76f51", "#2a9d8f", "#264653", "#e9c46a", "#8ab17d", "#9d4edd", "#3a86ff"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Connectivity.OnChanged += HandleConnectivityChanged;
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        await LoadCategories();
+    }
+
+    private async Task LoadCategories()
+    {
+        isLoading = true;
+        loadError = null;
+        try
+        {
+            var (data, fromCache) = await AdminClient.GetCategoriesWithCacheAsync();
+            if (data != null)
+            {
+                categories = data;
+                hasLoadedData = true;
+                isOfflineCached = fromCache;
+            }
+            else
+            {
+                hasLoadedData = false;
+                isOfflineCached = false;
+                categories = new();
+                loadError = Connectivity.IsEffectivelyOnline
+                    ? "Kunde inte hämta kategorier från servern. Försök igen."
+                    : "Offline — kategorierna har inte hämtats till den här enheten ännu.";
+            }
+        }
+        catch
+        {
+            hasLoadedData = false;
+            categories = new();
+            loadError = "Kunde inte läsa in kategorier. Försök igen.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (_isDisposed) return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            if (!isLoading && Connectivity.IsEffectivelyOnline && (!hasLoadedData || isOfflineCached))
+            {
+                await LoadCategories();
+            }
+            StateHasChanged();
+        });
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (_isDisposed || (module != "recipes" && module != "categories")) return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            await LoadCategories();
+            StateHasChanged();
+        });
+    }
+
+    private void StartEdit(CategorySummaryDto cat)
+    {
+        if (!Connectivity.IsEffectivelyOnline) return;
+        formFeedback.Clear();
+        editingCategoryId = cat.Id;
+        formName = cat.Name;
+        formColor = cat.ColorHex ?? "#e07a5f";
+    }
+
+    private void CancelEdit()
+    {
+        formFeedback.Clear();
+        editingCategoryId = null;
+        formName = string.Empty;
+        formColor = "#e07a5f";
+    }
+
+    private async Task SaveCategory()
+    {
+        if (isMutating || !Connectivity.IsEffectivelyOnline) return;
+        if (string.IsNullOrWhiteSpace(formName))
+        {
+            formFeedback.ShowError("Kategorinamn får inte vara tomt.");
+            return;
+        }
+
+        var trimmedName = formName.Trim();
+        isMutating = true;
+        try
+        {
+            if (listFeedback.IsSuccess) listFeedback.Clear();
+
+            var req = new SaveCategoryRequest { Name = trimmedName, ColorHex = formColor };
+            if (editingCategoryId.HasValue)
+            {
+                await AdminClient.UpdateCategoryAsync(editingCategoryId.Value, req);
+                editingCategoryId = null;
+                formName = string.Empty;
+                formColor = "#e07a5f";
+                formFeedback.ShowSuccess($"Kategorin '{trimmedName}' har uppdaterats.");
+            }
+            else
+            {
+                await AdminClient.CreateCategoryAsync(req);
+                formName = string.Empty;
+                formColor = "#e07a5f";
+                formFeedback.ShowSuccess($"Kategorin '{trimmedName}' har skapats.");
+            }
+
+            await LoadCategories();
+        }
+        catch (InvalidOperationException ex)
+        {
+            formFeedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            formFeedback.ShowError("Kunde inte spara kategorin. Försök igen.");
+        }
+        finally
+        {
+            isMutating = false;
+        }
+    }
+
+    private void PromptDeleteCategory(CategorySummaryDto cat)
+    {
+        if (!Connectivity.IsEffectivelyOnline) return;
+        categoryToDelete = cat;
+    }
+
+    private async Task ConfirmDeleteCategory()
+    {
+        if (categoryToDelete == null || isMutating || !Connectivity.IsEffectivelyOnline) return;
+        var cat = categoryToDelete;
+        categoryToDelete = null;
+        isMutating = true;
+
+        try
+        {
+            await AdminClient.DeleteCategoryAsync(cat.Id);
+            if (formFeedback.IsSuccess) formFeedback.Clear();
+            listFeedback.ShowSuccess($"Kategorin '{cat.Name}' har raderats.");
+            await LoadCategories();
+        }
+        catch
+        {
+            listFeedback.ShowError("Kategorin kunde inte raderas. Försök igen.");
+        }
+        finally
+        {
+            isMutating = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+    }
+}

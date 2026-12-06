@@ -255,14 +255,12 @@ public class ShoppingListSyncApiTests : IDisposable
 
         var requiredPaths = new[]
         {
-            "/offline-shopping.html",
-            "/css/offline-shopping.css",
+            "/app.html",
             "/js/offline/phew-offline-db.js",
             "/js/offline/shopping-sync-model.js",
             "/js/offline/shopping-offline-store.js",
             "/js/offline/shopping-sync-engine.js",
-            "/js/offline/offline-shopping-app.js",
-            "/js/offline/shopping-online-bridge.js",
+            "/js/offline/shopping-wasm-bridge.js",
             "/sw.js"
         };
 

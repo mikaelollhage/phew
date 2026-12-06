@@ -1,0 +1,36 @@
+@using Phew.Client.Components.Layout
+@using Phew.Client.Services
+@inject ConnectivityService Connectivity
+@inject NavigationManager Navigation
+
+<Router AppAssembly="@typeof(WasmApp).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Sidan hittades inte — PHEW!</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="detail-card" style="max-width: 560px; margin: 24px auto;">
+                @if (!Connectivity.IsEffectivelyOnline)
+                {
+                    <h1 class="page-title" style="font-size: 20px; margin-bottom: 8px;">Kräver serveranslutning</h1>
+                    <p style="color: var(--rb-text-secondary); margin-bottom: 16px;">
+                        Den här sidan är inte tillgänglig offline just nu. Du kan fortsätta använda de sidor som finns sparade lokalt.
+                    </p>
+                }
+                else
+                {
+                    <h1 class="page-title" style="font-size: 20px; margin-bottom: 8px;">Sidan hittades inte</h1>
+                    <p style="color: var(--rb-text-secondary); margin-bottom: 16px;">
+                        Kunde inte hitta den begärda sidan.
+                    </p>
+                }
+                <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+                    <a href="/" class="btn-primary-custom">Till startsidan</a>
+                    <a href="/shopping-list" class="btn-secondary-custom">Öppna inköpslistan</a>
+                </div>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

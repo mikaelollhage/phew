@@ -11,7 +11,7 @@ public sealed record RecipeRatingSummary(double? AverageStars, int VoteCount)
     public bool HasRatings => VoteCount > 0 && AverageStars.HasValue;
 
     public string FormatAverageSwedish() =>
-        HasRatings ? AverageStars!.Value.ToString("0.0", SwedishCulture) : string.Empty;
+        HasRatings ? AverageStars!.Value.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') : string.Empty;
 
     public string FormatVoteCountSwedish() =>
         VoteCount == 1 ? "1 röst" : $"{VoteCount} röster";
@@ -45,3 +45,14 @@ public sealed record RecipeRatingSummary(double? AverageStars, int VoteCount)
         return new RecipeRatingSummary((double)sum / count, count);
     }
 }
+
+public sealed record FamilyMemberRatingRowDto(
+    int FamilyMemberId,
+    string FamilyMemberName,
+    int? Stars,
+    string ColorKey = FamilyMemberColorPalette.DefaultKey);
+
+public sealed record RecipeRatingModalDataDto(
+    int RecipeId,
+    RecipeRatingSummary Summary,
+    IReadOnlyList<FamilyMemberRatingRowDto> MemberRows);

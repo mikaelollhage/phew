@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.FluentUI.AspNetCore.Components;
 using Phew.Core.Interfaces;
 using Phew.Core.Models;
 using Phew.Core.Services;
@@ -15,7 +14,7 @@ using Phew.Infrastructure.Ocr;
 using Phew.Infrastructure.Push;
 using Phew.Infrastructure.Services;
 using Phew.Infrastructure.Storage;
-using Phew.Web.Components;
+using Phew.Web.Api;
 using Phew.Web.Services;
 
 if (args.Contains("--healthcheck", StringComparer.OrdinalIgnoreCase))
@@ -49,20 +48,10 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Phew")
     .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
 
-// Add services to the container.
-builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents()
-    .AddHubOptions(options =>
-    {
-        // Default is 32 KB. Pasted JSON-LD (max WebRecipeImporter.MaxJsonLdLength characters) is sent
-        // through the circuit on input; a message above the limit would terminate the circuit.
-        options.MaximumReceiveMessageSize = 1024 * 1024;
-    });
+// Add antiforgery/services for API + WASM hosting
+builder.Services.AddAntiforgery();
 
-// Microsoft Fluent UI Blazor
-builder.Services.AddFluentUIComponents();
-
-// EF Core SQLite via IDbContextFactory for safe Blazor Server concurrency
+// EF Core SQLite via IDbContextFactory for safe concurrent API access
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
 {
     options.UseSqlite($"Data Source={dbPath}");
@@ -91,7 +80,6 @@ builder.Services.AddSingleton<PantryIngredientMatcher>();
 builder.Services.AddSingleton<WeeklyMenuGenerationWeights>();
 builder.Services.AddSingleton<WeeklyMenuGenerator>();
 builder.Services.AddScoped<ILocalDateProvider, SwedishLocalDateProvider>();
-builder.Services.AddScoped<LocalDateSyncService>();
 builder.Services.AddScoped<RecipeService>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<ShoppingListService>();
@@ -102,8 +90,6 @@ builder.Services.AddScoped<TodoService>();
 builder.Services.AddScoped<FamilyMemberService>();
 builder.Services.AddScoped<RecipeRatingService>();
 builder.Services.AddScoped<IBackupService, ZipBackupService>();
-builder.Services.AddScoped<AppNotificationService>();
-builder.Services.AddScoped<AppThemeService>();
 
 // Recipe Import Services with Strengthened SSRF Protection
 builder.Services.AddSingleton<SwedishIngredientParser>();
@@ -181,12 +167,26 @@ if (enableHttpsRedirection)
 app.UseAntiforgery();
 app.UseRateLimiter();
 
+var swVersionSeed = new System.Text.StringBuilder();
+swVersionSeed.Append(Phew.Web.OfflineShellBuildInfo.AssetManifest);
+swVersionSeed.Append('|').Append(typeof(Phew.Client.Pages.ShoppingListPage).Assembly.ManifestModule.ModuleVersionId);
+var endpointsManifestPath = Path.Combine(AppContext.BaseDirectory, "Phew.Web.staticwebassets.endpoints.json");
+if (File.Exists(endpointsManifestPath))
+{
+    var endpointsHash = Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(endpointsManifestPath)));
+    swVersionSeed.Append('|').Append(endpointsHash);
+}
+var blazorWasmJsPath = Path.Combine(app.Environment.WebRootPath, "_framework", "blazor.webassembly.js");
+if (File.Exists(blazorWasmJsPath))
+{
+    var wasmJsHash = Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(blazorWasmJsPath)));
+    swVersionSeed.Append('|').Append(wasmJsHash);
+}
 var offlineShellCacheHash = Convert.ToHexString(
     System.Security.Cryptography.SHA256.HashData(
-        System.Text.Encoding.UTF8.GetBytes(Phew.Web.OfflineShellBuildInfo.AssetManifest)))[..12].ToLowerInvariant();
-var pocShellCacheHash = Convert.ToHexString(
-    System.Security.Cryptography.SHA256.HashData(
-        System.Text.Encoding.UTF8.GetBytes(Phew.Web.OfflineShellBuildInfo.PocAssetManifest)))[..12].ToLowerInvariant();
+        System.Text.Encoding.UTF8.GetBytes(swVersionSeed.ToString())))[..16].ToLowerInvariant();
 
 app.Use(async (context, next) =>
 {
@@ -200,23 +200,8 @@ app.Use(async (context, next) =>
                 var swTemplate = await File.ReadAllTextAsync(swPath, context.RequestAborted);
                 var swContent = swTemplate.Replace("__OFFLINE_CACHE_HASH__", offlineShellCacheHash, StringComparison.Ordinal);
                 context.Response.ContentType = "application/javascript; charset=utf-8";
-                context.Response.Headers.CacheControl = "no-cache";
-                if (HttpMethods.IsGet(context.Request.Method))
-                {
-                    await context.Response.WriteAsync(swContent, context.RequestAborted);
-                }
-                return;
-            }
-        }
-        else if (string.Equals(context.Request.Path.Value, "/poc/sw.js", StringComparison.Ordinal))
-        {
-            var pocSwPath = Path.Combine(app.Environment.WebRootPath, "poc", "sw.js");
-            if (File.Exists(pocSwPath))
-            {
-                var swTemplate = await File.ReadAllTextAsync(pocSwPath, context.RequestAborted);
-                var swContent = swTemplate.Replace("__POC_CACHE_HASH__", pocShellCacheHash, StringComparison.Ordinal);
-                context.Response.ContentType = "application/javascript; charset=utf-8";
-                context.Response.Headers.CacheControl = "no-cache";
+                context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                context.Response.Headers.Pragma = "no-cache";
                 if (HttpMethods.IsGet(context.Request.Method))
                 {
                     await context.Response.WriteAsync(swContent, context.RequestAborted);
@@ -302,7 +287,7 @@ app.MapGet("/api/v1/shopping-list/sync/snapshot", async (
     ShoppingListSyncService syncService,
     CancellationToken ct) =>
 {
-    SetNoStoreHeaders(httpContext.Response);
+    ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
     var snapshot = await syncService.GetSnapshotAsync(ct);
     return Results.Ok(snapshot);
 }).RequireRateLimiting("shopping-sync");
@@ -312,9 +297,9 @@ app.MapPost("/api/v1/shopping-list/sync/operations", async (
     ShoppingListSyncService syncService,
     CancellationToken ct) =>
 {
-    SetNoStoreHeaders(httpContext.Response);
+    ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
 
-    if (!IsSameOriginOrNonBrowserRequest(httpContext.Request))
+    if (!ApiSecurityHelpers.IsSameOriginOrNonBrowserRequest(httpContext.Request))
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
@@ -365,30 +350,44 @@ app.MapPost("/api/v1/shopping-list/sync/operations", async (
     }
 }).RequireRateLimiting("shopping-sync");
 
-// Isolated ARCH-OFFLINE-1B POC endpoints (does not affect production routes or offline behavior)
-app.MapGet("/api/v1/poc/shopping-events", async (
+// Unified stateless SSE stream for WASM client real-time invalidation across all modules
+app.MapGet("/api/v1/events/stream", async (
     HttpContext httpContext,
-    ShoppingListNotifier notifier,
+    ShoppingListNotifier shoppingNotifier,
+    TodoNotifier todoNotifier,
+    CalendarNotifier calendarNotifier,
+    FamilyMemberNotifier familyNotifier,
+    RecipeRatingNotifier ratingNotifier,
     CancellationToken ct) =>
 {
-    SetNoStoreHeaders(httpContext.Response);
+    ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
     httpContext.Response.ContentType = "text/event-stream; charset=utf-8";
     httpContext.Response.Headers["X-Accel-Buffering"] = "no";
 
-    var channel = System.Threading.Channels.Channel.CreateBounded<long>(
-        new System.Threading.Channels.BoundedChannelOptions(1)
+    var channel = System.Threading.Channels.Channel.CreateBounded<(string Module, long Version)>(
+        new System.Threading.Channels.BoundedChannelOptions(16)
         {
             FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
             SingleReader = true,
             SingleWriter = false
         });
 
-    void OnChanged(long version) => channel.Writer.TryWrite(version);
-    notifier.OnChanged += OnChanged;
+    void OnShopping(long v) => channel.Writer.TryWrite(("shopping", v));
+    void OnTodo(long v) => channel.Writer.TryWrite(("todo", v));
+    void OnCalendar(long v) => channel.Writer.TryWrite(("calendar", v));
+    void OnFamily(long v) => channel.Writer.TryWrite(("family", v));
+    void OnRatings(long v) => channel.Writer.TryWrite(("ratings", v));
+
+    shoppingNotifier.OnChanged += OnShopping;
+    todoNotifier.OnChanged += OnTodo;
+    calendarNotifier.OnChanged += OnCalendar;
+    familyNotifier.OnChanged += OnFamily;
+    ratingNotifier.OnChanged += OnRatings;
 
     try
     {
-        await httpContext.Response.WriteAsync($"event: connected\ndata: {{\"version\":{notifier.Version}}}\n\n", ct);
+        var initial = $"{{\"shopping\":{shoppingNotifier.Version},\"todo\":{todoNotifier.Version},\"calendar\":{calendarNotifier.Version},\"family\":{familyNotifier.Version},\"ratings\":{ratingNotifier.Version}}}";
+        await httpContext.Response.WriteAsync($"event: connected\ndata: {initial}\n\n", ct);
         await httpContext.Response.Body.FlushAsync(ct);
 
         while (!ct.IsCancellationRequested)
@@ -399,9 +398,9 @@ app.MapGet("/api/v1/poc/shopping-events", async (
             {
                 if (await channel.Reader.WaitToReadAsync(keepAliveCts.Token))
                 {
-                    while (channel.Reader.TryRead(out var version))
+                    while (channel.Reader.TryRead(out var item))
                     {
-                        await httpContext.Response.WriteAsync($"event: shopping-changed\ndata: {{\"version\":{version}}}\n\n", ct);
+                        await httpContext.Response.WriteAsync($"event: changed\ndata: {{\"module\":\"{item.Module}\",\"version\":{item.Version}}}\n\n", ct);
                     }
                     await httpContext.Response.Body.FlushAsync(ct);
                 }
@@ -419,25 +418,23 @@ app.MapGet("/api/v1/poc/shopping-events", async (
     }
     finally
     {
-        notifier.OnChanged -= OnChanged;
+        shoppingNotifier.OnChanged -= OnShopping;
+        todoNotifier.OnChanged -= OnTodo;
+        calendarNotifier.OnChanged -= OnCalendar;
+        familyNotifier.OnChanged -= OnFamily;
+        ratingNotifier.OnChanged -= OnRatings;
         channel.Writer.TryComplete();
     }
 });
 
-app.MapGet("/poc/shopping", async (HttpContext httpContext) =>
-{
-    var pocHtmlPath = Path.Combine(app.Environment.WebRootPath, "poc", "index.html");
-    if (!File.Exists(pocHtmlPath))
-    {
-        return Results.NotFound();
-    }
+app.MapShoppingListApiEndpoints();
+app.MapTodoApiEndpoints();
+app.MapRecipeAndHomeApiEndpoints();
+app.MapCalendarAndMenuApiEndpoints();
+app.MapAdminApiEndpoints();
 
-    httpContext.Response.Headers.CacheControl = "no-cache";
-    return Results.File(pocHtmlPath, "text/html; charset=utf-8");
-});
-
-app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+// Unified Blazor WebAssembly SPA fallback (all client routes served by wwwroot/app.html)
+app.MapFallbackToFile("/app.html");
 
 // Initialize database schema and default seed data (fail-fast if migration or initialization fails)
 using (var scope = app.Services.CreateScope())
@@ -461,60 +458,6 @@ app.Run();
 
 public partial class Program
 {
-    private static void SetNoStoreHeaders(HttpResponse response)
-    {
-        response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
-        response.Headers.Pragma = "no-cache";
-        response.Headers.Expires = "0";
-    }
-
-    private static bool IsSameOriginOrNonBrowserRequest(HttpRequest request)
-    {
-        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var secFetchSite))
-        {
-            var value = secFetchSite.ToString().Trim();
-            if (string.Equals(value, "cross-site", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        if (request.Headers.TryGetValue("Origin", out var originValues))
-        {
-            var origin = originValues.ToString().Trim();
-            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri) ||
-                (!string.Equals(originUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-                 !string.Equals(originUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-            {
-                return false;
-            }
-
-            if (!request.Host.HasValue)
-            {
-                return false;
-            }
-
-            if (!string.Equals(originUri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if (request.Host.Port.HasValue)
-            {
-                if (originUri.Port != request.Host.Port.Value)
-                {
-                    return false;
-                }
-            }
-            else if (!originUri.IsDefaultPort)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     public static async Task<int> RunHealthCheckProbeAsync(string? url = null, HttpMessageHandler? handler = null)
     {
         var targetUrl = string.IsNullOrWhiteSpace(url) ? "http://127.0.0.1:8080/health" : url;

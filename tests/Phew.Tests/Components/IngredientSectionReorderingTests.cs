@@ -9,9 +9,7 @@ using Phew.Core.Models;
 using Phew.Core.Services;
 using Phew.Infrastructure.Services;
 using Phew.Tests.Infrastructure;
-using Phew.Web.Components.Pages;
-using Phew.Web.Components.Recipes;
-using Phew.Web.Services;
+using Phew.Client.Components.Recipes;
 using Xunit;
 
 namespace Phew.Tests.Components;
@@ -193,58 +191,6 @@ public class IngredientSectionReorderingTests : TestContext
             .Should().Equal(
                 ("mjöl", (string?)null, 1),
                 ("äpple", "Fyllning", 2));
-    }
-
-    [Fact]
-    public async Task RecipeDetail_And_CookingMode_ShouldRenderGroupHeadersIncludingRepeatedGroups()
-    {
-        using var dbFactory = new TestDbContextFactory();
-        var imageStorage = new MockImageStorageService();
-        var recipeService = new RecipeService(dbFactory, imageStorage, NullLogger<RecipeService>.Instance);
-        var servingCalc = new ServingCalculator();
-        var shoppingListService = new ShoppingListService(
-            dbFactory,
-            new ShoppingListAggregator(servingCalc),
-            new SwedishIngredientParser());
-
-        Services.AddSingleton(recipeService);
-        Services.AddSingleton(shoppingListService);
-        Services.AddSingleton(servingCalc);
-        Services.AddScoped<AppNotificationService>();
-
-        var recipe = await recipeService.CreateRecipeAsync(new Recipe
-        {
-            Title = "Sektionspaj",
-            Servings = 4,
-            ServingsUnit = "portioner",
-            Ingredients =
-            [
-                new() { OrderIndex = 1, Name = "mjöl", Quantity = 3, Unit = "dl", GroupHeader = "Deg", RawText = "3 dl mjöl" },
-                new() { OrderIndex = 2, Name = "salt", Quantity = 1, Unit = "tsk", GroupHeader = null, RawText = "1 tsk salt" },
-                new() { OrderIndex = 3, Name = "smör", Quantity = 100, Unit = "g", GroupHeader = "Deg", RawText = "100 g smör" }
-            ],
-            Instructions = [new() { StepNumber = 1, InstructionText = "Blanda allt." }]
-        });
-
-        var detailCut = RenderComponent<RecipeDetail>(p => p.Add(x => x.Id, recipe.Id));
-        detailCut.WaitForAssertion(() =>
-        {
-            var headers = detailCut.FindAll("li.ingredient-group-header").ToList();
-            headers.Should().HaveCount(2);
-            headers[0].TextContent.Trim().Should().Be("Deg");
-            headers[1].TextContent.Trim().Should().Be("Deg");
-            detailCut.FindAll("li.ingredient-group-break").Should().ContainSingle();
-        });
-
-        var cookingCut = RenderComponent<CookingMode>(p => p.Add(x => x.Id, recipe.Id));
-        cookingCut.WaitForAssertion(() =>
-        {
-            cookingCut.Find("button:contains('Visa ingredienser')").Click();
-            var headers = cookingCut.FindAll(".cooking-ingredients-drawer li.ingredient-group-header").ToList();
-            headers.Should().HaveCount(2);
-            headers[0].TextContent.Trim().Should().Be("Deg");
-            headers[1].TextContent.Trim().Should().Be("Deg");
-        });
     }
 
     [Fact]

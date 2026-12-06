@@ -1,31 +1,93 @@
 // Production Service Worker for PHEW!
-// Provides Web Push notifications, PWA installability, and explicit offline-shopping shell caching.
-// Intentionally NEVER caches server-rendered Blazor pages, SignalR circuits, API/sync responses, or uploaded images.
+// Provides Web Push notifications, PWA installability, and WASM/offline shell caching.
+// Intentionally NEVER caches API/sync responses or SignalR circuits.
 
-const OFFLINE_CACHE_NAME = 'phew-offline-shell-__OFFLINE_CACHE_HASH__';
+try {
+    importScripts('/service-worker-assets.js');
+} catch (_) {
+    // service-worker-assets.js is generated on publish; local dev caches _framework/* on fetch
+}
+
+const ASSETS_VERSION = (self.assetsManifest && self.assetsManifest.version) ? `-${self.assetsManifest.version}` : '';
+const OFFLINE_CACHE_NAME = `phew-offline-shell-__OFFLINE_CACHE_HASH__${ASSETS_VERSION}`;
 const NAVIGATE_TIMEOUT_MS = 2500;
 
+const IMAGE_CACHE_NAME = 'phew-recipe-images-v1';
+const MAX_CACHED_IMAGES = 100;
+
 const OFFLINE_SHELL_ASSETS = [
-    '/offline-shopping.html',
+    '/app.html',
     '/app.css',
-    '/css/offline-shopping.css',
+    '/Phew.Client.styles.css',
+    '/_framework/blazor.webassembly.js',
+    '/js/cooking-helper.js',
+    '/js/local-date.js',
+    '/js/quick-nav.js',
+    '/js/recipe-picker.js',
+    '/js/swipe-gesture.js',
+    '/js/calendar-push.js',
+    '/js/wasm-realtime.js',
+    '/js/pwa.js',
     '/js/offline/phew-offline-db.js',
     '/js/offline/shopping-sync-model.js',
     '/js/offline/shopping-offline-store.js',
     '/js/offline/shopping-sync-engine.js',
-    '/js/offline/offline-transition-coordinator.js',
-    '/js/offline/offline-shopping-app.js',
+    '/js/offline/shopping-wasm-bridge.js',
+    '/js/offline/todo-wasm-bridge.js',
+    '/js/offline/tier2-snapshot-store.js',
     '/favicon.svg',
     '/icons/icon-192.png',
-    '/manifest.webmanifest'
+    '/manifest.webmanifest',
+    '/_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js'
 ];
 
 const OFFLINE_SHELL_ASSET_SET = new Set(OFFLINE_SHELL_ASSETS);
 
+function isWasmRoute(pathname) {
+    return !pathname.startsWith('/api/');
+}
+
+async function handleBoundedImageRequest(request, url) {
+    const cache = await caches.open(IMAGE_CACHE_NAME);
+    const cached = await cache.match(url.pathname, { ignoreSearch: true });
+    if (cached) {
+        return cached;
+    }
+    try {
+        const response = await fetch(request);
+        if (response && response.ok) {
+            await cache.put(url.pathname, response.clone());
+            const keys = await cache.keys();
+            if (keys.length > MAX_CACHED_IMAGES) {
+                await Promise.all(keys.slice(0, keys.length - MAX_CACHED_IMAGES).map((k) => cache.delete(k)));
+            }
+        }
+        return response;
+    } catch (_) {
+        return new Response('', { status: 404 });
+    }
+}
+
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(OFFLINE_CACHE_NAME);
-        await cache.addAll(OFFLINE_SHELL_ASSETS);
+        const manifestAssets = (self.assetsManifest && Array.isArray(self.assetsManifest.assets))
+            ? self.assetsManifest.assets
+                .filter((a) => a && typeof a.url === 'string' && (a.url.startsWith('_framework/') || a.url.startsWith('_content/')))
+                .map((a) => `/${a.url}`)
+            : [];
+
+        const allAssets = Array.from(new Set([...OFFLINE_SHELL_ASSETS, ...manifestAssets]));
+        await Promise.all(allAssets.map(async (url) => {
+            try {
+                const response = await fetch(new Request(url, { cache: 'reload' }));
+                if (response && response.ok) {
+                    await cache.put(url, response);
+                }
+            } catch (_) {
+                // Ignore individual optional asset failures during install
+            }
+        }));
         await self.skipWaiting();
     })());
 });
@@ -35,7 +97,7 @@ self.addEventListener('activate', (event) => {
         const keys = await caches.keys();
         await Promise.all(
             keys
-                .filter((key) => key.startsWith('phew-offline-shell-') && key !== OFFLINE_CACHE_NAME)
+                .filter((key) => (key.startsWith('phew-offline-shell-') || key.startsWith('phew-poc-wasm-')) && key !== OFFLINE_CACHE_NAME)
                 .map((key) => caches.delete(key))
         );
         await self.clients.claim();
@@ -66,46 +128,61 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Never intercept API, SignalR, Blazor framework, or uploaded image requests.
+    // Never intercept API or SignalR requests.
     if (url.pathname.startsWith('/api/') ||
-        url.pathname.startsWith('/_blazor') ||
-        url.pathname.startsWith('/_framework/') ||
-        url.pathname.startsWith('/images/')) {
+        url.pathname.startsWith('/_blazor')) {
+        return;
+    }
+
+    if (url.pathname.startsWith('/images/')) {
+        event.respondWith(handleBoundedImageRequest(request, url));
         return;
     }
 
     if (request.mode === 'navigate') {
         event.respondWith((async () => {
+            const cache = await caches.open(OFFLINE_CACHE_NAME);
+            const cachedApp = await cache.match('/app.html');
+            if (cachedApp) {
+                return cachedApp;
+            }
             try {
                 const networkResp = await fetchWithBoundedTimeout(request, NAVIGATE_TIMEOUT_MS);
-                if (networkResp && networkResp.status < 502) {
-                    return networkResp;
+                if (networkResp && networkResp.ok) {
+                    await cache.put('/app.html', networkResp.clone());
                 }
+                return networkResp;
             } catch (_) {
-                // Server unreachable, timed out, or browser offline -> fall through to offline shell
+                return new Response('Offline', {
+                    status: 503,
+                    statusText: 'Offline',
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                });
             }
-
-            const cachedShell = await caches.match('/offline-shopping.html');
-            return cachedShell || new Response('Offline', {
-                status: 503,
-                statusText: 'Offline',
-                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-            });
         })());
         return;
     }
 
-    if (!OFFLINE_SHELL_ASSET_SET.has(url.pathname)) {
+    if (url.pathname.startsWith('/_framework/') ||
+        url.pathname.startsWith('/_content/') ||
+        OFFLINE_SHELL_ASSET_SET.has(url.pathname)) {
+        event.respondWith((async () => {
+            const cache = await caches.open(OFFLINE_CACHE_NAME);
+            const cached = await cache.match(url.pathname, { ignoreSearch: true })
+                || await cache.match(request, { ignoreSearch: true });
+            if (cached) {
+                return cached;
+            }
+            const networkResp = await fetch(request);
+            if (networkResp && networkResp.ok) {
+                await cache.put(url.pathname, networkResp.clone());
+            }
+            return networkResp;
+        })());
         return;
     }
 
-    event.respondWith((async () => {
-        const cached = await caches.match(request, { ignoreSearch: true });
-        if (cached) {
-            return cached;
-        }
-        return fetch(request);
-    })());
+    return;
 });
 
 function sanitizeInternalUrl(rawUrl) {

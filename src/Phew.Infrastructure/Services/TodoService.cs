@@ -453,10 +453,12 @@ public class TodoService
         string title,
         string? notes,
         long? expectedRestoreGeneration,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? clientOperationId = null)
     {
         var normalizedTitle = NormalizeItemTitle(title);
         var normalizedNotes = NormalizeItemNotes(notes);
+        var normalizedOpId = NormalizeOperationId(clientOperationId);
 
         await WriteLock.WaitAsync(cancellationToken);
         try
@@ -464,6 +466,35 @@ public class TodoService
             EnsureRestoreGeneration(expectedRestoreGeneration);
 
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            var currentGen = CurrentRestoreGeneration;
+            if (normalizedOpId != null)
+            {
+                var existingReceipt = await db.OfflineMutationReceipts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        r => r.Module == "todo" && r.OperationId == normalizedOpId && r.RestoreGeneration == currentGen,
+                        cancellationToken);
+
+                if (existingReceipt != null)
+                {
+                    var existingItem = await db.TodoItems
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.Id == existingReceipt.EntityId, cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
+                    return existingItem ?? new TodoItem
+                    {
+                        Id = existingReceipt.EntityId,
+                        TodoListId = listId,
+                        Title = normalizedTitle,
+                        Notes = normalizedNotes,
+                        CreatedAt = existingReceipt.CreatedAt,
+                        UpdatedAt = existingReceipt.CreatedAt
+                    };
+                }
+            }
+
             var list = await db.TodoLists
                 .Include(l => l.Items)
                 .FirstOrDefaultAsync(l => l.Id == listId, cancellationToken)
@@ -499,6 +530,21 @@ public class TodoService
             list.UpdatedAt = now;
 
             await db.SaveChangesAsync(cancellationToken);
+
+            if (normalizedOpId != null)
+            {
+                db.OfflineMutationReceipts.Add(new OfflineMutationReceipt
+                {
+                    Module = "todo",
+                    OperationId = normalizedOpId,
+                    EntityId = newItem.Id,
+                    RestoreGeneration = currentGen,
+                    CreatedAt = now
+                });
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            await tx.CommitAsync(cancellationToken);
             _notifier.NotifyChanged();
             return newItem;
         }
@@ -506,6 +552,15 @@ public class TodoService
         {
             WriteLock.Release();
         }
+    }
+
+    private static string? NormalizeOperationId(string? operationId)
+    {
+        if (string.IsNullOrWhiteSpace(operationId)) return null;
+        var trimmed = operationId.Trim();
+        return trimmed.Length > OfflineMutationReceipt.MaxOperationIdLength
+            ? trimmed[..OfflineMutationReceipt.MaxOperationIdLength]
+            : trimmed;
     }
 
     public Task<TodoItem> UpdateItemAsync(

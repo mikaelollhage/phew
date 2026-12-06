@@ -1,0 +1,934 @@
+using System.Net;
+using System.Net.Http.Json;
+using Bunit;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.FluentUI.AspNetCore.Components;
+using Microsoft.JSInterop;
+using Phew.Client.Components.Calendar;
+using Phew.Client.Components.Layout;
+using Phew.Client.Components.Recipes;
+using Phew.Client.Models;
+using Phew.Client.Pages;
+using Phew.Client.Services;
+using Phew.Core.Models;
+using Phew.Core.Services;
+
+namespace Phew.Tests.Components;
+
+/// <summary>
+/// Production bUnit tests exercising actual Phew.Client WebAssembly components and pages
+/// against stubbed HTTP API handlers and loose JS interop.
+/// </summary>
+public class WasmProductionComponentTests : TestContext
+{
+    private readonly StubHttpMessageHandler _httpHandler = new();
+
+    public WasmProductionComponentTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddFluentUIComponents();
+
+        var httpClient = new HttpClient(_httpHandler) { BaseAddress = new Uri("http://localhost/") };
+        Services.AddSingleton(httpClient);
+        Services.AddSingleton(TimeProvider.System);
+        Services.AddSingleton<Phew.Core.Interfaces.ILocalDateProvider, SwedishLocalDateProvider>();
+        Services.AddSingleton<ServingCalculator>();
+        Services.AddSingleton<AppNotificationService>();
+        Services.AddSingleton<AppThemeService>();
+        Services.AddSingleton<ConnectivityService>();
+        Services.AddSingleton<LocalDateSyncService>();
+        Services.AddSingleton<RealtimeEventService>();
+        Services.AddSingleton<ShoppingListClient>();
+        Services.AddSingleton<TodoClient>();
+        Services.AddSingleton<RecipeAndHomeClient>();
+        Services.AddSingleton<CalendarAndMenuClient>();
+        Services.AddSingleton<AdminClient>();
+
+        SeedDefaultApiResponses();
+    }
+
+    private void SeedDefaultApiResponses()
+    {
+        _httpHandler.MapGet("/api/v1/categories", () => new List<CategorySummaryDto>
+        {
+            new() { Id = 1, Name = "Vardagsmat", ColorHex = "#4caf50", RecipeCount = 2 },
+            new() { Id = 2, Name = "Fest & Helg", ColorHex = "#e07a5f", RecipeCount = 1 }
+        });
+
+        _httpHandler.MapGet("/api/v1/family-members", () => new List<FamilyMemberSummaryDto>
+        {
+            new() { Id = 1, Name = "Anna", ColorKey = FamilyMemberColorPalette.DefaultKey, IsActive = true },
+            new() { Id = 2, Name = "Erik", ColorKey = "ocean", IsActive = true }
+        });
+
+        _httpHandler.MapGet("/api/v1/push/status", () => new PushStatusResponseDto
+        {
+            IsSubscribed = false,
+            ActiveDeviceCount = 0,
+            MaxActiveDevices = 5,
+            VapidPublicKey = "test-vapid-key"
+        });
+
+        _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
+        {
+            Today = new DateOnly(2026, 12, 6),
+            TodayMeal = new TodaysMealDto
+            {
+                Date = new DateOnly(2026, 12, 6),
+                HasSavedMenu = true,
+                MenuStatus = WeeklyMenuStatus.Confirmed,
+                Servings = 4,
+                Recipe = new RecipeListItemDto { Id = 10, Title = "Korvstroganoff", Servings = 4, ServingsUnit = "port" }
+            },
+            WeekOccurrences = new()
+        });
+
+        _httpHandler.MapGet("/api/v1/recipes", () => new RecipeListResponseDto
+        {
+            Recipes = new List<RecipeListItemDto>
+            {
+                new()
+                {
+                    Id = 10,
+                    Title = "Korvstroganoff",
+                    Description = "Klassisk vardagsrätt",
+                    Servings = 4,
+                    ServingsUnit = "port",
+                    IsFavorite = true,
+                    Categories = new() { new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#4caf50" } },
+                    IngredientNames = new() { "Falukorv", "Grädde" }
+                }
+            },
+            Categories = new List<CategoryDto>
+            {
+                new() { Id = 1, Name = "Vardagsmat", ColorHex = "#4caf50" },
+                new() { Id = 2, Name = "Fest & Helg", ColorHex = "#e07a5f" }
+            }
+        });
+
+        _httpHandler.MapGet("/api/v1/recipes/10", () => new RecipeDetailDto
+        {
+            Id = 10,
+            Title = "Korvstroganoff",
+            Description = "Klassisk vardagsrätt",
+            Notes = "Servera med ris",
+            Servings = 4,
+            ServingsUnit = "port",
+            IsFavorite = true,
+            Categories = new() { new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#4caf50" } },
+            Ingredients = new()
+            {
+                new IngredientDto { Id = 1, Name = "Falukorv", Quantity = 500, Unit = "g", GroupHeader = "Gryta", RawText = "500 g Falukorv" }
+            },
+            Instructions = new()
+            {
+                new InstructionStepDto { Id = 1, StepNumber = 1, Text = "Stek korven." }
+            }
+        });
+
+        _httpHandler.MapGet("/api/v1/weekly-menu/known-ingredients", () => new List<string> { "Kycklingfilé", "Lax" });
+
+        _httpHandler.MapGet("/api/v1/weekly-menu/week", () =>
+        {
+            var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 6));
+            return new WeeklyMenuDto
+            {
+                Id = 1,
+                WeekStartDate = week.WeekStartDate,
+                Status = WeeklyMenuStatus.Confirmed,
+                HasSavedMenu = true,
+                PantryItems = new() { "Kycklingfilé" },
+                Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+                {
+                    DayIndex = i,
+                    Date = week.WeekStartDate.AddDays(i),
+                    DayName = CalendarWeek.GetSwedishDayName(i),
+                    RecipeId = i == 0 ? 10 : null,
+                    RecipeTitle = i == 0 ? "Korvstroganoff" : null,
+                    PlannedServings = 4,
+                    ServingsUnit = "port",
+                    SelectedCategoryIds = new() { 1 }
+                }).ToList()
+            };
+        });
+
+        _httpHandler.MapGet("/api/v1/calendar/week", () =>
+        {
+            var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 6));
+            return new CalendarWeekResponseDto
+            {
+                WeekStartDate = week.WeekStartDate,
+                WeekEndDate = week.WeekEndDate,
+                Occurrences = new(),
+                FamilyMembers = new()
+                {
+                    new FamilyMemberSummaryDto { Id = 1, Name = "Anna", ColorKey = FamilyMemberColorPalette.DefaultKey, IsActive = true }
+                }
+            };
+        });
+    }
+
+    [Fact]
+    public void NavMenu_UsesEnglishKebabCaseRoutes_WithSwedishLabels()
+    {
+        var cut = RenderComponent<NavMenu>();
+        var hrefs = cut.FindAll("a").Select(a => a.GetAttribute("href")).ToList();
+
+        hrefs.Should().Contain("calendar");
+        hrefs.Should().Contain("weekly-menu");
+        hrefs.Should().Contain("recipes");
+        hrefs.Should().Contain("shopping-list");
+        hrefs.Should().Contain("todo");
+        hrefs.Should().Contain("settings");
+        hrefs.Should().Contain("backup");
+        cut.Markup.Should().Contain("Inköpslista");
+        cut.Markup.Should().Contain("Veckomeny");
+    }
+
+    [Fact]
+    public void HomePage_RendersTodaysDinner_AndQuickNavigation()
+    {
+        var cut = RenderComponent<HomePage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Korvstroganoff");
+            cut.Markup.Should().Contain("Dina vanligaste sidor");
+        });
+    }
+
+    [Fact]
+    public void RecipeEditPage_RendersAuthoritativeSections_Categories_Ingredients_Instructions_AndNotes()
+    {
+        var cut = RenderComponent<RecipeEditPage>(p => p.Add(x => x.Id, 10));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Redigera recept");
+            cut.Markup.Should().Contain("Grunduppgifter");
+            cut.Markup.Should().Contain("Receptbild");
+            cut.Markup.Should().Contain("Vardagsmat");
+            cut.Markup.Should().Contain("Gryta");
+            cut.Markup.Should().Contain("Stek korven.");
+            cut.Markup.Should().Contain("Servera med ris");
+        });
+    }
+
+    [Fact]
+    public void ImportPage_RendersUrl_RecipeText_AndJsonLdFallbackSections()
+    {
+        var cut = RenderComponent<ImportPage>();
+        cut.Markup.Should().Contain("Importera recept från webbplats");
+        cut.Find("#recipe-text-toggle").Should().NotBeNull();
+        cut.Find("#jsonld-toggle").Should().NotBeNull();
+
+        cut.Find("#jsonld-toggle").Click();
+        cut.Find("#jsonld-input").Should().NotBeNull();
+        cut.Find("#copy-jsonld-snippet-btn").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_RendersPantrySection_SevenDayCards_AndToolbarActions()
+    {
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Ingredienser hemma");
+            cut.Markup.Should().Contain("Kycklingfilé");
+            cut.FindAll(".weekly-day-card").Should().HaveCount(7);
+            cut.Markup.Should().Contain("Korvstroganoff");
+            cut.Find(".generate-week-btn").Should().NotBeNull();
+            cut.Find(".create-shopping-list-btn").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public void SettingsPage_RendersThemePreviews_FamilyMembers_AndPushCard()
+    {
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = true,
+                Permission = "default"
+            });
+
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#settings-theme-light-btn").Should().NotBeNull();
+            cut.Find("#settings-theme-dark-btn").Should().NotBeNull();
+            cut.Find("#settings-theme-system-btn").Should().NotBeNull();
+            cut.Markup.Should().Contain("Anna");
+            cut.Markup.Should().Contain("Erik");
+            cut.Markup.Should().Contain("Påminnelser och pushnotiser");
+            cut.Markup.Should().Contain("Om PHEW!");
+        });
+    }
+
+    [Fact]
+    public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
+    {
+        var cut = RenderComponent<BackupPage>();
+        cut.Markup.Should().Contain("Exportera säkerhetskopia");
+        cut.Markup.Should().Contain("Återställ från säkerhetskopia");
+        cut.Markup.Should().Contain("/api/backup/export");
+        // ConfirmDialog exists in the component tree (hidden until restore clicked)
+        cut.FindComponent<Phew.Client.Components.Common.ConfirmDialog>().Instance.Title
+            .Should().Contain("Bekräfta återställning");
+    }
+
+    [Fact]
+    public void HouseholdFinancesPocPage_RendersCameraGallery_PsmOptions_AndEditableFields()
+    {
+        var cut = RenderComponent<HouseholdFinancesPocPage>();
+        cut.Markup.Should().Contain("EXPERIMENTELL POC");
+        cut.Find("#poc-camera-input").Should().NotBeNull();
+        cut.Find("#poc-gallery-input").Should().NotBeNull();
+        cut.Find("#poc-psm-select").Should().NotBeNull();
+        cut.Find("#poc-preprocess-select").Should().NotBeNull();
+        cut.Find("#poc-store-input").Should().NotBeNull();
+        cut.Find("#poc-total-input").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void TodoPage_DisplaysConflictBanner_AndPreservedRejectedOperations()
+    {
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                HasConflict = true,
+                ConflictMessage = "Listorna återställdes från säkerhetskopia.",
+                Conflicts = new()
+                {
+                    new TodoConflictReviewDto
+                    {
+                        ReviewId = "rev_1",
+                        OpType = "add_item",
+                        TodoListId = 1,
+                        Title = "Handla mjölk",
+                        StatusCode = 409,
+                        Message = "Säkerhetskopia återställd."
+                    }
+                },
+                Lists = new() { new TodoListDto { Id = 1, Name = "Hemma" } }
+            });
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#todo-conflict-banner");
+            banner.TextContent.Should().Contain("Ändringar att granska i Att göra");
+            banner.TextContent.Should().Contain("Handla mjölk");
+            banner.TextContent.Should().Contain("Säkerhetskopia återställd.");
+            banner.TextContent.Should().Contain("Försök igen");
+            banner.TextContent.Should().Contain("OK, stäng");
+        });
+    }
+
+    [Fact]
+    public async Task CalendarAndMenuClient_PreservesRejectedOfflineEvent_AndFlushesSubsequentValidEvents()
+    {
+        var persistentStore = new Dictionary<string, string>(StringComparer.Ordinal);
+        var jsStub = new InMemoryTier2JsRuntime(persistentStore);
+        var rejectInvalid = true;
+        var createdTitles = new List<string>();
+
+        var handler = new DelegateHttpMessageHandler(async req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri?.AbsolutePath == "/api/v1/calendar/events")
+            {
+                var input = await req.Content!.ReadFromJsonAsync<CalendarEventInput>();
+                if (rejectInvalid && input!.Title == "Ogiltig händelse")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                    {
+                        Content = JsonContent.Create(new { error = "Sluttid måste vara efter starttid." })
+                    };
+                }
+
+                createdTitles.Add(input!.Title);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { id = createdTitles.Count })
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+            };
+        });
+
+        var client1 = new CalendarAndMenuClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, jsStub);
+        await client1.QueueOfflineSingleEventAsync(new CalendarEventInput
+        {
+            Title = "Ogiltig händelse",
+            StartDate = new DateOnly(2026, 12, 15),
+            IsAllDay = false
+        });
+        await client1.QueueOfflineSingleEventAsync(new CalendarEventInput
+        {
+            Title = "Giltig händelse",
+            StartDate = new DateOnly(2026, 12, 16),
+            IsAllDay = true
+        });
+
+        var flushed = await client1.FlushPendingSingleEventsAsync();
+        flushed.Should().Be(1, "Subsequent valid event must flush even when an earlier event returns 400");
+        createdTitles.Should().ContainSingle().Which.Should().Be("Giltig händelse");
+        (await client1.GetPendingSingleEventsAsync()).Should().BeEmpty();
+
+        // Verify persistence across a fresh client instance (simulating reload)
+        var client2 = new CalendarAndMenuClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, jsStub);
+        var rejected = await client2.GetRejectedSingleEventsAsync();
+        rejected.Should().ContainSingle();
+        rejected[0].Input.Title.Should().Be("Ogiltig händelse");
+        rejected[0].StatusCode.Should().Be(400);
+        rejected[0].Reason.Should().Be("Sluttid måste vara efter starttid.");
+
+        // Retry once server accepts it
+        rejectInvalid = false;
+        var retried = await client2.RetryRejectedSingleEventAsync(rejected[0].OpId);
+        retried.Should().Be(1);
+        (await client2.GetRejectedSingleEventsAsync()).Should().BeEmpty();
+        createdTitles.Should().Contain("Ogiltig händelse");
+    }
+
+    [Fact]
+    public void RecipePickerModal_RendersClearText_AndAccessibleListGrid()
+    {
+        var recipes = new List<RecipePickerItemDto>
+        {
+            new() { Id = 10, Title = "Korvstroganoff", Servings = 4, ServingsUnit = "port" }
+        };
+        var cut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Recipes, recipes)
+            .Add(x => x.SelectedRecipeId, 10)
+            .Add(x => x.AllowClear, true)
+            .Add(x => x.ClearText, "Ingen middag (töm dag)"));
+
+        cut.Find("ul.recipe-picker-grid").Should().NotBeNull();
+        cut.Find(".recipe-picker-clear").TextContent.Should().Contain("Ingen middag (töm dag)");
+    }
+
+    [Fact]
+    public void ShoppingListPage_DistinguishesInitFailure_FromEmptyState_AndRestoresOriginalMarkup()
+    {
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetException(new InvalidOperationException("Simulated IndexedDB failure"));
+
+        var cut = RenderComponent<ShoppingListPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var err = cut.Find("#shopping-init-error");
+            err.TextContent.Should().Contain("Kunde inte läsa in inköpslistan");
+            err.TextContent.Should().Contain("Försök igen");
+            cut.Markup.Should().NotContain("Inköpslistan är tom");
+            cut.Markup.Should().NotContain("&amp;quot;");
+            cut.Markup.Should().NotContain("&quot;");
+            var input = cut.Find("#shopping-manual-input");
+            input.GetAttribute("placeholder").Should().NotContain("&quot;");
+            cut.Find(".shopping-quick-add-row").Should().NotBeNull();
+            cut.Find(".shopping-source-toggles-row").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public void TodoPage_DistinguishesInitFailure_FromEmptyState()
+    {
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetException(new InvalidOperationException("Simulated Todo storage failure"));
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var err = cut.Find("#todo-init-error");
+            err.TextContent.Should().Contain("Kunde inte läsa in Att göra");
+            err.TextContent.Should().Contain("Försök igen");
+            cut.Markup.Should().NotContain("Inga att göra-listor ännu");
+        });
+    }
+
+    [Fact]
+    public void FavoritesPage_LoadsExistingFavorites_AndRecipeCardUsesHighContrastStars()
+    {
+        var cut = RenderComponent<FavoritesPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Korvstroganoff");
+            cut.Find(".recipe-card-fav-btn.is-fav").Should().NotBeNull();
+        });
+
+        var nonFavCard = RenderComponent<RecipeCard>(p => p.Add(x => x.Recipe, new RecipeListItemDto
+        {
+            Id = 99,
+            Title = "Pannkakor",
+            Servings = 4,
+            ServingsUnit = "port",
+            IsFavorite = false
+        }));
+        nonFavCard.Find(".recipe-card-fav-btn").OuterHtml.Should().Contain("#FFFFFF");
+    }
+
+    [Fact]
+    public void MainLayout_ShowsVisibleGlobalConnectivityBanner_ForOfflineSyncingAndReconnected()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        // Record an actual successful sync timestamp
+        var syncTime = new DateTimeOffset(2026, 12, 6, 19, 45, 0, TimeSpan.Zero);
+        connectivity.RecordSuccessfulSync(syncTime);
+        var expectedLocal = connectivity.FormatLastSyncedLocal()!;
+
+        // Desktop-style offline (navigator.onLine = false)
+        connectivity.UpdateBrowserOnline(false);
+        string desktopBannerText = string.Empty;
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("offline-status-banner");
+            banner.ClassList.Should().Contain("is-offline");
+            banner.ClassList.Should().NotContain("rb-reconnect-modal");
+            desktopBannerText = banner.TextContent.Trim();
+            desktopBannerText.Should().Be($"Offline-läge · Senast synkad {expectedLocal}");
+        });
+
+        // Android-style offline (navigator.onLine = true, server unreachable, even with a stale module error)
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(false);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0, lastSyncError: "Stale network error");
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-offline");
+            banner.ClassList.Should().NotContain("is-error");
+            banner.TextContent.Trim().Should().Be(desktopBannerText);
+        });
+
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0, lastSyncError: null);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 2);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#wasm-connectivity-banner").TextContent.Trim()
+                .Should().Be($"Offline-läge · Senast synkad {expectedLocal} · 2 väntande");
+        });
+
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 2);
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-syncing");
+            banner.TextContent.Should().Contain("Synkroniserar 2 ändringar");
+        });
+
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-synced");
+            banner.TextContent.Should().Contain("Ändringar synkroniserade");
+        });
+    }
+
+    [Fact]
+    public void ConnectivityService_LastSyncedAt_OnlyUpdatesOnActualSync_NotStartupOrReachability()
+    {
+        var connectivity = new ConnectivityService();
+        connectivity.LastSyncedAt.Should().BeNull();
+        connectivity.FormatLastSyncedLocal().Should().BeNull();
+
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(false);
+        connectivity.UpdateServerReachable(true);
+        connectivity.LastSyncedAt.Should().BeNull("reachability alone must not fabricate a sync timestamp");
+
+        var t1 = new DateTimeOffset(2026, 12, 6, 18, 0, 0, TimeSpan.Zero);
+        connectivity.RecordSuccessfulSync(t1);
+        connectivity.LastSyncedAt.Should().Be(t1);
+
+        // Older timestamp must not move LastSyncedAt backward
+        var older = t1.AddMinutes(-10);
+        connectivity.RecordSuccessfulSync(older);
+        connectivity.LastSyncedAt.Should().Be(t1);
+    }
+
+    [Fact]
+    public async Task CalendarOfflineEvent_AppearsImmediatelyInWeekAndSyncsWithoutDuplicate()
+    {
+        var tier2Store = new Dictionary<string, string>();
+        var js = new InMemoryTier2JsRuntime(tier2Store);
+        var connectivity = new ConnectivityService();
+        var serverEvents = new List<CalendarOccurrenceDto>();
+        var isServerOnline = false;
+        var postCount = 0;
+
+        var handler = new DelegateHttpMessageHandler(async req =>
+        {
+            if (!isServerOnline)
+            {
+                throw new HttpRequestException("Offline");
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/v1/calendar/events")
+            {
+                postCount++;
+                var input = await req.Content!.ReadFromJsonAsync<CalendarEventInput>();
+                serverEvents.Add(new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 500 + postCount,
+                    Title = input!.Title,
+                    Date = input.StartDate,
+                    OriginalDate = input.StartDate,
+                    IsAllDay = input.IsAllDay,
+                    StartTime = input.StartTime,
+                    EndTime = input.EndTime
+                });
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":501}", System.Text.Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/api/v1/calendar/week")
+            {
+                var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 8));
+                var resp = new CalendarWeekResponseDto
+                {
+                    WeekStartDate = week.WeekStartDate,
+                    WeekEndDate = week.WeekEndDate,
+                    Occurrences = serverEvents.ToList(),
+                    FamilyMembers = new()
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(resp) };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var client = new CalendarAndMenuClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
+        var eventDate = new DateOnly(2026, 12, 8);
+
+        await client.QueueOfflineSingleEventAsync(new CalendarEventInput
+        {
+            Title = "Tandläkare offline",
+            StartDate = eventDate,
+            IsAllDay = false,
+            StartTime = new TimeOnly(14, 30),
+            EndTime = new TimeOnly(15, 15)
+        });
+
+        // Immediately visible offline even when the week had no prior cached snapshot
+        var (offlineWeek, fromCache) = await client.GetCalendarWeekAsync(eventDate);
+        fromCache.Should().BeTrue();
+        offlineWeek.Should().NotBeNull();
+        offlineWeek!.Occurrences.Should().ContainSingle(o =>
+            o.Title == "Tandläkare offline" &&
+            o.Date == eventDate &&
+            o.StartTime == new TimeOnly(14, 30) &&
+            o.CalendarEventId < 0);
+
+        // Reconnect and flush: event syncs once and appears once with positive server ID
+        isServerOnline = true;
+        var flushed = await client.FlushPendingSingleEventsAsync();
+        flushed.Should().Be(1);
+        postCount.Should().Be(1);
+
+        var (onlineWeek, onlineFromCache) = await client.GetCalendarWeekAsync(eventDate);
+        onlineFromCache.Should().BeFalse();
+        onlineWeek!.Occurrences.Should().ContainSingle(o =>
+            o.Title == "Tandläkare offline" &&
+            o.CalendarEventId > 0);
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_OfflineWithCachedRatings_DisplaysCachedMembersWithoutContradictoryStates()
+    {
+        var tier2Store = new Dictionary<string, string>();
+        var js = new InMemoryTier2JsRuntime(tier2Store);
+        var connectivity = new ConnectivityService();
+        var isServerOnline = true;
+
+        var handler = new DelegateHttpMessageHandler(req =>
+        {
+            if (!isServerOnline)
+            {
+                throw new HttpRequestException("Offline");
+            }
+
+            var dto = new RecipeRatingModalDataDto(
+                10,
+                new RecipeRatingSummary(3.8, 4),
+                new List<FamilyMemberRatingRowDto>
+                {
+                    new(1, "Ebba", 3, FamilyMemberColorPalette.DefaultKey),
+                    new(2, "Mamma", 4, FamilyMemberColorPalette.DefaultKey),
+                    new(3, "Pappa", 3, FamilyMemberColorPalette.DefaultKey),
+                    new(4, "Saga", 5, FamilyMemberColorPalette.DefaultKey)
+                });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(dto) });
+        });
+
+        var recipeClient = new RecipeAndHomeClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
+        // Prime cache online
+        var (onlineData, _) = await recipeClient.GetRatingsModalWithCacheAsync(10);
+        onlineData.Should().NotBeNull();
+
+        // Go offline and render modal with cached data
+        isServerOnline = false;
+        connectivity.UpdateBrowserOnline(false);
+        Services.AddSingleton(recipeClient);
+        Services.AddSingleton(connectivity);
+
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 10)
+            .Add(x => x.RecipeTitle, "Korvstroganoff"));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Ebba");
+            cut.Markup.Should().Contain("Mamma");
+            cut.Markup.Should().Contain("Pappa");
+            cut.Markup.Should().Contain("Saga");
+            cut.Markup.Should().Contain("3,8");
+            cut.Markup.Should().NotContain("Inga aktiva familjemedlemmar är registrerade ännu");
+            cut.Markup.Should().NotContain("Inga betyg ännu");
+            cut.FindAll(".rating-star-btn").All(b => b.HasAttribute("disabled")).Should().BeTrue();
+        });
+    }
+
+    [Fact]
+    public void RecipeRatingModal_OfflineWithoutCache_ShowsErrorWithoutFalseEmptyMemberMessage()
+    {
+        var tier2Store = new Dictionary<string, string>();
+        var js = new InMemoryTier2JsRuntime(tier2Store);
+        var connectivity = new ConnectivityService();
+        connectivity.UpdateBrowserOnline(false);
+
+        var failingHandler = new DelegateHttpMessageHandler(_ => throw new HttpRequestException("Offline"));
+        var recipeClient = new RecipeAndHomeClient(new HttpClient(failingHandler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
+        Services.AddSingleton(recipeClient);
+        Services.AddSingleton(connectivity);
+
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 999)
+            .Add(x => x.RecipeTitle, "Okänt recept"));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".rating-modal-error").Should().NotBeNull();
+            cut.Markup.Should().NotContain("Inga aktiva familjemedlemmar är registrerade ännu");
+            cut.Markup.Should().NotContain("Inga betyg ännu");
+        });
+    }
+
+    [Fact]
+    public async Task FavoritesPage_PreservesCachedFavoritesOffline_AndNeverShowsFalseEmptyOnFailure()
+    {
+        var tier2Store = new Dictionary<string, string>();
+        var js = new InMemoryTier2JsRuntime(tier2Store);
+        var connectivity = new ConnectivityService();
+        var isServerOnline = false;
+
+        var handler = new DelegateHttpMessageHandler(_ => throw new HttpRequestException("Offline"));
+        var recipeClient = new RecipeAndHomeClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
+        Services.AddSingleton(recipeClient);
+        Services.AddSingleton(connectivity);
+
+        // Case 1: Offline with no cache -> error state, NOT false empty state
+        var cutNoCache = RenderComponent<FavoritesPage>();
+        cutNoCache.WaitForAssertion(() =>
+        {
+            cutNoCache.Find("#favorites-load-error").Should().NotBeNull();
+            cutNoCache.Markup.Should().NotContain("Inga favoriter markerade ännu");
+        });
+
+        // Case 2: Cached favorite exists -> visible offline
+        await recipeClient.SaveCachedAsync("recipes_list", new RecipeListResponseDto
+        {
+            Recipes = new List<RecipeListItemDto>
+            {
+                new() { Id = 42, Title = "Klassiska Svenska Pannkakor", Servings = 4, ServingsUnit = "port", IsFavorite = true }
+            }
+        });
+
+        var cutCached = RenderComponent<FavoritesPage>();
+        cutCached.WaitForAssertion(() =>
+        {
+            cutCached.Markup.Should().Contain("Klassiska Svenska Pannkakor");
+            cutCached.Markup.Should().NotContain("Inga favoriter markerade ännu");
+        });
+        _ = isServerOnline;
+    }
+
+    [Fact]
+    public async Task CategoriesPage_OfflineShowsCachedCategories_AndNeverThrowsOrSpinsForeverWithoutCache()
+    {
+        var tier2Store = new Dictionary<string, string>();
+        var js = new InMemoryTier2JsRuntime(tier2Store);
+        var connectivity = new ConnectivityService();
+        var failingHandler = new DelegateHttpMessageHandler(_ => throw new HttpRequestException("Offline"));
+        var adminClient = new AdminClient(new HttpClient(failingHandler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
+        Services.AddSingleton(adminClient);
+        Services.AddSingleton(connectivity);
+
+        // Case 1: Network failure with no cache -> resolves loading cleanly, shows error + retry, NOT (0)
+        var cutNoCache = RenderComponent<CategoriesPage>();
+        cutNoCache.WaitForAssertion(() =>
+        {
+            cutNoCache.Find("#categories-load-error").Should().NotBeNull();
+            cutNoCache.Markup.Should().NotContain("Befintliga kategorier (0)");
+            cutNoCache.Markup.Should().NotContain("Inga kategorier skapade än.");
+        });
+
+        // Case 2: Cached categories exist -> displays them read-only offline
+        tier2Store["categories_list"] = System.Text.Json.JsonSerializer.Serialize(new List<CategorySummaryDto>
+        {
+            new() { Id = 1, Name = "Husmanskost", ColorHex = "#397b4d", RecipeCount = 5 }
+        });
+
+        var cutCached = RenderComponent<CategoriesPage>();
+        cutCached.WaitForAssertion(() =>
+        {
+            cutCached.Markup.Should().Contain("Befintliga kategorier (1)");
+            cutCached.Markup.Should().Contain("Husmanskost");
+            cutCached.Find("#categories-offline-notice").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public void TodoPage_RendersRestoredOriginalCssAndMarkupStructure()
+    {
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                Lists = new List<TodoListDto>
+                {
+                    new()
+                    {
+                        Id = 1,
+                        Name = "Hemma",
+                        Items = new List<TodoItemDto>
+                        {
+                            new() { Id = 10, TodoListId = 1, Title = "Dammsuga", IsCompleted = false, SortOrder = 1 },
+                            new() { Id = -1, TodoListId = 1, Title = "Lokal uppgift", IsCompleted = false, SortOrder = 2, IsLocalOnly = true, LocalItemId = "loc_1" }
+                        }
+                    }
+                }
+            });
+
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".todo-list-tabs").Should().NotBeNull();
+            cut.Find(".todo-list-pill.is-selected").Should().NotBeNull();
+            cut.Find(".todo-list-pill-bar").Should().NotBeNull();
+            cut.Find(".todo-active-list-card").Should().NotBeNull();
+            cut.Find(".todo-quick-add-form").Should().NotBeNull();
+            cut.FindAll(".todo-task-row").Should().HaveCount(2);
+            cut.FindAll(".todo-check-btn").Should().HaveCount(2);
+            cut.Find(".todo-task-menu-btn").Should().NotBeNull();
+            cut.Find(".shopping-local-badge").TextContent.Trim().Should().Be("Lokal");
+        });
+    }
+
+    [Fact]
+    public void CalendarEventFormValidator_UsesValidUtf8SwedishCharactersWithoutReplacementGlyphs()
+    {
+        var messages = new[]
+        {
+            CalendarEventFormValidator.TitleRequiredMessage,
+            CalendarEventFormValidator.DateInvalidMessage,
+            CalendarEventFormValidator.StartTimeRequiredMessage,
+            CalendarEventFormValidator.StartTimeInvalidMessage,
+            CalendarEventFormValidator.EndTimeInvalidMessage,
+            CalendarEventFormValidator.EndTimeBeforeStartTimeMessage,
+            CalendarEventFormValidator.ReminderInvalidMessage,
+            CalendarEventFormValidator.RecurrenceDaysRequiredMessage,
+            CalendarEventFormValidator.RecurrenceEndDateInvalidMessage,
+            CalendarEventFormValidator.RecurrenceEndDateBeforeStartMessage,
+            CalendarEventFormValidator.EventNotFoundMessage,
+            CalendarEventFormValidator.GenericSaveErrorMessage,
+            CalendarEventFormValidator.TitleMaxLengthMessage,
+            CalendarEventFormValidator.LocationMaxLengthMessage,
+            CalendarEventFormValidator.NotesMaxLengthMessage,
+            CalendarEventFormValidator.RecurrenceIntervalRangeMessage
+        };
+
+        foreach (var msg in messages)
+        {
+            msg.Should().NotContain("\uFFFD");
+        }
+
+        CalendarEventFormValidator.TitleRequiredMessage.Should().Be("Rubrik måste anges.");
+        CalendarEventFormValidator.ReminderInvalidMessage.Should().Be("Välj en giltig påminnelse.");
+        CalendarEventFormValidator.TitleMaxLengthMessage.Should().Contain("högst");
+        CalendarEventFormValidator.RecurrenceDaysRequiredMessage.Should().Contain("återkommande");
+    }
+
+    private sealed class StubHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);
+
+        public void MapGet(string pathPrefix, Func<object> factory) => _getRoutes[pathPrefix] = factory;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (request.Method == HttpMethod.Get && _getRoutes.TryGetValue(path, out var factory))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(factory())
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    private sealed class DelegateHttpMessageHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => handler(request);
+    }
+
+    private sealed class InMemoryTier2JsRuntime(Dictionary<string, string> store) : IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+            => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            if (identifier == "phewTier2Store.getSnapshot" && args is { Length: >= 1 } && args[0] is string getKey)
+            {
+                if (store.TryGetValue(getKey, out var json))
+                {
+                    return ValueTask.FromResult(System.Text.Json.JsonSerializer.Deserialize<TValue>(json)!);
+                }
+                return ValueTask.FromResult(default(TValue)!);
+            }
+
+            if (identifier == "phewTier2Store.saveSnapshot" && args is { Length: >= 2 } && args[0] is string setKey)
+            {
+                store[setKey] = System.Text.Json.JsonSerializer.Serialize(args[1]);
+                return ValueTask.FromResult(default(TValue)!);
+            }
+
+            return ValueTask.FromResult(default(TValue)!);
+        }
+    }
+}

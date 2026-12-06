@@ -1,0 +1,389 @@
+@page "/household-finances-poc"
+@page "/hemekonomi-poc"
+@using System.Globalization
+@using Phew.Core.Interfaces
+@using Phew.Core.Models
+@inject AdminClient AdminClient
+@inject ConnectivityService Connectivity
+
+<PageTitle>Kvitto-OCR (Experimentell POC) — PHEW!</PageTitle>
+
+<div class="poc-container" data-phew-pending="@(isProcessing ? "true" : null)">
+    <div class="page-header poc-header">
+        <div>
+            <div class="poc-badge-row">
+                <span class="poc-experimental-badge">EXPERIMENTELL POC</span>
+                <span class="poc-scope-note">FIN-POC-1B • Lokal Tesseract OCR</span>
+            </div>
+            <h1 class="page-title">Kvittoigenkänning (POC)</h1>
+            <p class="page-subtitle">
+                Tillfällig testyta för att fotografera kvitton och utvärdera lokal OCR-tolkning.
+                Inga utgifter eller bilder sparas permanent.
+            </p>
+        </div>
+    </div>
+
+    <div class="poc-notice-banner" role="note">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Info())" Color="Color.Accent" aria-hidden="true" />
+        <div>
+            <strong>Endast utvärdering:</strong> Uppladdade bilder bearbetas tillfälligt utanför datavolymen och raderas direkt efter tolkning.
+            Inga transaktioner skapas i databasen.
+        </div>
+    </div>
+
+    @if (!Connectivity.IsEffectivelyOnline)
+    {
+        <div class="detail-card" role="status">
+            <p style="margin: 0; color: var(--rb-text-secondary);">Kvittoigenkänning kräver serveranslutning.</p>
+        </div>
+    }
+    else
+    {
+        <div class="poc-grid">
+            <section class="detail-card poc-card" aria-labelledby="poc-upload-heading">
+                <h2 id="poc-upload-heading" class="detail-card-title">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Camera())" Color="Color.Neutral" aria-hidden="true" />
+                    <span>1. Fota eller välj kvittobild</span>
+                </h2>
+
+                <div class="poc-upload-actions">
+                    <label class="btn-primary-custom poc-upload-btn @(isProcessing ? "is-disabled" : "")" for="poc-camera-input">
+                        <InputFile id="poc-camera-input"
+                                   class="poc-file-input"
+                                   OnChange="HandleFileSelectedAsync"
+                                   accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                                   capture="environment"
+                                   disabled="@isProcessing"
+                                   aria-label="Ta foto med kamera" />
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Camera())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                        <span>Ta foto</span>
+                    </label>
+
+                    <label class="btn-secondary-custom poc-upload-btn @(isProcessing ? "is-disabled" : "")" for="poc-gallery-input">
+                        <InputFile id="poc-gallery-input"
+                                   class="poc-file-input"
+                                   OnChange="HandleFileSelectedAsync"
+                                   accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                                   disabled="@isProcessing"
+                                   aria-label="Välj befintlig bild" />
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Image())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                        <span>Välj bild</span>
+                    </label>
+                </div>
+
+                <p class="poc-hint">
+                    Format som stöds: JPG, PNG och WebP (max 10 MB).
+                    @if (!string.IsNullOrWhiteSpace(selectedFileName))
+                    {
+                        <span class="poc-selected-file">Vald fil: <strong>@selectedFileName</strong></span>
+                    }
+                </p>
+
+                <div class="poc-config-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="poc-psm-select">Sidsegmentering (PSM)</label>
+                        <select id="poc-psm-select" class="form-input-custom" @bind="selectedPsm" disabled="@isProcessing">
+                            <option value="@ReceiptPsmMode.SingleBlock">PSM 6 — Enhetligt textblock (rekommenderas)</option>
+                            <option value="@ReceiptPsmMode.SingleColumn">PSM 4 — Enkel kolumn</option>
+                            <option value="@ReceiptPsmMode.Auto">PSM 3 — Automatisk (standard)</option>
+                            <option value="@ReceiptPsmMode.SparseText">PSM 11 — Gles text</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="poc-preprocess-select">Bildförbehandling</label>
+                        <select id="poc-preprocess-select" class="form-input-custom" @bind="selectedPreprocessing" disabled="@isProcessing">
+                            <option value="@ReceiptPreprocessingMode.Standard">Standard (gråskala + kontrast)</option>
+                            <option value="@ReceiptPreprocessingMode.HighContrast">Hög kontrast (adaptiv tröskel)</option>
+                            <option value="@ReceiptPreprocessingMode.Minimal">Minimal (endast orientering &amp; storlek)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="poc-action-row">
+                    <button type="button"
+                            class="btn-primary-custom"
+                            disabled="@(isProcessing || selectedImageBytes is null)"
+                            @onclick="RetryOcrAsync">
+                        @if (isProcessing)
+                        {
+                            <span>Tolkar kvitto lokalt...</span>
+                        }
+                        else
+                        {
+                            <span>Kör OCR igen</span>
+                        }
+                    </button>
+
+                    <button type="button"
+                            class="btn-secondary-custom"
+                            disabled="@(isProcessing || (selectedImageBytes is null && lastResult is null))"
+                            @onclick="DiscardResult">
+                        Kassera resultat
+                    </button>
+                </div>
+
+                @if (isProcessing)
+                {
+                    <div class="poc-progress-row" role="status" aria-live="polite">
+                        <FluentProgressRing Style="width: 20px; height: 20px;" />
+                        <span>Kör ImageSharp-förbehandling och lokal Tesseract OCR (<code>swe+eng</code>)...</span>
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(errorMessage))
+                {
+                    <div class="poc-alert poc-alert-error" role="alert">
+                        @errorMessage
+                    </div>
+                }
+            </section>
+
+            <section class="detail-card poc-card" aria-labelledby="poc-fields-heading">
+                <h2 id="poc-fields-heading" class="detail-card-title">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Receipt())" Color="Color.Neutral" aria-hidden="true" />
+                    <span>2. Tolkade uppgifter (redigerbara)</span>
+                </h2>
+
+                @if (lastResult is { Success: true } && lastResult.Parsed.Warnings.Count > 0)
+                {
+                    <div class="poc-alert poc-alert-warning" role="status">
+                        <strong>Observera:</strong>
+                        <ul>
+                            @foreach (var warning in lastResult.Parsed.Warnings)
+                            {
+                                <li>@warning</li>
+                            }
+                        </ul>
+                        @if (lastResult.Parsed.HasAmbiguousTotal && lastResult.Parsed.CandidateTotals.Count > 0)
+                        {
+                            <div class="poc-candidates">
+                                Kandidatbelopp: @string.Join(", ", lastResult.Parsed.CandidateTotals.Select(c => $"{c:0.00} kr"))
+                            </div>
+                        }
+                    </div>
+                }
+
+                <div class="poc-form-fields">
+                    <div class="form-group">
+                        <label class="form-label" for="poc-store-input">Butiksnamn</label>
+                        <input id="poc-store-input"
+                               type="text"
+                               class="form-input-custom"
+                               placeholder="T.ex. ICA Kvantum"
+                               @bind="editableStoreName" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="poc-date-input">Inköpsdatum</label>
+                        <input id="poc-date-input"
+                               type="date"
+                               class="form-input-custom"
+                               value="@editablePurchaseDateString"
+                               @onchange="HandleDateChanged" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="poc-total-input">Totalbelopp (kr)</label>
+                        <input id="poc-total-input"
+                               type="text"
+                               inputmode="decimal"
+                               class="form-input-custom"
+                               placeholder="T.ex. 249,50"
+                               @bind="editableTotalAmountText" />
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="poc-category-select">Föreslagen kategori</label>
+                        <select id="poc-category-select" class="form-input-custom" @bind="editableCategory">
+                            <option value="">Okategoriserad</option>
+                            @foreach (var category in AvailableCategories)
+                            {
+                                <option value="@category">@category</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <p class="poc-no-save-note">
+                    Ändringar i fälten ovan sparas endast tillfälligt i den här webbläsarsessionen.
+                </p>
+            </section>
+        </div>
+
+        @if (lastResult is not null)
+        {
+            <section class="detail-card poc-debug-card" aria-labelledby="poc-raw-heading">
+                <div class="poc-debug-header">
+                    <h2 id="poc-raw-heading" class="detail-card-title" style="margin-bottom: 0;">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.CodeText())" Color="Color.Neutral" aria-hidden="true" />
+                        <span>3. Rå OCR-text &amp; diagnostik</span>
+                    </h2>
+                    <div class="poc-diagnostics-meta">
+                        <span>PSM @((int)lastResult.UsedOptions.PsmMode)</span>
+                        <span>•</span>
+                        <span>@lastResult.UsedOptions.PreprocessingMode</span>
+                        <span>•</span>
+                        <span>@($"{lastResult.Duration.TotalMilliseconds:0} ms")</span>
+                    </div>
+                </div>
+
+                @if (lastResult.Diagnostics.Count > 0)
+                {
+                    <div class="poc-diagnostics-chips">
+                        @foreach (var diag in lastResult.Diagnostics)
+                        {
+                            <span class="poc-chip">@diag</span>
+                        }
+                    </div>
+                }
+
+                <pre class="poc-raw-text">@(string.IsNullOrWhiteSpace(lastResult.RawText) ? "(Ingen text returnerades av Tesseract)" : lastResult.RawText)</pre>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp"
+    };
+
+    private static readonly string[] AvailableCategories =
+    [
+        "Mat och livsmedel",
+        "Hälsa",
+        "Transport",
+        "Hem och inredning",
+        "Restaurang och café",
+        "Övrigt"
+    ];
+
+    private ReceiptPsmMode selectedPsm = ReceiptPsmMode.SingleBlock;
+    private ReceiptPreprocessingMode selectedPreprocessing = ReceiptPreprocessingMode.Standard;
+
+    private byte[]? selectedImageBytes;
+    private string? selectedFileName;
+    private bool isProcessing;
+    private string? errorMessage;
+    private ReceiptOcrResult? lastResult;
+
+    private string editableStoreName = string.Empty;
+    private DateOnly? editablePurchaseDate;
+    private string editableTotalAmountText = string.Empty;
+    private string editableCategory = string.Empty;
+
+    private string editablePurchaseDateString =>
+        editablePurchaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        if (e.FileCount == 0) return;
+
+        var file = e.File;
+        errorMessage = null;
+
+        if (!IsAllowedExtension(file.Name))
+        {
+            errorMessage = "Ogiltigt bildformat. Vänligen välj en JPG-, PNG- eller WebP-bild.";
+            return;
+        }
+
+        const long maxUploadBytes = 10 * 1024 * 1024;
+        if (file.Size > maxUploadBytes)
+        {
+            errorMessage = "Bildfilen är för stor. Max 10 MB tillåts.";
+            return;
+        }
+
+        try
+        {
+            using var stream = file.OpenReadStream(maxAllowedSize: maxUploadBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            selectedImageBytes = ms.ToArray();
+            selectedFileName = file.Name;
+
+            await RunOcrOnCurrentImageAsync();
+        }
+        catch (Exception)
+        {
+            errorMessage = "Kunde inte läsa den valda bildfilen. Kontrollera att den är högst 10 MB.";
+        }
+    }
+
+    private async Task RetryOcrAsync()
+    {
+        if (selectedImageBytes is null || string.IsNullOrWhiteSpace(selectedFileName)) return;
+        await RunOcrOnCurrentImageAsync();
+    }
+
+    private async Task RunOcrOnCurrentImageAsync()
+    {
+        if (selectedImageBytes is null || string.IsNullOrWhiteSpace(selectedFileName)) return;
+
+        isProcessing = true;
+        errorMessage = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var result = await AdminClient.RecognizeReceiptBytesAsync(
+                selectedImageBytes,
+                selectedFileName,
+                (int)selectedPsm,
+                selectedPreprocessing);
+
+            lastResult = result;
+            if (!result.Success)
+            {
+                errorMessage = result.ErrorMessage ?? "OCR-tolkningen misslyckades.";
+                return;
+            }
+
+            editableStoreName = result.Parsed.StoreName ?? string.Empty;
+            editablePurchaseDate = result.Parsed.PurchaseDate;
+            editableTotalAmountText = result.Parsed.TotalAmount.HasValue
+                ? result.Parsed.TotalAmount.Value.ToString("0.00", SwedishCulture)
+                : string.Empty;
+            editableCategory = result.Parsed.SuggestedCategory ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private void DiscardResult()
+    {
+        selectedImageBytes = null;
+        selectedFileName = null;
+        lastResult = null;
+        errorMessage = null;
+        editableStoreName = string.Empty;
+        editablePurchaseDate = null;
+        editableTotalAmountText = string.Empty;
+        editableCategory = string.Empty;
+    }
+
+    private void HandleDateChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        editablePurchaseDate = DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static bool IsAllowedExtension(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        var ext = Path.GetExtension(fileName);
+        return !string.IsNullOrWhiteSpace(ext) && AllowedExtensions.Contains(ext);
+    }
+}

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" id="theme-color-meta" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PHEW!" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <base href="/" />
+    <script>
+        (function () {
+            var key = 'phew.theme';
+            var pref = 'system';
+            try {
+                var stored = window.localStorage ? window.localStorage.getItem(key) : null;
+                if (stored) {
+                    var norm = String(stored).trim().toLowerCase();
+                    if (norm === 'light' || norm === 'dark' || norm === 'system') {
+                        pref = norm;
+                    }
+                }
+            } catch (e) {}
+            var sysDark = true;
+            try {
+                if (window.matchMedia) {
+                    sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                }
+            } catch (e) {}
+            var resolved = pref === 'light' ? 'light' : (pref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light'));
+            var root = document.documentElement;
+            root.setAttribute('data-theme', resolved);
+            root.setAttribute('data-theme-preference', pref);
+            root.style.colorScheme = resolved;
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) {
+                meta.setAttribute('content', resolved === 'light' ? '#FFFFFF' : '#000000');
+            }
+        })();
+    </script>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/Phew.Client.styles.css" />
+    <title>PHEW!</title>
+</head>
+<body>
+    <div id="app">
+        <div class="app-container">
+            <div class="app-main">
+                <div class="app-top-chrome">
+                    <header class="app-mobile-header">
+                        <div class="offline-header-spacer" aria-hidden="true"></div>
+                        <div class="brand-compact">
+                            <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                            <div class="brand-text">
+                                <div class="brand-title">PHEW<span>!</span></div>
+                                <div class="brand-subtitle">Family life, sorted.</div>
+                            </div>
+                        </div>
+                        <div class="offline-header-spacer" aria-hidden="true"></div>
+                    </header>
+                    <div class="phew-boot-indicator" role="progressbar" aria-label="Startar PHEW!">
+                        <div class="phew-boot-indicator-bar"></div>
+                    </div>
+                </div>
+                <main class="app-content"></main>
+            </div>
+        </div>
+    </div>
+
+    <div id="blazor-error-ui" data-nosnippet>
+        Ett fel har inträffat.
+        <a href="." class="reload">Ladda om</a>
+        <span class="dismiss">🗙</span>
+    </div>
+
+    <script src="/js/cooking-helper.js"></script>
+    <script src="/js/calendar-push.js"></script>
+    <script src="/js/swipe-gesture.js"></script>
+    <script src="/js/local-date.js"></script>
+    <script src="/js/quick-nav.js"></script>
+    <script src="/js/wasm-realtime.js"></script>
+    <script type="module" src="/js/offline/shopping-wasm-bridge.js"></script>
+    <script type="module" src="/js/offline/todo-wasm-bridge.js"></script>
+    <script type="module" src="/js/offline/tier2-snapshot-store.js"></script>
+    <script src="/_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module"></script>
+    <script src="/_framework/blazor.webassembly.js"></script>
+    <script src="/js/pwa.js"></script>
+</body>
+</html>

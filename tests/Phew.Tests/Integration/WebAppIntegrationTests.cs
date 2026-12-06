@@ -175,37 +175,38 @@ public class WebAppIntegrationTests : IDisposable
 
             using var client = factory.CreateClient();
 
-            // 1. Verify GET /_framework/blazor.web.js returns HTTP 200 OK with JavaScript content in Production
-            using var blazorJsResponse = await client.GetAsync("/_framework/blazor.web.js");
+            // 1. Verify GET /_framework/blazor.webassembly.js returns HTTP 200 OK with JavaScript content in Production
+            using var blazorJsResponse = await client.GetAsync("/_framework/blazor.webassembly.js");
             blazorJsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             blazorJsResponse.Content.Headers.ContentType?.MediaType.Should().Contain("javascript");
 
             var blazorJsContent = await blazorJsResponse.Content.ReadAsStringAsync();
             blazorJsContent.Should().NotBeNullOrWhiteSpace();
-            blazorJsContent.Should().NotStartWith("<!DOCTYPE", "blazor.web.js must return actual JavaScript, not an HTML fallback");
+            blazorJsContent.Should().NotStartWith("<!DOCTYPE", "blazor.webassembly.js must return actual JavaScript, not an HTML fallback");
             blazorJsContent.Should().Contain("Blazor");
 
-            // 2. Verify CSS and Fluent UI static web assets are served in Production
+            // 2. Verify CSS and WASM static web assets are served in Production
             using var appCssResponse = await client.GetAsync("/app.css");
             appCssResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             var appCss = await appCssResponse.Content.ReadAsStringAsync();
             appCss.Should().Contain("--fill-color");
+            appCss.Should().Contain("#blazor-error-ui");
 
-            using var bundleCssResponse = await client.GetAsync("/Phew.Web.styles.css");
+            using var bundleCssResponse = await client.GetAsync("/Phew.Client.styles.css");
             bundleCssResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-            // 3. Verify GET / renders the home page in Production with Blazor Interactive Server script reference
+            // 3. Verify GET / renders the unified WASM shell in Production
             using var homeResponse = await client.GetAsync("/");
             homeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             var homeHtml = await homeResponse.Content.ReadAsStringAsync();
-            homeHtml.Should().Contain("_framework/blazor.web.js");
+            homeHtml.Should().Contain("_framework/blazor.webassembly.js");
             homeHtml.Should().Contain("PHEW!");
 
-            // 4. Verify GET /importera renders the import page
+            // 4. Verify GET /importera serves the unified WASM shell
             using var importResponse = await client.GetAsync("/importera");
             importResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             var importHtml = await importResponse.Content.ReadAsStringAsync();
-            importHtml.Should().Contain("Importera recept");
+            importHtml.Should().Contain("_framework/blazor.webassembly.js");
         }
         finally
         {
@@ -318,7 +319,7 @@ public class WebAppIntegrationTests : IDisposable
             swContent.Should().Contain("skipWaiting");
             swContent.Should().Contain("clients.claim");
             swContent.Should().Contain("phew-offline-shell-");
-            swContent.Should().Contain("/offline-shopping.html");
+            swContent.Should().Contain("/app.html");
             swContent.Should().Contain("url.pathname.startsWith('/api/')");
             swContent.Should().Contain("url.pathname.startsWith('/_blazor')");
             swContent.Should().Contain("url.pathname.startsWith('/_framework/')");

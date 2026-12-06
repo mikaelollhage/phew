@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const assert = require('assert').strict;
 const fs = require('fs');
@@ -30,9 +30,6 @@ setImmediate(() => {
 const cookingHelperSource = fs.readFileSync(
     path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/cooking-helper.js'),
     'utf8'
-);
-const { createReconnectController } = require(
-    path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/reconnect-handler.js')
 );
 
 function createEventTarget() {
@@ -232,54 +229,4 @@ test('focusElement focuses target when enabled and falls back when target is mis
     phew.focusElement('btn-disabled', 'fallback-input');
 
     assert.deepEqual(focused, ['primary', 'fallback', 'fallback']);
-});
-
-test('browser-side input in data-phew-dirty-on-input blocks auto-reload until phew:clear-dirty', () => {
-    const docTarget = createEventTarget();
-    const winTarget = createEventTarget();
-    const dirtyContainer = { id: 'todo-container' };
-    let reloadCount = 0;
-
-    const doc = {
-        visibilityState: 'visible',
-        documentElement: { classList: { add: () => {}, remove: () => {} } },
-        addEventListener: docTarget.addEventListener.bind(docTarget),
-        removeEventListener: docTarget.removeEventListener.bind(docTarget),
-        dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
-        getElementById: () => null,
-        querySelector: (sel) => (sel === '[data-phew-dirty-on-input]' ? dirtyContainer : null),
-        querySelectorAll: () => []
-    };
-    const win = {
-        location: { pathname: '/att-gora', search: '' },
-        addEventListener: winTarget.addEventListener.bind(winTarget),
-        removeEventListener: winTarget.removeEventListener.bind(winTarget)
-    };
-
-    const controller = createReconnectController({
-        windowObj: win,
-        documentObj: doc,
-        navigatorObj: { onLine: true },
-        storageObj: null,
-        reloadFn: () => { reloadCount++; }
-    });
-
-    // Clean page is safe
-    assert.deepEqual(controller.getReloadSafetyResult(), { safe: true, reason: null });
-
-    // Browser input inside [data-phew-dirty-on-input] before Blazor server updates DOM blocks auto-reload
-    docTarget.dispatchEvent({
-        type: 'input',
-        target: { closest: (sel) => (sel === '[data-phew-dirty-on-input]' ? dirtyContainer : null) }
-    });
-    assert.deepEqual(controller.getReloadSafetyResult(), { safe: false, reason: 'unsaved' });
-
-    // Clearing dirty state via phew:clear-dirty restores safe auto-reload
-    docTarget.dispatchEvent({ type: 'phew:clear-dirty' });
-    assert.deepEqual(controller.getReloadSafetyResult(), { safe: true, reason: null });
-
-    controller.handleReconnectStateChanged({ detail: { state: 'rejected' } });
-    assert.equal(reloadCount, 1);
-
-    controller.dispose();
 });

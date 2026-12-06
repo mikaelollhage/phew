@@ -550,6 +550,7 @@ public class ZipBackupService : IBackupService
                         db.TodoLists.RemoveRange(await db.TodoLists.ToListAsync(cancellationToken));
                         db.CalendarEventExceptions.RemoveRange(await db.CalendarEventExceptions.ToListAsync(cancellationToken));
                         db.CalendarEvents.RemoveRange(await db.CalendarEvents.ToListAsync(cancellationToken));
+                        db.OfflineMutationReceipts.RemoveRange(await db.OfflineMutationReceipts.ToListAsync(cancellationToken));
                         db.WeeklyMenuShoppingContributions.RemoveRange(await db.WeeklyMenuShoppingContributions.ToListAsync(cancellationToken));
                         db.WeeklyMenuDayCategories.RemoveRange(await db.WeeklyMenuDayCategories.ToListAsync(cancellationToken));
                         db.WeeklyMenuPantryItems.RemoveRange(await db.WeeklyMenuPantryItems.ToListAsync(cancellationToken));

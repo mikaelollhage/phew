@@ -1,7 +1,7 @@
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
-using Phew.Web.Components.Common;
+using Phew.Client.Components.Common;
 
 namespace Phew.Tests.Components;
 

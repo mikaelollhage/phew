@@ -7,7 +7,7 @@ using Microsoft.FluentUI.AspNetCore.Components;
 using Phew.Core.Models;
 using Phew.Infrastructure.Services;
 using Phew.Tests.Infrastructure;
-using Phew.Web.Components.Recipes;
+using Phew.Client.Components.Recipes;
 
 namespace Phew.Tests.Components;
 

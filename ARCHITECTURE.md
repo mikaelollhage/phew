@@ -33,7 +33,7 @@ Applikationen omfattar följande funktionella områden:
 | Lager / Område | Verifierad teknologi | Roll i systemet |
 | :--- | :--- | :--- |
 | **Plattform** | .NET 10 LTS (`net10.0`), `Nullable=enable`, `ImplicitUsings=enable` | Gemensam körtid och kompilatorinställningar (`Directory.Build.props`) |
-| **Webbramverk** | ASP.NET Core Blazor Web App (Interactive Server) + Minimal API | Realtids-UI över SignalR-krets samt lätta HTTP-endpoints (`/health`, `/api/*`) |
+| **Webbramverk** | Blazor WebAssembly (`Phew.Client`) + ASP.NET Core Minimal API (`Phew.Web`) | Enhetlig klient-SPA (`wwwroot/app.html`) med `/api/v1/*` JSON-endpoints och SSE-realtidssynk (`/api/v1/events/stream`) |
 | **UI-komponenter** | `Microsoft.FluentUI.AspNetCore.Components` & `.Icons` (`4.13.2`) | Grundkomponenter och Fluent-ikoner |
 | **Databas & ORM** | SQLite 3 (WAL-läge) + `Microsoft.EntityFrameworkCore.Sqlite` (`10.0.0`) | Filbaserad relationsdatabas via `IDbContextFactory<AppDbContext>` |
 | **HTML-parsning** | `AngleSharp` (`1.4.0`) | HTML5-parsning vid receptimport (enbart DOM-läsning, ingen skriptexekvering) |
@@ -43,15 +43,16 @@ Applikationen omfattar följande funktionella områden:
 
 ```mermaid
 graph TD
-    subgraph Client ["Webbläsare / PWA"]
-        UI["Blazor Interactive Server UI"]
-        SW["Service Worker (sw.js)"]
-        JS["JS Interop (cooking-helper, swipe-gesture, reconnect-handler, calendar-push)"]
+    subgraph Client ["Webbläsare / PWA (Phew.Client WASM)"]
+        UI["Blazor WebAssembly SPA (app.html)"]
+        SW["Service Worker (sw.js + service-worker-assets.js)"]
+        IDB[("IndexedDB (phew_offline_v1)")]
+        JS["JS Interop (offline bridges, cooking-helper, swipe-gesture, wasm-realtime)"]
     end
 
     subgraph WebHost ["Phew.Web (ASP.NET Core .NET 10)"]
-        Circuit["SignalR Circuit + Antiforgery"]
-        Endpoints["Minimal API (/health, /api/backup/export, /api/voice/shopping-list/add)"]
+        Endpoints["Minimal API (/api/v1/*, /api/backup/export, /api/voice/*, /health)"]
+        SSE["Stateless SSE (/api/v1/events/stream)"]
         BgPush["CalendarReminderBackgroundService (30s)"]
     end
 
@@ -74,10 +75,12 @@ graph TD
         Keys["keys/ (DataProtection + vapid.json)"]
     end
 
-    UI <-->|SignalR| Circuit
+    UI <-->|HTTP + SSE| Endpoints
+    UI <--> SSE
     UI --> JS
+    JS <--> IDB
     SW --> Push
-    Circuit --> AppSvc
+    Endpoints --> AppSvc
     Endpoints --> AppSvc
     Endpoints --> Backup
     BgPush --> Push
@@ -155,7 +158,7 @@ Konfigurerat i `src/Phew.Web/Program.cs`:
 
 ## 5. Databasarkitektur och Entitetsrelationer
 
-`AppDbContext` hanterar **26 `DbSet`-tabeller** över **13 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
+`AppDbContext` hanterar **27 `DbSet`-tabeller** över **14 EF Core-migreringar**. Vid uppstart kör `DbInitializer.InitializeAsync`:
 1. `context.Database.MigrateAsync()` (avbryter uppstart vid fel).
 2. `PRAGMA journal_mode = WAL;` och `PRAGMA foreign_keys = ON;`.
 3. Initierar `ShoppingListSyncStates` (`Id = 1`) och roterar `SyncEpoch` om engångssignalen `{DataPath}/.rotate-sync-epoch` finns.
@@ -194,8 +197,8 @@ erDiagram
     TodoLists ||--o{ TodoItems : "1:N (Cascade)"
 ```
 
-Samtliga 26 `DbSet`-tabeller i `AppDbContext`:
-1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`), 23. `ShoppingListSyncStates` (singletonrad `Id = 1`), 24. `ShoppingListSyncClients`, 25. `ShoppingListSyncReceipts` (unikt index på `(ClientId, OpId)`), 26. `ShoppingListSyncItemMappings` (unikt index på `(ClientId, LocalItemId)`).
+Samtliga 27 `DbSet`-tabeller i `AppDbContext`:
+1. `Recipes`, 2. `Ingredients`, 3. `Instructions` (`InstructionStep`), 4. `Categories`, 5. `RecipeCategories`, 6. `ShoppingListItems`, 7. `WeeklyMenus`, 8. `WeeklyMenuDays`, 9. `WeeklyMenuDayCategories`, 10. `WeeklyMenuPantryItems`, 11. `WeeklyMenuShoppingContributions`, 12. `CalendarEvents`, 13. `CalendarEventExceptions` (unikt index på `(CalendarEventId, OccurrenceDate)`), 14. `CalendarEventParticipants` (sammansatt PK `(CalendarEventId, FamilyMemberId)`), 15. `CalendarEventExceptionParticipants` (sammansatt PK `(CalendarEventExceptionId, FamilyMemberId)`), 16. `PushSubscriptions`, 17. `CalendarReminderDeliveries` (unikt index på `(PushSubscriptionId, CalendarEventId, OccurrenceDate, EventTimeSignature, ReminderOffsetMinutes)`), 18. `CalendarReminderSystemStates` (singletonrad `Id = 1` med `LastContentRestoredAtUtc`), 19. `TodoLists`, 20. `TodoItems`, 21. `FamilyMembers`, 22. `RecipeRatings` (unikt index på `(RecipeId, FamilyMemberId)`), 23. `ShoppingListSyncStates` (singletonrad `Id = 1`), 24. `ShoppingListSyncClients`, 25. `ShoppingListSyncReceipts` (unikt index på `(ClientId, OpId)`), 26. `ShoppingListSyncItemMappings` (unikt index på `(ClientId, LocalItemId)`), 27. `OfflineMutationReceipts` (sammansatt PK `(Module, OperationId)`, index på `CreatedAt`; fristående tabell utan främmande nycklar för säker rollback mot föregående applikationsversion).
 
 ---
 
@@ -325,25 +328,23 @@ Fem singleton-notifiers (`ShoppingListNotifier`, `CalendarNotifier`, `TodoNotifi
 
 ---
 
-## 14. Blazor Interactive Server-livscykel och Lokal Datumhantering
+## 14. Blazor WebAssembly-livscykel och Lokal Datumhantering
 
-`App.razor` renderar `<Routes @rendermode="InteractiveServer" />` med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`). SignalR-hubben konfigureras med `MaximumReceiveMessageSize = 1 MB` för stora inklistrade JSON-LD-recept.
+`wwwroot/app.html` startar `Phew.Client` (`WasmApp.razor`) med synkron `<head>`-initiering av tema (`localStorage['phew.theme']` -> `data-theme="light"|"dark"` och `meta[name="theme-color"]`) samt delat `MainLayout`, `NavMenu` (`ROUTING-1` engelsk `kebab-case` med svenska etiketter och bakåtkompatibla svenska ruttalias), `ConnectivityService` och `RealtimeEventService` (`/api/v1/events/stream`).
 
-- **Sanningskälla & tidszonssemantik (`SwedishLocalDateProvider`)**: `GetLocalToday()` beräknas alltid dynamiskt från `TimeProvider.GetUtcNow()`. När webbläsaren rapporterar lokal dag och IANA-tidszon (`Intl.DateTimeFormat().resolvedOptions().timeZone`) används klientens tidszon för exakt beräkning över midnatt, DST-övergångar, månad-/årsskiften och ISO-veckoskiften; vid avvikande manuell enhetsklocka spåras datumet relativt `TimeProvider`, och vid saknad eller ogiltig klientinformation sker fallback till `Europe/Stockholm` (`ResolveSwedishOrLocalTimeZone()`). Serverns kalenderpåminnelser (`CalendarReminderScheduler`) fortsätter att använda `Europe/Stockholm`.
-- **Händelsestyrt midnattsomslag & förgrundsavstämning (`local-date.js`, `LocalDateSyncService`, `MainLayout.razor`)**: `MainLayout` initierar `phewLocalDate.init` en gång per krets. Webbläsaren schemalägger en enda engångstimer (`setTimeout`) till nästa lokala midnatt och stämmer av omedelbart vid `visibilitychange` (synlig), `pageshow`, `online` och `components-reconnect-state-changed` (`hide`). När dokumentet är dolt eller kretsen frånkopplad rensas timern och inga `.NET`-anrop görs. Om datum och tidszon är oförändrade skickas ingen servertrafik; vid faktiskt datumskifte aviserar `LocalDateSyncService` prenumererande sidor (`Home`, `CalendarPage`, `WeeklyMenuPage`) utan 30-sekunders pollingloopar. Fysisk mobil-/PWA-verifiering över midnatt och viloläge återstår för ägaren.
+- **Sanningskälla & tidszonssemantik (`SwedishLocalDateProvider`)**: `GetLocalToday()` beräknas alltid dynamiskt från `TimeProvider.GetUtcNow()`. När webbläsaren rapporterar lokal dag och IANA-tidszon (`Intl.DateTimeFormat().resolvedOptions().timeZone`) används klientens tidszon för exakt beräkning över midnatt, DST-övergångar, månad-/årsskiften och ISO-veckoskiften.
+- **Händelsestyrt midnattsomslag & förgrundsavstämning (`local-date.js`, `LocalDateSyncService`, `MainLayout.razor`)**: `MainLayout` initierar `phewLocalDate.init` en gång per session med engångstimer till nästa lokala midnatt och avstämning vid `visibilitychange`, `pageshow` och `online`.
 
 ---
 
-## 15. PWA-livscykel och Kretsåteranslutning
+## 15. PWA-livscykel, Offline-lagring och Cacheuppdatering
 
-- **Service Worker (`wwwroot/js/pwa.js`, `wwwroot/sw.js`, `Phew.Web.csproj`, `Program.cs`)**: Produktions-worker för PWA-installerbarhet, `push`-/`notificationclick`-hantering samt explicit offline-inköpsskal (`phew-offline-shell-<12-hex-hash>`). Cachar enbart de statiska resurser som krävs för `/offline-shopping.html` (`/css/offline-shopping.css`, `/js/offline/*.js`, ikoner och manifest) och lämnar `/api/*`, `/_blazor*`, `/_framework/*`, `/images/*` samt serverrenderade Blazor-sidor helt ocacheade. Vid `navigate` använder workern en `2,5 s` nätverkstimeout (`AbortController`) och faller tillbaka till cachade `/offline-shopping.html` när servern inte kan nås (även om `navigator.onLine` är `true`); cachestädning vid uppdatering rensar endast gamla `phew-offline-shell-*`-cacher och rör aldrig IndexedDB.
-  - **Automatisk byggtidsbaserad cacheversionering**: MSBuild-målet `ComputeOfflineShellCacheVersion` i `Phew.Web.csproj` beräknar deterministiskt SHA-256-hashar för samtliga precachade offline-resurser före kompilering (`OfflineShellBuildInfo.g.cs`), och `Program.cs` serverar `/sw.js` med `Cache-Control: no-cache` och infogar den 12-teckniga innehållshashen i `OFFLINE_CACHE_NAME` utan några manuella versionssteg i `deploy.ps1` eller koppling till IndexedDB-/synkprotokollversioner. Nya resurser cachas i `install` innan gamla cacher tas bort i `activate`; misslyckade uppdateringar bevarar föregående fungerande cache utan påtvingade sidomladdningar.
-- **Återanslutning (`MainLayout.razor`, `wwwroot/js/reconnect-handler.js`)**:
-  - Vid avbruten onlinesession (`retrying`, `offline`, `failed`, `rejected`) visar `#components-reconnect-modal` knappen `"Fortsätt handla offline"` när en användbar lokal inköpssnapshot finns i IndexedDB, utan att kringgå befintliga omladdningsspärrar för osparade utkast (kräver uttrycklig bekräftelse vid osparade ändringar).
-  - Använder `#components-reconnect-modal` placerad i `.app-top-chrome` överst i `.app-main` (tar noll utrymme när ansluten; låser `.app-container` med `.phew-circuit-disconnected` när synlig).
-  - Lyssnar på Blazors `components-reconnect-state-changed` samt `visibilitychange`, `pageshow` (`persisted`), `online` och `offline` (inga `focus`- eller tangent-/trycklyssnare).
-  - Väntar `400 ms` (`BANNER_GRACE_MS`) innan `"Återansluter…"` visas; återupptar `paused` krets via `Blazor.resumeCircuit()` och `failed` via `Blazor.reconnect()` med begränsat förgrundsschema `[0, 2000, 5000, 10000] ms` (timers rensas omedelbart när sidan blir dold eller offline).
-  - Vid `rejected`: laddar om aktuell URL automatiskt endast om omladdningsbudgeten (`max 2` omladdningar per URL inom `30 s` i `sessionStorage['phew.reconnect.reloadHistory']`, rensad efter `5 s` stabil anslutning) tillåter och inga spärrar finns (`[data-phew-unsaved="true"]`, `[data-phew-pending="true"]`, `[data-phew-cooking-active="true"]`, smutsiga `[data-phew-dirty-on-input]`-formulär, ifyllt `#settings-new-member-input` eller öppen modal `[role="dialog"][aria-modal="true"]`).
+- **Service Worker (`wwwroot/js/pwa.js`, `wwwroot/sw.js`, `Phew.Web.csproj`, `Program.cs`)**: Produktions-worker för PWA-installerbarhet, `push`-/`notificationclick`-hantering, WASM-SPA-navigering (`/app.html`), fingertryckta `_framework/*`- och `_content/*`-resurser (automatiskt från `service-worker-assets.js` vid publicering samt byggtidsberäknad `OfflineShellBuildInfo.AssetManifest`-hash) samt begränsad receptbildscache (`phew-recipe-images-v1`, max `100` bilder). Lämnar `/api/*` helt ocacheade och rör aldrig `phew_offline_v1` IndexedDB vid cachestädning.
+- **Tre kapacitetsnivåer (*Local First, Server Authoritative*)**:
+  - **Tier 1 (Lokal läsning + outbox):** Inköpslista (`shopping-wasm-bridge.js`: `add_item`, `set_checked` med `CheckedOrder` och `ConflictReviews`), Att göra (`todo-wasm-bridge.js`: `add_item` med `ClientOperationId`-idempotens, `set_completed` samt icke-destruktiv `409 Conflict`-hantering med `acceptServerReset()`) och enstaka kalenderhändelser (`CalendarAndMenuClient` med `X-Idempotency-Key`).
+  - **Tier 2 (Offline-lässnapshot + online-skrivning):** Startsida, recept, receptdetaljer, matlagningsläge (Wake Lock), kalender och veckomeny (`tier2-snapshot-store.js`).
+  - **Tier 3 (Online-exklusiva kommandon i samma gränssnitt):** Redigering/radering/omordning/import/backup/kategorier/inställningar/OCR med lugn svensk återkoppling offline.
+- **Konfliktskydd & idempotens:** `POST /api/v1/todo/items` och `POST /api/v1/calendar/events` stöder idempotensnyckel (`ClientOperationId` respektive `X-Idempotency-Key`) så nätverksavbrott under svar inte skapar dubbletter. `409 Conflict` i `todo-wasm-bridge.js` bevarar väntande offline-operationer och visar konfliktbanner i `TodoPage` tills användaren explicit återställer från servern.
 
 ---
 
@@ -429,17 +430,17 @@ Testprojektet `tests/Phew.Tests` omfattar **79 C#-testfiler** och **4 Node.js-te
 
 ---
 
-## 21. Provisorisk Målarkitektur och Isolerad WebAssembly-POC (`ARCH-OFFLINE-1A` / `ARCH-OFFLINE-1B`)
+## 21. Enhetlig Blazor WebAssembly-arkitektur och Offline-dataintegritet (`ARCH-WASM`)
 
-> [!NOTE]
-> **Nuvarande produktion vs. provisorisk målarkitektur:** Avsnitt 1–20 ovan beskriver den **nuvarande produktionsarkitekturen** (Blazor Interactive Server + fristående `/offline-shopping.html`-skal för `/inkopslista`, där vidare `OFFLINE-1F`-övergångsjusteringar nu är frysta utom vid bekräftade dataintegritetsfel). Nedanstående målarkitektur är **provisorisk** och inväntar fysisk utvärdering av POC:n samt separat godkännande före produktionsmigrering.
-
-- **Provisoriskt långsiktigt mål (Alternativ D via Alternativ C):** Ett enhetligt **Blazor WebAssembly SPA-skal (`Phew.Client`)** med klientbaserad routing och layout som kommunicerar med den befintliga ASP.NET Core-servern (`Phew.Web` + `Phew.Infrastructure` + SQLite WAL) via versionerade Minimal API:er (`/api/v1/*`) och tillståndslös Server-Sent Events (SSE). Övergången planeras stegvis via modulvis ruttmigrering (Alternativ C som övergångsmekanism).
+- **Produktionsarkitektur (`Phew.Client` + `Phew.Web`):** Samtliga vyer körs i ett enhetligt **Blazor WebAssembly SPA-skal (`Phew.Client`, serverat via `wwwroot/app.html`)** med engelska `ROUTING-1`-rutter (och bibehållna svenska alias) mot befintlig ASP.NET Core-server (`Phew.Web` + `Phew.Infrastructure` + SQLite WAL) via `/api/v1/*` Minimal API:er och tillståndslös Server-Sent Events (`/api/v1/events/stream`).
 - **Vägledande princip — *Local First, Server Authoritative*:**
-  - **Tier 1 (Lokal läsning + Outbox-skrivning):** Inköpslista, Att göra-listor, Kalender-snabbtillägg — omedelbar rendering från IndexedDB och lokal utlåda (`pendingOps`) med bakgrundssynk mot serverauktoritativ konflikthantering.
-  - **Tier 2 (Offline-lässnapshot + Online-skrivning):** Recept, Matlagningsläge, Veckomeny, Startsidans sammanfattning — full läsbarhet offline från lokal snapshot.
+  - **Tier 1 (Lokal läsning + Outbox-skrivning):** Inköpslista (`shopping-wasm-bridge.js` + `ShoppingListSyncService`), Att göra-listor (`todo-wasm-bridge.js`) och Kalender-snabbtillägg (`CalendarAndMenuClient`) — omedelbar lokal återkoppling från IndexedDB (`phew_offline_v1`) och bakgrundssynk mot serverauktoritativ lagring.
+  - **Tier 2 (Offline-lässnapshot + Online-skrivning):** Recept, Matlagningsläge, Veckomeny och Startsidans sammanfattning via `tier2-snapshot-store.js` och begränsad bildcache (`phew-recipe-images-v1`, max `100` bilder) i `sw.js`.
   - **Tier 3 (Online-exklusiva serverkommandon):** Webbreceptimport (`SsrfValidator`), kvitto-OCR (`Tesseract`), ZIP-backup/återställning, bilduppladdning, menygenerator och inställningar — körs i samma gränssnitt med lugnt lokalt tillgänglighetsbesked offline.
-- **Isolerad POC (`ARCH-OFFLINE-1B`):**
-  - Projektet `src/Phew.Client` kompileras till WebAssembly med `StaticWebAssetBasePath = poc` och serveras isolerat på `/poc/shopping` (`wwwroot/poc/index.html`, `/poc/manifest.webmanifest`, `/poc/sw.js` med scope `/poc/` och cacheprefix `phew-poc-wasm-`).
-  - Återanvänder `Phew.Core.ServingCalculator`, Fluent UI-ikoner, `app.css` och befintliga offline-JS-moduler (`phew-offline-db.js`, `shopping-sync-model.js`, `shopping-offline-store.js`, `shopping-sync-engine.js`) via den tunna bryggan `wwwroot/poc/poc-shopping-bridge.js` mot den isolerade IndexedDB-databasen `phew_offline_poc_v1` och separat `BroadcastChannel` (`phew_offline_poc_sync_v1`).
-  - Minimal realtidsuppdatering via `GET /api/v1/poc/shopping-events` (`text/event-stream` kopplad till `ShoppingListNotifier`). Produktionsrutter, `NavMenu`, `/sw.js`, `phew_offline_v1`, databasschema och driftsättning är orörda.
+- **Beständig omstartssäker idempotens för Att göra & Kalender (`OfflineMutationReceipts`):**
+  - `TodoService.AddItemAsync` (via `ClientOperationId`, `Module = "todo"`) och `CalendarService.CreateEventAsync` (via `X-Idempotency-Key`, `Module = "calendar"`) lagrar sin idempotenskvittens i SQLite-tabellen `OfflineMutationReceipts` (sammansatt primärnyckel `(Module, OperationId)`) inom **samma atomära SQLite-transaktion** som skapandet av `TodoItem` respektive `CalendarEvent`.
+  - Kvittenser överlever serveromstarter, cache-rensning och tvetydiga nätverksavbrott, och rensas transaktionellt i `ZipBackupService.RestoreFromArchiveAsync` vid ersättande återställning (`replaceExisting: true`).
+  - Migreringen `20261206080500_AddOfflineMutationReceipts` är rent additiv utan främmande nycklar eller ändringar i befintliga tabeller, vilket bevarar full bakåtkompatibilitet vid rollback till föregående Blazor Server-version (`HEAD`).
+- **Beständig, icke-blockerande hantering av avvisade offline-operationer:**
+  - **Att göra (`todo-wasm-bridge.js` + `TodoPage.razor`):** Avvisade `4xx`/`409`-operationer (utom `429`) kastas aldrig tyst. De flyttas atomärt från `pendingOps` till `conflictReviews` i `phew_offline_v1` med bevarad nyttolast (`opType`, `todoListId`, `itemId`, `title`, `notes`, `isCompleted`, `statusCode`, `message`) så att efterföljande orelaterade operationer i kön fortsätter att synkroniseras. Användaren kan välja `"Försök igen"` (återköar med senaste `restoreGeneration`) eller `"OK, stäng"` (rensar granskningsposten).
+  - **Kalender (`CalendarAndMenuClient` + `CalendarPage.razor`):** Avvisade offline-skapade enstaka händelser (`4xx`, ej `429`) sparas beständigt i `calendar_rejected_single_events` (`phewTier2Store`) med full `CalendarEventInput`-nyttolast och felorsak utan att blockera efterföljande köade händelser, och visas i `#calendar-rejected-offline-banner` med `"Försök igen"` och `"OK, stäng"`.
