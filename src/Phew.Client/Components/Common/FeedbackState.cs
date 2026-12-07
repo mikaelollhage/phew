@@ -3,6 +3,7 @@ namespace Phew.Client.Components.Common;
 public enum FeedbackSeverity
 {
     Success,
+    Info,
     Warning,
     Error
 }
@@ -23,6 +24,7 @@ public sealed class FeedbackState
 
     public bool HasMessage => !string.IsNullOrWhiteSpace(Message) || !string.IsNullOrWhiteSpace(Title);
     public bool IsSuccess => HasMessage && Severity == FeedbackSeverity.Success;
+    public bool IsInfo => HasMessage && Severity == FeedbackSeverity.Info;
     public bool IsWarning => HasMessage && Severity == FeedbackSeverity.Warning;
     public bool IsError => HasMessage && Severity == FeedbackSeverity.Error;
 
@@ -31,6 +33,15 @@ public sealed class FeedbackState
         Message = message;
         Title = title;
         Severity = FeedbackSeverity.Success;
+        Placement = placement;
+        Version++;
+    }
+
+    public void ShowInfo(string message, string? title = null, FeedbackPlacement placement = FeedbackPlacement.Top)
+    {
+        Message = message;
+        Title = title;
+        Severity = FeedbackSeverity.Info;
         Placement = placement;
         Version++;
     }

@@ -2,6 +2,7 @@
 @page "/veckomeny"
 @implements IAsyncDisposable
 @using Phew.Core.Services
+@using Phew.Client.Components.Calendar
 @inject CalendarAndMenuClient ApiClient
 @inject RecipeAndHomeClient RecipeClient
 @inject AdminClient AdminClient
@@ -16,272 +17,305 @@
 <NavigationLock ConfirmExternalNavigation="@hasUnsavedChanges"
                 OnBeforeInternalNavigation="HandleBeforeInternalNavigation" />
 
-<div class="page-header weekly-menu-header"
-     data-phew-unsaved="@(hasUnsavedChanges ? "true" : null)"
-     data-phew-pending="@(isSaving ? "true" : null)">
-    <div>
-        <div class="weekly-menu-title-row">
-            <h1 class="page-title">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</h1>
+<div class="weekly-menu-page">
+    <header class="weekly-page-header"
+            data-phew-unsaved="@(hasUnsavedChanges ? "true" : null)"
+            data-phew-pending="@(isSaving ? "true" : null)">
+        <div class="weekly-header-top">
+            <h1 class="page-title weekly-page-title">Veckomeny</h1>
 
             @if (currentMenu != null)
             {
-                @if (currentMenu.Status == WeeklyMenuStatus.Confirmed)
-                {
-                    <span class="weekly-status-badge status-confirmed">
-                        📌 Spikad
-                    </span>
-                }
-                else
-                {
-                    <span class="weekly-status-badge status-draft">
-                        📝 Utkast
-                    </span>
-                }
-
-                @if (hasUnsavedChanges)
-                {
-                    <span class="weekly-status-badge status-unsaved">
-                        ● Osparade ändringar
-                    </span>
-                }
+                <div class="weekly-status-group">
+                    @if (currentMenu.Status == WeeklyMenuStatus.Confirmed)
+                    {
+                        <span class="weekly-status-indicator is-confirmed">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Spikad</span>
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="weekly-status-indicator is-draft">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Utkast</span>
+                        </span>
+                    }
+                </div>
             }
         </div>
-        <p class="page-subtitle weekly-date-range">@currentWeek.FormatDateRangeSwedish()</p>
-    </div>
 
-    <div class="weekly-nav-controls">
-        <div class="weekly-nav-primary-row">
+        @if (currentMenu != null && hasUnsavedChanges)
+        {
+            <div class="weekly-unsaved-row" role="status">
+                <span class="weekly-status-indicator is-unsaved">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Osparade ändringar</span>
+                </span>
+            </div>
+        }
+
+        <nav class="calendar-week-nav weekly-week-nav" aria-label="Veckonavigering">
             <button type="button"
-                    class="btn-secondary-custom btn-md week-prev-btn"
+                    class="calendar-week-nav-btn week-prev-btn"
                     disabled="@(isLoading || isSaving)"
+                    aria-label="Föregående vecka"
+                    title="Föregående vecka"
                     @onclick="RequestPreviousWeek">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ArrowLeft())" Color="Color.Neutral" /> Föregående vecka
+                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
 
+            <div class="calendar-week-summary">
+                <span class="calendar-week-label">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
+                <span class="calendar-week-range">@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
+            </div>
+
             <button type="button"
-                    class="btn-secondary-custom btn-md week-next-btn"
+                    class="calendar-week-nav-btn week-next-btn"
                     disabled="@(isLoading || isSaving)"
+                    aria-label="Nästa vecka"
+                    title="Nästa vecka"
                     @onclick="RequestNextWeek">
-                Nästa vecka <FluentIcon Value="@(new Icons.Regular.Size20.ArrowRight())" Color="Color.Neutral" />
+                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
-        </div>
+        </nav>
 
         @if (currentWeek.WeekStartDate != CalendarWeek.FromDate(localToday).WeekStartDate)
         {
-            <div class="weekly-nav-today-row">
+            <div class="calendar-week-today-row">
                 <button type="button"
-                        class="btn-secondary-custom btn-md week-today-btn"
+                        class="calendar-today-week-btn week-today-btn"
                         disabled="@(isLoading || isSaving)"
                         @onclick="RequestCurrentWeek">
                     Denna vecka
                 </button>
             </div>
         }
-    </div>
-</div>
+    </header>
 
-@if (feedbackPlacement == FeedbackPlacement.Top)
-{
-    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
-}
+    @if (feedbackPlacement == FeedbackPlacement.Top)
+    {
+        <ContextualFeedback State="feedback"
+                            Floating="@(feedback.IsSuccess && !isGenerationFeedback)"
+                            AutoDismiss="@(feedback.IsSuccess && !isGenerationFeedback)"
+                            CssClass="@($"weekly-feedback-banner {(isGenerationFeedback ? "is-generation-feedback" : string.Empty)}")" />
+    }
 
-@{
-    var pantryCount = currentMenu?.PantryItems.Count ?? 0;
-}
-<section class="weekly-pantry-card" aria-label="Ingredienser hemma">
-    <div class="weekly-pantry-header weekly-pantry-desktop-header">
-        <div>
-            <h2 class="weekly-pantry-title">🥕 Ingredienser hemma</h2>
-            <p class="weekly-pantry-subtitle">
-                Ange råvaror som du vill prioritera vid generering (t.ex. kycklingfilé, köttfärs, lax).
-            </p>
-        </div>
-    </div>
-
-    <button type="button"
-            class="weekly-pantry-toggle"
-            aria-expanded="@(isPantryExpanded ? "true" : "false")"
-            aria-controls="weekly-pantry-body"
-            @onclick="TogglePantrySection">
-        <span class="weekly-pantry-toggle-title">
-            <span>🥕 Ingredienser hemma</span>
-            @if (pantryCount > 0)
-            {
-                <span class="weekly-pantry-count-badge" aria-label="@($"{pantryCount} angivna ingredienser")">(@pantryCount)</span>
-            }
-        </span>
-        <span class="weekly-pantry-chevron" aria-hidden="true">@(isPantryExpanded ? "▾" : "▸")</span>
-    </button>
-
-    <div id="weekly-pantry-body" class="weekly-pantry-body @(isPantryExpanded ? "is-expanded" : "is-collapsed")">
-        <p class="weekly-pantry-subtitle weekly-pantry-mobile-subtitle">
-            Ange råvaror som du vill prioritera vid generering (t.ex. kycklingfilé, köttfärs, lax).
-        </p>
-
-        <div class="weekly-pantry-tags">
-            @if (currentMenu != null && currentMenu.PantryItems.Count > 0)
-            {
-                @foreach (var item in currentMenu.PantryItems.OrderBy(p => p.OrderIndex))
-                {
-                    <span class="pantry-tag-chip" data-pantry-tag="@item.IngredientName">
-                        <span>@item.IngredientName</span>
-                        <button type="button"
-                                class="pantry-tag-remove-btn"
-                                title="@($"Ta bort {item.IngredientName}")"
-                                aria-label="@($"Ta bort {item.IngredientName}")"
-                                disabled="@(!Connectivity.IsEffectivelyOnline)"
-                                @onclick="@(() => RemovePantryIngredient(item.IngredientName))">
-                            ×
-                        </button>
-                    </span>
-                }
-            }
-            else
-            {
-                <span class="pantry-empty-hint">Inga ingredienser angivna för veckan.</span>
-            }
-        </div>
-
-        @if (Connectivity.IsEffectivelyOnline)
-        {
-            <div class="weekly-pantry-input-row">
-                <input type="text"
-                       class="form-input-custom pantry-input"
-                       placeholder="Lägg till ingrediens hemma (t.ex. Kycklingfilé, Köttfärs, Lax)..."
-                       list="pantry-known-ingredients"
-                       @bind="newPantryInput"
-                       @bind:event="oninput"
-                       @onkeydown="HandlePantryKeyDown" />
-
-                <datalist id="pantry-known-ingredients">
-                    @foreach (var suggestion in knownIngredients)
-                    {
-                        <option value="@suggestion"></option>
-                    }
-                </datalist>
-
-                <button type="button"
-                        class="btn-secondary-custom pantry-add-btn"
-                        @onclick="AddPantryIngredientFromInput">
-                    + Lägg till ingrediens
-                </button>
-            </div>
-        }
-    </div>
-</section>
-
-@{
-    var showRevertAction = hasUnsavedChanges && hasSavedVersionInDb;
-    var showResetCategoriesAction = currentMenu != null;
-    var showClearAction = currentMenu != null && (hasSavedVersionInDb || currentMenu.Days.Any(d => d.RecipeId.HasValue));
-    var hasMoreActions = showRevertAction || showResetCategoriesAction || showClearAction;
-    var canMutate = Connectivity.IsEffectivelyOnline && !isLoading && !isSaving;
-}
-<div class="weekly-actions-bar">
-    <div class="weekly-actions-left">
+    @{
+        var pantryItems = currentMenu?.PantryItems.OrderBy(p => p.OrderIndex).Select(p => p.IngredientName).ToList() ?? [];
+        var pantryCount = pantryItems.Count;
+        var pantrySummary = pantryCount == 0
+            ? "Inga angivna"
+            : string.Join(" · ", pantryItems.Take(3)) + (pantryCount > 3 ? $" +{pantryCount - 3}" : "");
+    }
+    <section class="weekly-pantry-section @(isPantryExpanded ? "is-expanded" : "")" aria-label="Ingredienser hemma">
         <button type="button"
-                class="btn-secondary-custom generate-week-btn"
-                disabled="@(!canMutate)"
-                @onclick="HandleGenerateWeekClicked">
-            <span class="weekly-toolbar-label-desktop">🎲 Generera veckomeny</span>
-            <span class="weekly-toolbar-label-mobile">🎲 Generera</span>
+                class="weekly-pantry-toggle"
+                aria-expanded="@(isPantryExpanded ? "true" : "false")"
+                aria-controls="weekly-pantry-body"
+                @onclick="TogglePantrySection">
+            <span class="weekly-pantry-toggle-main">
+                <span class="weekly-pantry-icon" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+                <span class="weekly-pantry-text-group">
+                    <span class="weekly-pantry-title">Ingredienser hemma</span>
+                    <span class="weekly-pantry-summary @(pantryCount > 0 ? "has-items" : "")">@pantrySummary</span>
+                </span>
+            </span>
+            <span class="weekly-pantry-chevron" aria-hidden="true">
+                @if (isPantryExpanded)
+                {
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                }
+                else
+                {
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                }
+            </span>
         </button>
 
-        @if (currentMenu != null && currentMenu.Status == WeeklyMenuStatus.Draft)
-        {
-            <button type="button"
-                    class="btn-secondary-custom save-draft-btn @(!hasUnsavedChanges ? "is-clean-draft" : "")"
-                    disabled="@(!canMutate)"
-                    @onclick="@(() => SaveDraftAsync(FeedbackPlacement.Top))">
-                💾 Spara utkast
-            </button>
-        }
+        <div id="weekly-pantry-body" class="weekly-pantry-body @(isPantryExpanded ? "is-expanded" : "is-collapsed")">
+            <p class="weekly-pantry-subtitle">
+                Ange råvaror som du vill prioritera vid generering.
+            </p>
 
-        @if (hasMoreActions)
-        {
-            <div class="weekly-more-actions">
-                <button type="button"
-                        class="btn-secondary-custom weekly-more-actions-toggle"
-                        aria-expanded="@(showMoreActions ? "true" : "false")"
-                        aria-controls="weekly-more-actions-menu"
-                        disabled="@(!canMutate)"
-                        @onclick="ToggleMoreActions">
-                    <span>⋯ Fler åtgärder</span>
-                    <span aria-hidden="true">@(showMoreActions ? "▴" : "▾")</span>
-                </button>
-
-                <div id="weekly-more-actions-menu" class="weekly-more-actions-menu @(showMoreActions ? "is-open" : "")">
-                    @if (showRevertAction)
+            @if (pantryCount > 0)
+            {
+                <div class="weekly-pantry-tags">
+                    @foreach (var ingredient in pantryItems)
                     {
-                        <button type="button"
-                                class="btn-secondary-custom discard-changes-btn"
-                                disabled="@(!canMutate)"
-                                @onclick="RequestRevertUnsavedChanges">
-                            Återställ sparad version
-                        </button>
-                    }
-
-                    @if (showResetCategoriesAction)
-                    {
-                        <button type="button"
-                                class="btn-secondary-custom reset-categories-btn"
-                                disabled="@(!canMutate)"
-                                title="Återställ alla sju dagars kategorival till standardkategorier"
-                                @onclick="RequestResetDefaultCategories">
-                            ↺ Återställ standardkategorier
-                        </button>
-                    }
-
-                    @if (showClearAction)
-                    {
-                        <button type="button"
-                                class="btn-danger-custom clear-menu-btn"
-                                disabled="@(!canMutate)"
-                                title="Rensa veckomeny, ta bort valda rätter och återställ standardkategorier"
-                                @onclick="RequestClearWeeklyMenu">
-                            🗑️ Rensa veckomeny
-                        </button>
+                        <span class="pantry-tag-chip" data-pantry-tag="@ingredient">
+                            <span>@ingredient</span>
+                            <button type="button"
+                                    class="pantry-tag-remove-btn"
+                                    title="@($"Ta bort {ingredient}")"
+                                    aria-label="@($"Ta bort {ingredient}")"
+                                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                    @onclick="@(() => RemovePantryIngredient(ingredient))">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                            </button>
+                        </span>
                     }
                 </div>
+            }
+
+            @if (Connectivity.IsEffectivelyOnline)
+            {
+                <div class="weekly-pantry-input-row">
+                    <label for="weekly-pantry-input" class="visually-hidden">Lägg till ingrediens hemma</label>
+                    <input id="weekly-pantry-input"
+                           type="text"
+                           class="form-input-custom pantry-input"
+                           placeholder="T.ex. kycklingfilé"
+                           list="pantry-known-ingredients"
+                           @bind="newPantryInput"
+                           @bind:event="oninput"
+                           @onkeydown="HandlePantryKeyDown" />
+
+                    <datalist id="pantry-known-ingredients">
+                        @foreach (var suggestion in knownIngredients)
+                        {
+                            <option value="@suggestion"></option>
+                        }
+                    </datalist>
+
+                    <button type="button"
+                            class="btn-secondary-custom pantry-add-btn"
+                            aria-label="Lägg till ingrediens"
+                            title="Lägg till ingrediens"
+                            @onclick="AddPantryIngredientFromInput">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                    </button>
+                </div>
+            }
+        </div>
+    </section>
+
+    @{
+        var showRevertAction = hasUnsavedChanges && hasSavedVersionInDb;
+        var showResetCategoriesAction = currentMenu != null;
+        var showClearAction = currentMenu != null && (hasSavedVersionInDb || currentMenu.Days.Any(d => d.RecipeId.HasValue));
+        var hasMoreActions = showRevertAction || showResetCategoriesAction || showClearAction;
+        var canMutate = Connectivity.IsEffectivelyOnline && !isLoading && !isSaving;
+
+        var hasAnyRecipe = currentMenu != null && currentMenu.Days.Any(d => d.RecipeId.HasValue);
+        var isDraft = currentMenu?.Status == WeeklyMenuStatus.Draft;
+        var isConfirmed = currentMenu?.Status == WeeklyMenuStatus.Confirmed;
+        var isUnplannedEmptyWeek = isDraft && !hasAnyRecipe && !hasUnsavedChanges;
+        var isConfirmedClean = isConfirmed && !hasUnsavedChanges;
+        var isConfirmedDirty = isConfirmed && hasUnsavedChanges;
+        var showDraftControls = isDraft && (hasAnyRecipe || hasUnsavedChanges);
+    }
+    <div class="weekly-actions-bar">
+        @if (currentMenu != null && (showDraftControls || isConfirmedDirty))
+        {
+            <div class="weekly-actions-state-row">
+                @if (isDraft)
+                {
+                    <button type="button"
+                            class="btn-primary-custom confirm-week-btn"
+                            disabled="@(!canMutate || !hasAnyRecipe)"
+                            @onclick="@(() => ConfirmWeeklyMenuAsync(FeedbackPlacement.Top))">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Spika veckomenyn</span>
+                    </button>
+
+                    <button type="button"
+                            class="btn-secondary-custom save-draft-btn @(!hasUnsavedChanges ? "is-clean-draft" : "")"
+                            disabled="@(!canMutate)"
+                            @onclick="@(() => SaveDraftAsync(FeedbackPlacement.Top))">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Bookmark())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Spara utkast</span>
+                    </button>
+                }
+                else if (isConfirmedDirty)
+                {
+                    <button type="button"
+                            class="btn-primary-custom confirm-week-btn"
+                            disabled="@(!canMutate || !hasAnyRecipe)"
+                            @onclick="@(() => ConfirmWeeklyMenuAsync(FeedbackPlacement.Top))">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Spara ändringar i spikad meny</span>
+                    </button>
+                }
             </div>
         }
-    </div>
 
-    <div class="weekly-actions-right">
-        @if (currentMenu != null)
-        {
-            var hasAnyRecipe = currentMenu.Days.Any(d => d.RecipeId.HasValue);
-            var isDraft = currentMenu.Status == WeeklyMenuStatus.Draft;
-            var isConfirmedClean = currentMenu.Status == WeeklyMenuStatus.Confirmed && !hasUnsavedChanges;
+        <div class="weekly-actions-primary-row">
+            <button type="button"
+                    class="@(isUnplannedEmptyWeek ? "btn-primary-custom" : "btn-secondary-custom") generate-week-btn"
+                    disabled="@(!canMutate)"
+                    @onclick="HandleGenerateWeekClicked">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Sparkle())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Föreslå meny</span>
+            </button>
 
-            <div class="weekly-shopping-action-group">
+            @if (currentMenu != null)
+            {
                 <button type="button"
-                        class="btn-secondary-custom create-shopping-list-btn"
+                        class="@(isConfirmedClean ? "btn-primary-custom" : "btn-secondary-custom") create-shopping-list-btn"
                         disabled="@(!canMutate || isDraft)"
                         @onclick="HandleCreateShoppingListClickedAsync">
-                    <span class="weekly-toolbar-label-desktop">🛒 Skapa inköpslista</span>
-                    <span class="weekly-toolbar-label-mobile">🛒 Inköpslista</span>
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Inköpslista</span>
                 </button>
-            </div>
+            }
 
-            <div class="weekly-confirm-action-group @(isConfirmedClean ? "is-confirmed-clean" : "")">
-                <button type="button"
-                        class="btn-primary-custom confirm-week-btn"
-                        disabled="@(!canMutate || !hasAnyRecipe)"
-                        @onclick="@(() => ConfirmWeeklyMenuAsync(FeedbackPlacement.Top))">
-                    @if (currentMenu.Status == WeeklyMenuStatus.Confirmed)
-                    {
-                        <span>📌 Spara ändringar i spikad meny</span>
-                    }
-                    else
-                    {
-                        <span>📌 Spika veckomenyn</span>
-                    }
-                </button>
-            </div>
-        }
+            @if (hasMoreActions)
+            {
+                <div class="weekly-more-actions">
+                    <button type="button"
+                            class="btn-secondary-custom weekly-more-actions-toggle"
+                            aria-label="Fler åtgärder"
+                            title="Fler åtgärder"
+                            aria-expanded="@(showMoreActions ? "true" : "false")"
+                            aria-controls="weekly-more-actions-menu"
+                            disabled="@(!canMutate)"
+                            @onclick="ToggleMoreActions">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                    </button>
+
+                    <div id="weekly-more-actions-menu" class="weekly-more-actions-menu @(showMoreActions ? "is-open" : "")">
+                        @if (showRevertAction)
+                        {
+                            <button type="button"
+                                    class="btn-secondary-custom discard-changes-btn"
+                                    disabled="@(!canMutate)"
+                                    @onclick="RequestRevertUnsavedChanges">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUndo())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Återställ sparad version</span>
+                            </button>
+                        }
+
+                        @if (showResetCategoriesAction)
+                        {
+                            <button type="button"
+                                    class="btn-secondary-custom reset-categories-btn"
+                                    disabled="@(!canMutate)"
+                                    title="Återställ alla sju dagars kategorival till standardkategorier"
+                                    @onclick="RequestResetDefaultCategories">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUndo())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Återställ standardkategorier</span>
+                            </button>
+                        }
+
+                        @if (showClearAction)
+                        {
+                            <button type="button"
+                                    class="btn-danger-custom clear-menu-btn"
+                                    disabled="@(!canMutate)"
+                                    title="Rensa veckomeny, ta bort valda rätter och återställ standardkategorier"
+                                    @onclick="RequestClearWeeklyMenu">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Rensa veckomeny</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
     </div>
-</div>
 
 @if (isLoading)
 {
@@ -329,6 +363,7 @@ else
         }
     </div>
 }
+</div>
 
 <ConfirmDialog IsVisible="showRevertChangesConfirm"
                Title="Återställ sparad version?"
@@ -405,6 +440,7 @@ else
     private FeedbackPlacement feedbackPlacement = FeedbackPlacement.Top;
     private bool isLoading = true;
     private bool isSaving;
+    private bool isGenerationFeedback;
     private bool hasUnsavedChanges;
     private bool hasUserModifiedDraft;
     private bool hasSavedVersionInDb;
@@ -434,6 +470,7 @@ else
     {
         LocalDateSyncService.OnDateChanged += HandleLocalDateChanged;
         RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        Connectivity.OnChanged += HandleConnectivityChanged;
 
         localToday = LocalDateSyncService.CurrentDate;
         var initialDate = ParseQueryDateOrDefault(DateQuery, localToday);
@@ -608,7 +645,11 @@ else
     private async Task LoadWeekAsync(DateOnly dateInWeek, bool preserveErrorFeedback = false)
     {
         isLoading = true;
-        if (!preserveErrorFeedback) feedback.Clear();
+        if (!preserveErrorFeedback)
+        {
+            feedback.Clear();
+            isGenerationFeedback = false;
+        }
         feedbackPlacement = FeedbackPlacement.Top;
         draggedSourceDayIndex = null;
         draggedDayHadReorderOpen = false;
@@ -637,6 +678,7 @@ else
         catch
         {
             feedbackPlacement = FeedbackPlacement.Top;
+            isGenerationFeedback = false;
             feedback.ShowError("Kunde inte hämta veckomenyn från servern. Försök igen om en stund.");
         }
         finally
@@ -824,23 +866,37 @@ else
                     hasUserModifiedDraft = true;
                 }
 
+                var totalDays = currentMenu.Days.Count;
                 var filledDays = currentMenu.Days.Count(d => d.RecipeId.HasValue);
-                if (filledDays == 7)
+                var missingDays = totalDays - filledDays;
+                isGenerationFeedback = true;
+
+                if (filledDays == totalDays)
                 {
-                    feedback.ShowSuccess("Ett nytt veckoförslag med sju middagar har genererats!");
+                    feedback.ShowSuccess($"Alla {filledDays} middagar är planerade.");
+                }
+                else if (filledDays == 0)
+                {
+                    feedback.ShowWarning(
+                        "Prova att ändra kategorierna eller välja recept manuellt.",
+                        "Inga matchande recept hittades.");
                 }
                 else
                 {
-                    var warningText = filledDays == 0
-                        ? "Kunde inte fylla några dagar med nuvarande kategorival."
-                        : $"Genererade {filledDays} av 7 dagar. {7 - filledDays} dag(ar) saknar tillräckligt många matchande recept.";
-                    feedback.ShowWarning(warningText);
+                    var missingText = missingDays switch
+                    {
+                        1 => "En dag saknar matchande recept.",
+                        2 => "Två dagar saknar matchande recept.",
+                        _ => $"{missingDays} dagar saknar matchande recept."
+                    };
+                    feedback.ShowInfo(missingText, $"{filledDays} av {totalDays} middagar planerade");
                 }
             }
         }
         catch
         {
-            feedback.ShowError("Det gick inte att generera ett nytt veckoförslag. Dina tidigare val har behållits.");
+            isGenerationFeedback = false;
+            feedback.ShowError("Veckomenyn kunde inte genereras. Försök igen.");
         }
         finally
         {
@@ -878,12 +934,14 @@ else
                 else if (feedback.IsSuccess || feedback.IsError)
                 {
                     feedback.Clear();
+                    isGenerationFeedback = false;
                 }
             }
         }
         catch
         {
             feedbackPlacement = FeedbackPlacement.Top;
+            isGenerationFeedback = false;
             feedback.ShowError("Det gick inte att slumpa fram ett nytt recept för dagen. Försök igen.");
         }
     }
@@ -994,6 +1052,7 @@ else
         if (currentMenu.Status != WeeklyMenuStatus.Confirmed)
         {
             feedbackPlacement = FeedbackPlacement.Top;
+            isGenerationFeedback = false;
             feedback.ShowWarning("Spika veckomenyn för att kunna skapa en inköpslista.");
             return Task.CompletedTask;
         }
@@ -1040,6 +1099,7 @@ else
         }
         catch
         {
+            isGenerationFeedback = false;
             feedback.ShowError("Kunde inte spara ändringarna i veckomenyn. Försök igen.");
         }
         finally
@@ -1052,6 +1112,7 @@ else
     {
         showShoppingPreview = false;
         feedbackPlacement = FeedbackPlacement.Top;
+        isGenerationFeedback = false;
         feedback.ShowSuccess(!string.IsNullOrWhiteSpace(result.Message)
             ? result.Message
             : $"{result.AddedItemsCount} varor lades till i inköpslistan.");
@@ -1075,10 +1136,12 @@ else
             if (saved != null) currentMenu = MapFromDto(saved);
             hasSavedVersionInDb = true;
             hasUnsavedChanges = false;
+            isGenerationFeedback = false;
             feedback.ShowSuccess($"Utkastet för vecka {currentWeek.IsoWeek} har sparats.");
         }
         catch
         {
+            isGenerationFeedback = false;
             feedback.ShowError("Det gick inte att spara utkastet. Dina osparade ändringar finns kvar på sidan – försök igen.");
         }
         finally
@@ -1094,6 +1157,7 @@ else
 
         if (!currentMenu.Days.Any(d => d.RecipeId.HasValue))
         {
+            isGenerationFeedback = false;
             feedback.ShowWarning("Välj minst en maträtt innan du spikar veckomenyn.");
             return;
         }
@@ -1115,12 +1179,14 @@ else
             hasUnsavedChanges = false;
             hasUserModifiedDraft = false;
 
+            isGenerationFeedback = false;
             feedback.ShowSuccess(wasAlreadyConfirmed
                 ? $"Ändringarna i veckomenyn för vecka {currentWeek.IsoWeek} har sparats!"
                 : $"Veckomenyn för vecka {currentWeek.IsoWeek} är nu spikad!");
         }
         catch
         {
+            isGenerationFeedback = false;
             feedback.ShowError("Det gick inte att spara veckomenyn. Dina osparade ändringar finns kvar på sidan – försök igen.");
         }
         finally
@@ -1152,10 +1218,12 @@ else
             }
             hasUnsavedChanges = false;
             hasUserModifiedDraft = false;
+            isGenerationFeedback = false;
             feedback.ShowSuccess($"Veckomenyn för vecka {currentWeek.IsoWeek} har rensats och är nu ett tomt utkast.");
         }
         catch
         {
+            isGenerationFeedback = false;
             feedback.ShowError("Det gick inte att rensa veckomenyn. Försök igen.");
         }
         finally
@@ -1202,6 +1270,7 @@ else
 
         if (changed) MarkMenuEdited();
         feedbackPlacement = FeedbackPlacement.Top;
+        isGenerationFeedback = false;
         feedback.ShowSuccess("Standardkategorier har återställts för alla sju dagar.");
         return Task.CompletedTask;
     }
@@ -1217,7 +1286,11 @@ else
         showRevertChangesConfirm = false;
         feedbackPlacement = FeedbackPlacement.Top;
         await LoadWeekAsync(currentWeek.WeekStartDate);
-        if (!feedback.IsError) feedback.ShowSuccess("Osparade ändringar har återställts.");
+        if (!feedback.IsError)
+        {
+            isGenerationFeedback = false;
+            feedback.ShowSuccess("Osparade ändringar har återställts.");
+        }
     }
 
     private void MarkMenuEdited()
@@ -1226,9 +1299,15 @@ else
         hasUserModifiedDraft = true;
 
         if (feedback.IsSuccess || feedback.IsError)
+        {
             feedback.Clear();
-        else if (feedback.IsWarning && currentMenu != null && currentMenu.Days.All(d => d.RecipeId.HasValue))
+            isGenerationFeedback = false;
+        }
+        else if ((feedback.IsWarning || feedback.IsInfo) && currentMenu != null && currentMenu.Days.All(d => d.RecipeId.HasValue))
+        {
             feedback.Clear();
+            isGenerationFeedback = false;
+        }
     }
 
     private void HandleToggleReorderMenu(int dayIndex) =>
@@ -1315,6 +1394,16 @@ else
         });
     }
 
+    private void HandleConnectivityChanged()
+    {
+        if (_isDisposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_isDisposed) return;
+            StateHasChanged();
+        });
+    }
+
     private void HandleRealtimeModuleChanged(string module, long version)
     {
         if (_isDisposed || (module != "ratings" && module != "family")) return;
@@ -1332,6 +1421,7 @@ else
         _isDisposed = true;
         LocalDateSyncService.OnDateChanged -= HandleLocalDateChanged;
         RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
         try { await JSRuntime.InvokeVoidAsync("phew.unregisterWeeklyMenuTouchDrag"); } catch { }
         _dotNetRef?.Dispose();
     }

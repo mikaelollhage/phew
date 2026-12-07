@@ -79,6 +79,7 @@
     private string SeverityCssClass => EffectiveSeverity switch
     {
         FeedbackSeverity.Success => "rb-feedback-success",
+        FeedbackSeverity.Info => "rb-feedback-info",
         FeedbackSeverity.Warning => "rb-feedback-warning",
         FeedbackSeverity.Error => "rb-feedback-error",
         _ => "rb-feedback-success"
@@ -87,6 +88,7 @@
     private string LegacySeverityCssClass => EffectiveSeverity switch
     {
         FeedbackSeverity.Success => "success",
+        FeedbackSeverity.Info => "info",
         FeedbackSeverity.Warning => "warning",
         FeedbackSeverity.Error => "error",
         _ => "success"
@@ -95,6 +97,7 @@
     private string IconText => EffectiveSeverity switch
     {
         FeedbackSeverity.Success => "✓",
+        FeedbackSeverity.Info => "ⓘ",
         FeedbackSeverity.Warning => "⚠",
         FeedbackSeverity.Error => "✕",
         _ => "✓"

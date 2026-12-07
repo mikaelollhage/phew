@@ -1,3 +1,5 @@
+@using Phew.Client.Components.Calendar
+
 <div class="weekly-day-card @(IsToday ? "is-today" : "") @(isDragOver ? "drag-over" : "") @(Day.Recipe != null ? "has-recipe" : "is-empty") @(IsReorderMenuOpen ? "reorder-open" : "")"
      data-day-index="@Day.DayIndex"
      @ondragover="HandleDragOver"
@@ -6,28 +8,38 @@
      @ondragleave="HandleDragLeave"
      @ondrop="HandleDrop">
 
-    <!-- Top Row: Day Name, Date & Drag Handle -->
+    <!-- Top Row: Day Name, Date & Controls -->
     <div class="weekly-day-header">
         <div class="weekly-day-title-group">
-            <span class="weekly-day-name">@CalendarWeek.FormatDayHeaderSwedish(Day.Date)</span>
+            <h2 class="weekly-day-name">@CalendarDisplayHelper.FormatDayHeadingSentenceCase(Day.Date)</h2>
             @if (IsToday)
             {
-                <span class="weekly-day-today-badge">IDAG</span>
+                <span class="weekly-day-today-badge">Idag</span>
             }
         </div>
 
         <div class="weekly-day-header-controls">
             <button type="button"
-                    class="weekly-day-category-toggle @(Day.SelectedCategories.Count > 0 ? "has-selected" : "")"
+                    class="weekly-day-category-toggle @(Day.SelectedCategories.Count > 0 ? "has-selected" : "") @(showCategoryPicker ? "is-open" : "")"
                     aria-expanded="@(showCategoryPicker ? "true" : "false")"
                     aria-label="@GetCategoryToggleAriaLabel()"
                     title="Välj kategorier för dagen"
                     @onclick="ToggleCategoryPicker">
-                <span aria-hidden="true">🏷️</span>
+                <FluentIcon Value="@(new Icons.Regular.Size16.Tag())" Color="Color.Custom" CustomColor="currentColor" />
                 @if (Day.SelectedCategories.Count > 0)
                 {
                     <span class="weekly-day-category-count">@Day.SelectedCategories.Count</span>
                 }
+                <span class="weekly-day-category-chevron" aria-hidden="true">
+                    @if (showCategoryPicker)
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                    else
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                </span>
             </button>
 
             @if (Day.Recipe != null)
@@ -42,7 +54,7 @@
                         @onkeydown="HandleHandleKeyDown"
                         @ondragstart="HandleDragStart"
                         @ondragend="HandleDragEnd">
-                    ⠿
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ReOrderDotsVertical())" Color="Color.Custom" CustomColor="currentColor" />
                 </button>
             }
         </div>
@@ -56,62 +68,26 @@
                     disabled="@(Day.DayIndex == 0)"
                     @onclick="HandleMoveUpClicked"
                     title="@(Day.DayIndex > 0 ? $"Flytta till {CalendarWeek.GetSwedishDayName(Day.DayIndex - 1)}" : "Kan inte flyttas högre upp")">
-                ↑ Flytta upp
+                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Flytta upp</span>
             </button>
             <button type="button"
                     class="btn-secondary-custom weekly-move-down-btn"
                     disabled="@(Day.DayIndex == 6)"
                     @onclick="HandleMoveDownClicked"
                     title="@(Day.DayIndex < 6 ? $"Flytta till {CalendarWeek.GetSwedishDayName(Day.DayIndex + 1)}" : "Kan inte flyttas längre ned")">
-                ↓ Flytta ned
+                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Flytta ned</span>
             </button>
         </div>
     }
-
-    <!-- Category Selection Row (Per Day) -->
-    <div class="weekly-day-categories-row @(Day.SelectedCategories.Count == 0 && !showCategoryPicker ? "is-empty-collapsed" : "")">
-        <span class="weekly-day-categories-label">Kategorier:</span>
-
-        <div class="weekly-day-categories-list">
-            @if (Day.SelectedCategories.Count == 0)
-            {
-                <span class="day-category-all-badge">Alla kategorier</span>
-            }
-            else
-            {
-                @foreach (var sc in Day.SelectedCategories)
-                {
-                    var catName = sc.Category?.Name ?? AllCategories.FirstOrDefault(c => c.Id == sc.CategoryId)?.Name ?? $"Kategori #{sc.CategoryId}";
-                    var catColor = sc.Category?.ColorHex ?? AllCategories.FirstOrDefault(c => c.Id == sc.CategoryId)?.ColorHex ?? "#e07a5f";
-                    <span class="day-category-chip" data-category-id="@sc.CategoryId">
-                        <span class="category-dot" style="background-color: @catColor;"></span>
-                        <span>@catName</span>
-                        <button type="button"
-                                class="day-category-remove-btn"
-                                title="@($"Ta bort {catName}")"
-                                aria-label="@($"Ta bort {catName}")"
-                                @onclick="@(() => RemoveCategory(sc.CategoryId))">
-                            ×
-                        </button>
-                    </span>
-                }
-            }
-
-            <button type="button"
-                    class="day-category-add-toggle"
-                    @onclick="ToggleCategoryPicker"
-                    aria-expanded="@showCategoryPicker">
-                @(showCategoryPicker ? "Stäng kategorival" : "+ Lägg till")
-            </button>
-        </div>
-    </div>
 
     @if (showCategoryPicker)
     {
         <div class="weekly-day-category-picker" role="group" aria-label="Välj kategorier för dagen">
             @if (AllCategories.Count == 0)
             {
-                <span style="font-size: 13px; color: var(--rb-text-muted);">Inga kategorier finns tillgängliga.</span>
+                <span class="weekly-day-category-empty">Inga kategorier finns tillgängliga.</span>
             }
             else
             {
@@ -126,6 +102,10 @@
                             @onclick="@(() => ToggleCategory(cat))">
                         <span class="category-dot" style="background-color: @(cat.ColorHex ?? "#e07a5f");" aria-hidden="true"></span>
                         <span>@cat.Name</span>
+                        @if (isSelected)
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
                     </button>
                 }
             }
@@ -137,32 +117,42 @@
     {
         var recipe = Day.Recipe;
         var servings = Day.Servings ?? recipe.Servings;
+        var hasImage = !string.IsNullOrWhiteSpace(recipe.ImagePath) && !imageLoadFailed;
 
-        <div class="weekly-day-body">
-            <div class="weekly-day-image-box">
-                @if (!string.IsNullOrWhiteSpace(recipe.ImagePath) && !imageLoadFailed)
-                {
-                    <img src="@($"/{recipe.ImagePath}")"
-                         alt="@recipe.Title"
-                         class="weekly-day-image"
-                         loading="lazy"
-                         @onerror="() => imageLoadFailed = true" />
-                }
-                else
-                {
-                    <div class="weekly-day-image-placeholder">🍝</div>
-                }
-            </div>
+        <div class="weekly-day-body @(hasImage ? "has-image" : "no-image")">
+            @if (hasImage)
+            {
+                <a href="@($"/recept/{recipe.Id}")"
+                   class="weekly-day-image-link"
+                   tabindex="-1"
+                   aria-hidden="true">
+                    <div class="weekly-day-image-box">
+                        <img src="@($"/{recipe.ImagePath}")"
+                             alt="@recipe.Title"
+                             class="weekly-day-image"
+                             loading="lazy"
+                             @onerror="() => imageLoadFailed = true" />
+                    </div>
+                </a>
+            }
 
             <div class="weekly-day-info">
                 <h3 class="weekly-day-recipe-title">
-                    <a href="@($"/recept/{recipe.Id}")" class="weekly-day-recipe-link">@recipe.Title</a>
+                    <a href="@($"/recept/{recipe.Id}")" class="weekly-day-recipe-link">
+                        <span class="weekly-day-recipe-title-text">@recipe.Title</span>
+                        <span class="weekly-day-recipe-chevron" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                    </a>
                 </h3>
 
                 <div class="weekly-day-meta">
                     @if (recipe.TotalTimeMinutes.HasValue)
                     {
-                        <span class="weekly-day-meta-item weekly-day-time">⏱️ @recipe.TotalTimeMinutes min</span>
+                        <span class="weekly-day-meta-item weekly-day-time">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>@recipe.TotalTimeMinutes min</span>
+                        </span>
                         <span class="weekly-day-meta-sep" aria-hidden="true">·</span>
                     }
                     @{
@@ -193,48 +183,28 @@
                                          OnServingsChanged="HandleServingsChanged" />
                     </div>
                 </div>
-
-                @if (!string.IsNullOrWhiteSpace(Day.StatusMessage))
-                {
-                    <div class="weekly-day-status-message" role="status">
-                        <span>⚠️ @Day.StatusMessage</span>
-                        <button type="button"
-                                class="rb-feedback-close"
-                                aria-label="Stäng meddelande"
-                                title="Stäng meddelande"
-                                @onclick="DismissDayStatus">
-                            ✕
-                        </button>
-                    </div>
-                }
             </div>
         </div>
 
         <div class="weekly-day-actions">
-            <a href="@($"/recept/{recipe.Id}")"
-               class="btn-secondary-custom weekly-day-view-link"
-               aria-label="Visa recept"
-               title="Visa recept">
-                <span class="weekly-action-label-desktop">Visa recept</span>
-                <span class="weekly-action-label-mobile">Recept</span>
-            </a>
-
             <button type="button"
-                    class="btn-secondary-custom weekly-day-reroll-btn"
+                    class="weekly-day-action-btn weekly-day-reroll-btn"
                     aria-label="Slumpa nytt recept"
                     title="Slumpa nytt recept"
                     @onclick="HandleRerollClicked">
-                🎲 Slumpa<span class="weekly-action-label-desktop-suffix"> nytt</span>
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowShuffle())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Slumpa</span>
             </button>
 
             <button type="button"
                     @ref="changeRecipeButton"
-                    class="btn-secondary-custom weekly-day-change-recipe-toggle"
+                    class="weekly-day-action-btn weekly-day-change-recipe-toggle"
                     aria-haspopup="dialog"
                     aria-label="Byt recept"
                     title="Byt recept"
                     @onclick="OpenRecipePicker">
-                Byt<span class="weekly-action-label-desktop-suffix"> recept…</span>
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSwap())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Byt</span>
             </button>
         </div>
     }
@@ -243,28 +213,32 @@
         <div class="weekly-day-empty">
             @if (!string.IsNullOrWhiteSpace(Day.StatusMessage))
             {
-                <div class="weekly-day-status-message" role="status">
-                    <span>⚠️ @Day.StatusMessage</span>
-                </div>
+                <p class="weekly-day-generation-note" role="status">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Inga matchande recept</span>
+                </p>
             }
             else
             {
-                <p class="weekly-day-empty-text">Inget recept valt för denna dag.</p>
+                <p class="weekly-day-empty-text">Ingen middag vald</p>
             }
 
-            <div class="weekly-day-actions" style="margin-top: 12px;">
+            <div class="weekly-day-actions weekly-day-empty-actions">
                 <button type="button"
-                        class="btn-secondary-custom weekly-day-reroll-btn"
+                        class="weekly-day-action-btn weekly-day-reroll-btn"
+                        aria-label="Slumpa recept"
                         @onclick="HandleRerollClicked">
-                    🎲 Slumpa nytt
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowShuffle())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Slumpa</span>
                 </button>
 
                 <button type="button"
                         @ref="changeRecipeButton"
-                        class="btn-secondary-custom weekly-day-change-recipe-toggle"
+                        class="weekly-day-action-btn weekly-day-change-recipe-toggle"
                         aria-haspopup="dialog"
                         @onclick="OpenRecipePicker">
-                    Välj recept…
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Välj recept</span>
                 </button>
             </div>
         </div>

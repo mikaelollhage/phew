@@ -701,13 +701,328 @@ public class WasmProductionComponentTests : TestContext
         var cut = RenderComponent<WeeklyMenuPage>();
         cut.WaitForAssertion(() =>
         {
+            cut.Find("h1.weekly-page-title").TextContent.Trim().Should().Be("Veckomeny");
+            cut.Find(".weekly-status-indicator.is-confirmed").TextContent.Should().Contain("Spikad");
+            cut.Find(".calendar-week-nav").Should().NotBeNull();
+            cut.Find(".week-prev-btn").GetAttribute("aria-label").Should().Be("Föregående vecka");
+            cut.Find(".week-next-btn").GetAttribute("aria-label").Should().Be("Nästa vecka");
+
             cut.Markup.Should().Contain("Ingredienser hemma");
-            cut.Markup.Should().Contain("Kycklingfilé");
+            cut.Find(".weekly-pantry-summary").TextContent.Should().Contain("Kycklingfilé");
             cut.FindAll(".weekly-day-card").Should().HaveCount(7);
             cut.Markup.Should().Contain("Korvstroganoff");
-            cut.Find(".generate-week-btn").Should().NotBeNull();
-            cut.Find(".create-shopping-list-btn").Should().NotBeNull();
+
+            // D2: no standalone Recept/Visa recept button; image & title link directly with chevron affordance
+            cut.FindAll(".weekly-day-view-link").Should().BeEmpty();
+            cut.Find(".weekly-day-recipe-link").GetAttribute("href").Should().Be("/recept/10");
+            cut.Find(".weekly-day-recipe-link .weekly-day-recipe-chevron").Should().NotBeNull();
+            cut.Find(".weekly-day-category-toggle .weekly-day-category-chevron").Should().NotBeNull();
+            cut.Find(".weekly-day-action-btn.weekly-day-reroll-btn").TextContent.Should().Contain("Slumpa");
+            cut.Find(".weekly-day-action-btn.weekly-day-change-recipe-toggle").TextContent.Should().Contain("Byt");
+
+            // Clean confirmed menu: no unsaved-row
+            cut.FindAll(".weekly-unsaved-row").Should().BeEmpty();
+
+            // Confirmed clean menu: Inköpslista is primary, Föreslå meny is secondary, More is compact ellipsis
+            cut.Find(".create-shopping-list-btn").ClassList.Should().Contain("btn-primary-custom");
+            cut.Find(".generate-week-btn").ClassList.Should().Contain("btn-secondary-custom");
+            cut.Find(".generate-week-btn").TextContent.Trim().Should().Be("Föreslå meny");
+            cut.Find(".weekly-more-actions-toggle").GetAttribute("aria-label").Should().Be("Fler åtgärder");
         });
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_UnplannedEmptyWeek_PrioritizesGenerate_AndRendersCompactEmptyDays()
+    {
+        var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 6));
+        _httpHandler.MapGet("/api/v1/weekly-menu/week", () => new WeeklyMenuDto
+        {
+            Id = 0,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = false,
+            PantryItems = new(),
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                RecipeId = null,
+                PlannedServings = 4,
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        });
+
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-status-indicator.is-draft").TextContent.Should().Contain("Utkast");
+            cut.FindAll(".weekly-status-indicator.is-unsaved").Should().BeEmpty();
+            cut.Find(".weekly-pantry-summary").TextContent.Should().Contain("Inga angivna");
+            cut.Find(".generate-week-btn").ClassList.Should().Contain("btn-primary-custom");
+            cut.Find(".create-shopping-list-btn").HasAttribute("disabled").Should().BeTrue();
+            cut.FindAll(".weekly-day-empty-text").Should().HaveCount(7);
+            cut.Find(".weekly-day-empty-text").TextContent.Should().Be("Ingen middag vald");
+            cut.FindAll(".weekly-day-generation-note").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_DraftWithMeals_PrioritizesConfirm_ShowsSaveDraft_AndDistinguishesUnsavedChanges()
+    {
+        var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 6));
+        _httpHandler.MapGet("/api/v1/weekly-menu/week", () => new WeeklyMenuDto
+        {
+            Id = 2,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = true,
+            PantryItems = new() { "Kycklingfilé" },
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                RecipeId = i == 0 ? 10 : null,
+                RecipeTitle = i == 0 ? "Korvstroganoff" : null,
+                PlannedServings = 4,
+                ServingsUnit = "port",
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        });
+
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".confirm-week-btn").ClassList.Should().Contain("btn-primary-custom");
+            cut.Find(".save-draft-btn").ClassList.Should().Contain("btn-secondary-custom");
+            cut.FindAll(".weekly-status-indicator.is-unsaved").Should().BeEmpty();
+        });
+
+        // Change servings -> marks unsaved changes
+        cut.Find(".servings-btn[aria-label='Öka portioner']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-status-indicator.is-unsaved").TextContent.Should().Contain("Osparade ändringar");
+        });
+
+        // Expand pantry, add & remove ingredient
+        cut.Find(".weekly-pantry-toggle").Click();
+        cut.Find("#weekly-pantry-input").Input("Lax");
+        cut.Find(".pantry-add-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".pantry-tag-chip").Should().HaveCount(2);
+            cut.Find(".weekly-pantry-summary").TextContent.Should().Contain("Kycklingfilé · Lax");
+        });
+        cut.Find(".pantry-tag-remove-btn[aria-label='Ta bort Lax']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".pantry-tag-chip").Should().HaveCount(1);
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_GenerationFeedback_OptionC_HandlesSuccessPartialNoMatchAndError()
+    {
+        var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 6));
+        _httpHandler.MapGet("/api/v1/weekly-menu/week", () => new WeeklyMenuDto
+        {
+            Id = 0,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = false,
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        });
+
+        WeeklyMenuDto? latestGenerated = null;
+        _httpHandler.MapPost("/api/v1/weekly-menu/save", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(latestGenerated!)
+        }));
+
+        // 1. Partial generation (5 of 7, 2 days with StatusMessage)
+        latestGenerated = new WeeklyMenuDto
+        {
+            Id = 3,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = true,
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                RecipeId = i < 5 ? 10 : null,
+                RecipeTitle = i < 5 ? "Korvstroganoff" : null,
+                PlannedServings = 4,
+                StatusMessage = i >= 5 ? "Inga recept matchar dagens valda kategorier." : null,
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        };
+        _httpHandler.MapPost("/api/v1/weekly-menu/generate", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(latestGenerated)
+        }));
+
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() => cut.Find(".generate-week-btn").Should().NotBeNull());
+
+        cut.Find(".generate-week-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var fb = cut.Find(".weekly-feedback-banner");
+            fb.ClassList.Should().Contain("rb-feedback-info");
+            fb.TextContent.Should().Contain("5 av 7 middagar planerade");
+            fb.TextContent.Should().Contain("Två dagar saknar matchande recept.");
+            cut.FindAll(".weekly-day-generation-note").Should().HaveCount(2);
+            cut.Find(".weekly-day-generation-note").TextContent.Should().Contain("Inga matchande recept");
+        });
+
+        // Dismiss generation feedback
+        cut.Find(".weekly-feedback-close").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".weekly-feedback-banner").Should().BeEmpty());
+
+        // StatusMessage lifecycle: toggling category on affected day clears its local "Inga matchande recept" note
+        var affectedCard = cut.FindAll(".weekly-day-card").ElementAt(5);
+        affectedCard.QuerySelector(".weekly-day-category-toggle")!.Click();
+        cut.WaitForAssertion(() =>
+        {
+            var pickerBtn = cut.FindAll(".weekly-day-card").ElementAt(5).QuerySelector(".day-category-option");
+            pickerBtn.Should().NotBeNull();
+            pickerBtn!.Click();
+        });
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".weekly-day-generation-note").Should().HaveCount(1);
+        });
+
+        // 2. Full success (7 of 7)
+        latestGenerated = new WeeklyMenuDto
+        {
+            Id = 3,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = true,
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                RecipeId = 10,
+                RecipeTitle = "Korvstroganoff",
+                PlannedServings = 4,
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        };
+        _httpHandler.MapPost("/api/v1/weekly-menu/generate", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(latestGenerated)
+        }));
+
+        cut.Find(".generate-week-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".modal-backdrop-custom .btn-danger-custom").Click());
+        cut.WaitForAssertion(() =>
+        {
+            var fb = cut.Find(".weekly-feedback-banner");
+            fb.ClassList.Should().Contain("rb-feedback-success");
+            fb.TextContent.Should().Contain("Alla 7 middagar är planerade.");
+        });
+
+        // 3. No matching recipes (0 of 7)
+        latestGenerated = new WeeklyMenuDto
+        {
+            Id = 3,
+            WeekStartDate = week.WeekStartDate,
+            Status = WeeklyMenuStatus.Draft,
+            HasSavedMenu = true,
+            Days = Enumerable.Range(0, 7).Select(i => new WeeklyMenuDayDto
+            {
+                DayIndex = i,
+                Date = week.WeekStartDate.AddDays(i),
+                DayName = CalendarWeek.GetSwedishDayName(i),
+                StatusMessage = "Inga recept matchar dagens valda kategorier.",
+                SelectedCategoryIds = new() { 1 }
+            }).ToList()
+        };
+        _httpHandler.MapPost("/api/v1/weekly-menu/generate", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(latestGenerated)
+        }));
+
+        cut.Find(".generate-week-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".modal-backdrop-custom .btn-danger-custom").Click());
+        cut.WaitForAssertion(() =>
+        {
+            var fb = cut.Find(".weekly-feedback-banner");
+            fb.ClassList.Should().Contain("rb-feedback-warning");
+            fb.TextContent.Should().Contain("Inga matchande recept hittades.");
+        });
+
+        // 4. Technical error
+        _httpHandler.MapPost("/api/v1/weekly-menu/generate", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        cut.Find(".generate-week-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".modal-backdrop-custom .btn-danger-custom").Click());
+        cut.WaitForAssertion(() =>
+        {
+            var fb = cut.Find(".weekly-feedback-banner");
+            fb.ClassList.Should().Contain("rb-feedback-error");
+            fb.TextContent.Should().Contain("Veckomenyn kunde inte genereras. Försök igen.");
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_AdditionalActions_AndOfflineState_PreserveSafeguards()
+    {
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() => cut.Find(".weekly-more-actions-toggle").Should().NotBeNull());
+
+        cut.Find(".weekly-more-actions-toggle").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var menu = cut.Find("#weekly-more-actions-menu");
+            menu.ClassList.Should().Contain("is-open");
+            menu.TextContent.Should().Contain("Återställ standardkategorier");
+            menu.TextContent.Should().Contain("Rensa veckomeny");
+        });
+
+        // Offline disables mutation buttons
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        connectivity.UpdateBrowserOnline(false);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".generate-week-btn").HasAttribute("disabled").Should().BeTrue();
+            cut.Find(".create-shopping-list-btn").HasAttribute("disabled").Should().BeTrue();
+        });
+    }
+
+    [Fact]
+    public void ContextualFeedback_SupportsAllSeverities_WithoutRegressions()
+    {
+        var state = new Phew.Client.Components.Common.FeedbackState();
+        var cut = RenderComponent<Phew.Client.Components.Common.ContextualFeedback>(p => p.Add(x => x.State, state));
+
+        state.ShowSuccess("Sparat");
+        cut.Render();
+        cut.Find(".rb-feedback-success").GetAttribute("role").Should().Be("status");
+
+        state.ShowInfo("5 av 7 planerade", "Delvis planerad");
+        cut.Render();
+        cut.Find(".rb-feedback-info").GetAttribute("role").Should().Be("status");
+
+        state.ShowWarning("Varning");
+        cut.Render();
+        cut.Find(".rb-feedback-warning").GetAttribute("role").Should().Be("status");
+
+        state.ShowError("Fel");
+        cut.Render();
+        cut.Find(".rb-feedback-error").GetAttribute("role").Should().Be("alert");
     }
 
     [Fact]
@@ -2105,8 +2420,10 @@ public class WasmProductionComponentTests : TestContext
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _postRoutes = new(StringComparer.OrdinalIgnoreCase);
 
         public void MapGet(string pathPrefix, Func<object> factory) => _getRoutes[pathPrefix] = factory;
+        public void MapPost(string pathPrefix, Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _postRoutes[pathPrefix] = handler;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -2117,6 +2434,11 @@ public class WasmProductionComponentTests : TestContext
                 {
                     Content = JsonContent.Create(factory())
                 });
+            }
+
+            if (request.Method == HttpMethod.Post && _postRoutes.TryGetValue(path, out var postHandler))
+            {
+                return postHandler(request);
             }
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
