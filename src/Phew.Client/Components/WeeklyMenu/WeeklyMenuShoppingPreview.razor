@@ -1,3 +1,4 @@
+@using Phew.Client.Components.Calendar
 @inject ShoppingListClient ShoppingListClient
 @inject IServiceProvider ServiceProvider
 
@@ -11,32 +12,45 @@
             <div class="weekly-shopping-preview-header">
                 <div class="weekly-shopping-preview-title-block">
                     <div class="weekly-shopping-preview-title-row">
-                        <h2 id="weekly-shopping-preview-title" class="modal-title-custom">
-                            🛒 Inköpsförslag — Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear
+                        <span class="weekly-shopping-preview-title-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <h2 id="weekly-shopping-preview-title" class="weekly-shopping-preview-title">
+                            Inköpsförslag
                         </h2>
 
                         @if (preview is { HasSavedMenu: true })
                         {
                             @if (preview.Status == WeeklyMenuStatus.Confirmed)
                             {
-                                <span class="weekly-status-badge status-confirmed">📌 Spikad</span>
+                                <span class="weekly-status-indicator is-confirmed">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Spikad</span>
+                                </span>
                             }
                             else
                             {
-                                <span class="weekly-status-badge status-draft">📝 Utkast</span>
+                                <span class="weekly-status-indicator is-draft">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Utkast</span>
+                                </span>
                             }
                         }
                     </div>
-                    <p class="weekly-shopping-preview-subtitle">@currentWeek.FormatDateRangeSwedish()</p>
+                    <p class="weekly-shopping-preview-subtitle">
+                        <span>Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
+                        <span class="weekly-shopping-preview-subtitle-sep" aria-hidden="true">·</span>
+                        <span>@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
+                    </p>
                 </div>
 
                 <button type="button"
-                        class="rb-feedback-close weekly-preview-close-btn"
+                        class="weekly-preview-close-btn"
                         aria-label="Stäng förhandsgranskning"
                         title="Stäng"
                         disabled="@isSubmitting"
                         @onclick="HandleCancelClicked">
-                    ✕
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
                 </button>
             </div>
 
@@ -72,7 +86,9 @@
             @if (preview is { HasSavedMenu: true, Status: WeeklyMenuStatus.Draft })
             {
                 <div id="weekly-preview-draft-hint" class="weekly-preview-draft-banner" role="status">
-                    <span class="weekly-preview-draft-icon" aria-hidden="true">📝</span>
+                    <span class="weekly-preview-draft-icon" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
                     <div class="weekly-preview-draft-text">
                         <strong>Veckomenyn är ett utkast</strong>
                         <p>Den här veckomenyn är fortfarande ett utkast. Spika den under Veckomeny innan du lägger till ingredienser i inköpslistan.</p>
@@ -110,8 +126,10 @@
                                 aria-expanded="@isMealsExpanded.ToString().ToLowerInvariant()"
                                 aria-controls="weekly-preview-meals-panel"
                                 @onclick="ToggleMealsExpanded">
-                            <span class="weekly-preview-chevron" aria-hidden="true">@(isMealsExpanded ? "▾" : "▸")</span>
                             <span>@preview.PlannedMeals.Count @(preview.PlannedMeals.Count == 1 ? "planerad middag" : "planerade middagar")</span>
+                            <span class="weekly-preview-chevron @(isMealsExpanded ? "is-expanded" : "")" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
                         </button>
 
                         @if (isMealsExpanded)
@@ -122,16 +140,17 @@
                                     <li class="weekly-preview-meal-row @(meal.IsFullyAdded ? "meal-added" : meal.IsPartiallyAdded ? "meal-partial" : "")"
                                         data-meal-day="@meal.DayIndex">
                                         <span class="weekly-preview-meal-day">@meal.DayName</span>
-                                        <span class="weekly-preview-meal-title">@meal.RecipeTitle</span>
-                                        <span class="weekly-preview-meal-servings">(@meal.PlannedServings @meal.ServingsUnit)</span>
-                                        <span class="weekly-preview-meal-status">
-                                            @if (meal.IsFullyAdded)
-                                            {
-                                                <span title="Redan tillagd" aria-label="Redan tillagd" role="img">
-                                                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
-                                                </span>
-                                            }
+                                        <span class="weekly-preview-meal-info">
+                                            <span class="weekly-preview-meal-title">@meal.RecipeTitle</span>
+                                            <span class="weekly-preview-meal-sep" aria-hidden="true">·</span>
+                                            <span class="weekly-preview-meal-servings">@meal.PlannedServings @meal.ServingsUnit</span>
                                         </span>
+                                        @if (meal.IsFullyAdded)
+                                        {
+                                            <span class="weekly-preview-meal-status" title="Redan tillagd" aria-label="Redan tillagd" role="img">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                        }
                                     </li>
                                 }
                             </ul>
@@ -141,7 +160,10 @@
                     @if (preview.HasReplacedOrClearedMealsWithPriorAdditions)
                     {
                         <div class="weekly-preview-prior-meals-notice" role="status">
-                            ℹ️ Tidigare tillagda varor från utbytta eller tömda dagar finns kvar i inköpslistan och har inte dragits bort automatiskt.
+                            <span class="weekly-preview-notice-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Tidigare tillagda varor från utbytta eller tömda dagar finns kvar i inköpslistan och har inte dragits bort automatiskt.</span>
                         </div>
                     }
 
@@ -164,7 +186,9 @@
 
                         <div class="weekly-preview-summary-bar" aria-live="polite">
                             <span class="weekly-preview-summary-counts">
-                                <strong>@selectedRowCount @(selectedRowCount == 1 ? "vara att lägga till" : "varor att lägga till")</strong> · <span>@alreadyAddedRows.Count redan tillagda</span>
+                                <strong>@selectedRowCount @(selectedRowCount == 1 ? "vara att lägga till" : "varor att lägga till")</strong>
+                                <span class="weekly-preview-summary-sep" aria-hidden="true">·</span>
+                                <span class="weekly-preview-summary-added">@alreadyAddedRows.Count redan tillagda</span>
                             </span>
                             <div class="weekly-preview-selection-actions">
                                 @if (newDisplayCount > 0)
@@ -174,14 +198,16 @@
                                             disabled="@(isSubmitting || IsSelectionAtDefault)"
                                             title="Markerar endast de nya varorna och avmarkerar övriga"
                                             @onclick="SelectOnlyNewItems">
-                                        Markera endast nya (@newDisplayCount)
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                        <span>Markera endast nya</span>
                                     </button>
                                 }
                                 <button type="button"
                                         class="weekly-preview-link-btn weekly-preview-deselect-all-btn"
                                         disabled="@(isSubmitting || selectedRowCount == 0)"
                                         @onclick="DeselectAllItems">
-                                    Avmarkera alla
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Avmarkera alla</span>
                                 </button>
                             </div>
                         </div>
@@ -189,12 +215,13 @@
                         @if (pendingRows.Count == 0)
                         {
                             <div class="weekly-preview-all-handled" role="status">
-                                ✓ Alla varor från veckomenyn är redan hanterade.
+                                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Alla varor från veckomenyn är redan hanterade.</span>
                             </div>
                         }
                         else
                         {
-                            <p class="weekly-preview-selection-hint">Avmarkera varor du redan har hemma eller inte behöver köpa.</p>
+                            <p class="weekly-preview-selection-hint">Avmarkera det ni redan har hemma. Tryck på vågen för att inkludera eller ta bort mängden.</p>
 
                             <ul class="weekly-preview-items-list weekly-preview-pending-list" aria-label="Varor att lägga till">
                                 @foreach (var row in pendingRows)
@@ -222,8 +249,10 @@
                                         aria-expanded="@isAlreadyAddedExpanded.ToString().ToLowerInvariant()"
                                         aria-controls="weekly-preview-already-added-panel"
                                         @onclick="ToggleAlreadyAddedExpanded">
-                                    <span class="weekly-preview-chevron" aria-hidden="true">@(isAlreadyAddedExpanded ? "▾" : "▸")</span>
                                     <span>@(isAlreadyAddedExpanded ? "Dölj redan tillagda varor" : "Visa redan tillagda varor") (@alreadyAddedRows.Count)</span>
+                                    <span class="weekly-preview-chevron @(isAlreadyAddedExpanded ? "is-expanded" : "")" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
                                 </button>
 
                                 @if (isAlreadyAddedExpanded)
@@ -255,7 +284,7 @@
 
             <div class="modal-actions-custom weekly-shopping-preview-footer">
                 <button type="button"
-                        class="btn-secondary-custom weekly-preview-cancel-btn"
+                        class="weekly-preview-cancel-btn"
                         disabled="@isSubmitting"
                         @onclick="HandleCancelClicked">
                     Avbryt
@@ -276,7 +305,8 @@
                     }
                     else
                     {
-                        <span>🛒 Lägg till i inköpslistan (@footerSelectedCount)</span>
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Lägg till i inköpslistan (@footerSelectedCount)</span>
                     }
                 </button>
             </div>
@@ -499,7 +529,7 @@
         {
             return row.WasRemovedFromShoppingList
                 ? "Borttagen ur inköpslistan · Kryssa i för att lägga till på nytt"
-                : null;
+                : "Redan tillagd";
         }
 
         var deltaDays = row.SourceContributions

@@ -11,14 +11,14 @@
     data-ingredient-name="@Row.DisplayName"
     data-include-quantity="@Row.IncludeQuantity.ToString().ToLowerInvariant()">
     <div class="weekly-preview-item-top">
-        <label class="weekly-preview-item-label">
-            <input type="checkbox"
-                   class="weekly-preview-checkbox"
-                   checked="@IsSelected"
-                   disabled="@IsSubmitting"
-                   @onchange="@(e => OnToggleSelection.InvokeAsync((Row, e.Value)))" />
-            <div class="weekly-preview-item-content">
-                <div class="weekly-preview-item-main">
+        <div class="weekly-preview-item-center">
+            <label class="weekly-preview-item-label">
+                <input type="checkbox"
+                       class="weekly-preview-checkbox"
+                       checked="@IsSelected"
+                       disabled="@IsSubmitting"
+                       @onchange="@(e => OnToggleSelection.InvokeAsync((Row, e.Value)))" />
+                <div class="weekly-preview-item-content">
                     <div class="weekly-preview-item-text">
                         @if (Row.IncludeQuantity)
                         {
@@ -33,35 +33,37 @@
                         }
                         <span class="weekly-preview-item-name">@Row.DisplayName</span>
                     </div>
-
-                    @if (Row.IsGrouped)
+                    @if (IncludeWeeklyMenuDetails && !string.IsNullOrWhiteSpace(Row.ShortStatus))
                     {
-                        <button type="button"
-                                class="weekly-preview-group-badge @(IsGroupExpanded ? "is-open" : "")"
-                                aria-expanded="@IsGroupExpanded.ToString().ToLowerInvariant()"
-                                aria-controls="@groupSourcesId"
-                                aria-label="@($"Visa {Row.Sources.Count} förekomster av {Row.DisplayName}")"
-                                disabled="@IsSubmitting"
-                                @onclick="@(() => OnToggleGroupExpand.InvokeAsync(Row.RowKey))">
-                            <span>· @Row.Sources.Count förekomster</span>
-                            <span class="weekly-preview-chevron" aria-hidden="true">@(IsGroupExpanded ? "▾" : "▸")</span>
-                        </button>
+                        <div class="weekly-preview-item-short-status @(Row.WasRemovedFromShoppingList ? "status-removed" : Row.IsAlreadyAdded ? "status-already-added" : "")">
+                            @Row.ShortStatus
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(Row.ExistingOverlapSummary))
+                    {
+                        <div class="weekly-preview-item-overlap">
+                            @Row.ExistingOverlapSummary
+                        </div>
                     }
                 </div>
-                @if (IncludeWeeklyMenuDetails && !string.IsNullOrWhiteSpace(Row.ShortStatus))
-                {
-                    <div class="weekly-preview-item-short-status @(Row.WasRemovedFromShoppingList ? "status-removed" : "")">
-                        @Row.ShortStatus
-                    </div>
-                }
-                @if (!string.IsNullOrWhiteSpace(Row.ExistingOverlapSummary))
-                {
-                    <div class="weekly-preview-item-overlap">
-                        @Row.ExistingOverlapSummary
-                    </div>
-                }
-            </div>
-        </label>
+            </label>
+
+            @if (Row.IsGrouped)
+            {
+                <button type="button"
+                        class="weekly-preview-group-badge @(IsGroupExpanded ? "is-open" : "")"
+                        aria-expanded="@IsGroupExpanded.ToString().ToLowerInvariant()"
+                        aria-controls="@groupSourcesId"
+                        aria-label="@($"Visa {Row.Sources.Count} förekomster av {Row.DisplayName}")"
+                        disabled="@IsSubmitting"
+                        @onclick="@(() => OnToggleGroupExpand.InvokeAsync(Row.RowKey))">
+                    <span>@Row.Sources.Count förekomster</span>
+                    <span class="weekly-preview-chevron @(IsGroupExpanded ? "is-expanded" : "")" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size12.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                </button>
+            }
+        </div>
 
         <div class="weekly-preview-item-actions">
             @if (hasConflictWarning)

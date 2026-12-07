@@ -1,27 +1,36 @@
 <div class="weekly-preview-qty-mode-bar">
-    <span class="weekly-preview-qty-mode-label" id="@labelId">Importera mängder</span>
-    <div class="weekly-preview-qty-mode-group" role="radiogroup" aria-labelledby="@labelId">
+    <div class="weekly-preview-qty-mode-header">
+        <span class="weekly-preview-qty-mode-label" id="@labelId">Mängder</span>
+        <span class="visually-hidden" id="@descId">Styr om både mängd och enhet ska tas med i inköpslistan.</span>
+    </div>
+    <div class="weekly-preview-qty-mode-group"
+         role="radiogroup"
+         aria-labelledby="@labelId"
+         aria-describedby="@descId">
         <button type="button"
                 role="radio"
                 aria-checked="@(Mode == ShoppingImportQuantityMode.QuantityFree ? "true" : "false")"
                 class="weekly-preview-qty-mode-btn weekly-preview-qty-mode-free @(Mode == ShoppingImportQuantityMode.QuantityFree ? "is-active" : "")"
+                title="Importera utan mängd och enhet"
                 disabled="@Disabled"
                 @onclick="@(() => SelectModeAsync(ShoppingImportQuantityMode.QuantityFree))">
-            Utan mängd och enhet
+            Utan mängder
         </button>
         <button type="button"
                 role="radio"
                 aria-checked="@(Mode == ShoppingImportQuantityMode.WithQuantity ? "true" : "false")"
                 class="weekly-preview-qty-mode-btn weekly-preview-qty-mode-with @(Mode == ShoppingImportQuantityMode.WithQuantity ? "is-active" : "")"
+                title="Importera med mängd och enhet"
                 disabled="@Disabled"
                 @onclick="@(() => SelectModeAsync(ShoppingImportQuantityMode.WithQuantity))">
-            Med mängd och enhet
+            Med mängder
         </button>
     </div>
 </div>
 
 @code {
     private readonly string labelId = $"qty-mode-label-{Guid.NewGuid():N}";
+    private readonly string descId = $"qty-mode-desc-{Guid.NewGuid():N}";
 
     [Parameter] public ShoppingImportQuantityMode Mode { get; set; } = ShoppingImportQuantityMode.QuantityFree;
     [Parameter] public bool Disabled { get; set; }

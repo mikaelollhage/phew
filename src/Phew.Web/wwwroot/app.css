@@ -3869,15 +3869,15 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
 }
 
 .weekly-status-indicator.is-confirmed {
-  color: var(--weekly-status-confirmed);
+  color: var(--weekly-status-confirmed, var(--rb-accent));
 }
 
 .weekly-status-indicator.is-draft {
-  color: var(--weekly-status-draft);
+  color: var(--weekly-status-draft, var(--rb-accent-gold));
 }
 
 .weekly-status-indicator.is-unsaved {
-  color: var(--weekly-status-unsaved);
+  color: var(--weekly-status-unsaved, var(--rb-accent-coral));
 }
 
 .weekly-feedback-banner:not(.rb-feedback-floating) {
@@ -5630,16 +5630,18 @@ html.phew-circuit-disconnected .app-content {
 .weekly-shopping-preview-backdrop {
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 12px;
 }
 
 .weekly-shopping-preview-dialog {
   max-width: 620px;
   width: 100%;
   max-height: 90vh;
+  max-height: calc(100dvh - 24px);
   display: flex;
   flex-direction: column;
-  padding: 20px;
+  padding: 16px 18px;
+  background-color: var(--rb-bg-base);
   overflow: hidden;
 }
 
@@ -5647,8 +5649,8 @@ html.phew-circuit-disconnected .app-content {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 8px;
   flex-shrink: 0;
 }
 
@@ -5663,32 +5665,60 @@ html.phew-circuit-disconnected .app-content {
   flex-wrap: wrap;
 }
 
+.weekly-shopping-preview-title-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--rb-accent);
+  flex-shrink: 0;
+}
+
+.weekly-shopping-preview-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--rb-text-primary);
+}
+
 .weekly-shopping-preview-subtitle {
-  margin: 4px 0 0 0;
+  margin: 2px 0 0 0;
   font-size: 13px;
   color: var(--rb-text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
 }
 
 .weekly-preview-close-btn {
   background: transparent;
-  border: 1px solid var(--rb-border);
+  border: 1px solid transparent;
   color: var(--rb-text-secondary);
   border-radius: var(--rb-radius-sm);
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 16px;
   flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.weekly-preview-close-btn:hover {
+.weekly-preview-close-btn:hover:not(:disabled),
+.weekly-preview-close-btn:focus-visible {
   color: var(--rb-text-primary);
-  border-color: var(--rb-accent);
+  background-color: var(--rb-bg-surface);
+  border-color: var(--rb-border-subtle);
+}
+
+.weekly-preview-close-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 2px;
 }
 
 .weekly-preview-week-nav {
@@ -5743,85 +5773,108 @@ html.phew-circuit-disconnected .app-content {
 
 /* Collapsible sections (planned meals & already added items) */
 .weekly-preview-meals-section {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   flex-shrink: 0;
 }
 
 .weekly-preview-collapse-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 8px 12px;
-  min-height: 40px;
-  background-color: rgba(255, 255, 255, 0.025);
-  border: 1px solid var(--rb-border);
+  padding: 6px 10px;
+  min-height: 44px;
+  background-color: var(--rb-bg-surface);
+  border: 1px solid var(--rb-border-subtle);
   border-radius: var(--rb-radius-sm);
-  color: var(--rb-text-secondary);
+  color: var(--rb-text-primary);
   font-size: 13px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .weekly-preview-collapse-toggle:hover,
 .weekly-preview-collapse-toggle:focus-visible {
   color: var(--rb-text-primary);
-  border-color: var(--rb-accent);
-  background-color: rgba(255, 255, 255, 0.04);
+  border-color: var(--rb-accent-border);
+  background-color: var(--rb-bg-card);
+}
+
+.weekly-preview-collapse-toggle:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 2px;
 }
 
 .weekly-preview-chevron {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rb-text-secondary);
+  flex-shrink: 0;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.weekly-preview-chevron.is-expanded {
+  transform: rotate(180deg);
   color: var(--rb-accent);
-  width: 12px;
-  display: inline-block;
-  text-align: center;
 }
 
 .weekly-preview-meals-list {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px;
-  margin-top: 6px;
-  background-color: rgba(255, 255, 255, 0.015);
-  border: 1px solid var(--rb-border);
+  gap: 0;
+  padding: 4px 10px;
+  margin: 4px 0 0 0;
+  background-color: var(--rb-bg-surface);
+  border: 1px solid var(--rb-border-subtle);
   border-radius: var(--rb-radius-sm);
 }
 
 .weekly-preview-meal-row {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr) auto 20px;
+  grid-template-columns: 5.25rem minmax(0, 1fr) auto;
   align-items: start;
   column-gap: 8px;
-  padding: 5px 2px;
+  padding: 6px 0;
   font-size: 13px;
   color: var(--rb-text-primary);
 }
 
 .weekly-preview-meal-row + .weekly-preview-meal-row {
-  border-top: 1px solid var(--rb-border);
+  border-top: 1px solid var(--rb-border-subtle);
 }
 
 .weekly-preview-meal-day {
-  color: var(--rb-text-primary);
+  color: var(--rb-text-secondary);
   font-weight: 600;
+  line-height: 1.35;
 }
 
-.weekly-preview-meal-title {
+.weekly-preview-meal-info {
   min-width: 0;
   overflow-wrap: anywhere;
   line-height: 1.35;
+}
+
+.weekly-preview-meal-title {
+  font-weight: 500;
+  color: var(--rb-text-primary);
+}
+
+.weekly-preview-meal-sep {
+  color: var(--rb-text-muted);
+  margin: 0 3px;
 }
 
 .weekly-preview-meal-servings {
   color: var(--rb-text-secondary);
   font-size: 12px;
   white-space: nowrap;
-  line-height: 1.6;
 }
 
 .weekly-preview-meal-status {
@@ -5833,56 +5886,97 @@ html.phew-circuit-disconnected .app-content {
   color: #6ee7b7;
 }
 
+@media (max-width: 359px) {
+  .weekly-preview-meal-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .weekly-preview-meal-day {
+    grid-column: 1 / -1;
+    font-size: 12px;
+  }
+}
+
 .weekly-preview-prior-meals-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   background-color: rgba(245, 158, 11, 0.1);
   border: 1px solid rgba(245, 158, 11, 0.3);
   color: #fde68a;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border-radius: var(--rb-radius-sm);
-  font-size: 13px;
-  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 8px;
   flex-shrink: 0;
+}
+
+.weekly-preview-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .weekly-preview-summary-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   flex-wrap: wrap;
-  padding: 8px 12px;
-  background-color: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--rb-border);
-  border-radius: var(--rb-radius-sm);
-  margin-bottom: 10px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  margin-bottom: 4px;
   flex-shrink: 0;
 }
 
 .weekly-preview-summary-counts {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--rb-text-primary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.weekly-preview-summary-sep {
+  color: var(--rb-text-muted);
+}
+
+.weekly-preview-summary-added {
+  color: var(--rb-text-secondary);
 }
 
 .weekly-preview-selection-actions {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .weekly-preview-link-btn {
   background: transparent;
-  border: 1px solid var(--rb-border);
-  color: var(--rb-text-secondary);
-  border-radius: var(--rb-radius-sm);
-  padding: 4px 10px;
-  font-size: 12px;
+  border: 1px solid transparent;
+  color: var(--rb-accent);
+  border-radius: 10px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
   cursor: pointer;
-  min-height: 32px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   -webkit-tap-highlight-color: transparent;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .weekly-preview-link-btn:hover:not(:disabled) {
-  color: var(--rb-text-primary);
-  border-color: var(--rb-accent);
+  color: var(--rb-accent-hover);
   background-color: var(--rb-accent-subtle);
 }
 
@@ -5894,25 +5988,28 @@ html.phew-circuit-disconnected .app-content {
 .weekly-preview-link-btn:focus-visible {
   outline: 2px solid var(--rb-focus-ring);
   outline-offset: 2px;
-  color: var(--rb-text-primary);
 }
 
 .weekly-preview-link-btn:disabled {
   opacity: 0.45;
-  cursor: default;
-  border-style: dashed;
+  color: var(--rb-text-muted);
+  cursor: not-allowed;
 }
 
 .weekly-preview-selection-hint {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--rb-text-secondary);
-  margin: 0 0 10px 0;
-  line-height: 1.4;
+  margin: 0 0 6px 0;
+  line-height: 1.35;
 }
 
 .weekly-preview-all-handled {
-  padding: 16px 14px;
-  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 12px;
+  margin-bottom: 10px;
   border-radius: var(--rb-radius-sm);
   background-color: rgba(52, 211, 153, 0.08);
   border: 1px solid rgba(52, 211, 153, 0.25);
@@ -5925,68 +6022,91 @@ html.phew-circuit-disconnected .app-content {
 .weekly-preview-items-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   padding: 0;
-  margin: 0 0 12px 0;
+  margin: 0 0 10px 0;
   list-style: none;
+  background-color: var(--rb-bg-card);
+  border: 1px solid var(--rb-border-subtle);
+  border-radius: var(--rb-radius-md);
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .weekly-preview-already-added-section {
   margin-top: 2px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
 }
 
 .weekly-preview-already-added-list {
-  margin-top: 8px;
+  margin-top: 6px;
   margin-bottom: 0;
 }
 
 .weekly-preview-item-row {
-  border-radius: var(--rb-radius-sm);
-  background-color: var(--rb-bg-card);
-  border: 1px solid var(--rb-border);
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.weekly-preview-item-row + .weekly-preview-item-row {
+  border-top: 1px solid #383940;
+}
+
+:root[data-theme="light"] .weekly-preview-item-row + .weekly-preview-item-row,
+[data-theme="light"] .weekly-preview-item-row + .weekly-preview-item-row,
+.theme-light .weekly-preview-item-row + .weekly-preview-item-row {
+  border-top-color: var(--rb-border-subtle);
 }
 
 .weekly-preview-item-row.is-selected {
-  border-color: var(--rb-select-row-border);
-  background-color: var(--rb-select-row-bg);
-}
-
-.weekly-preview-item-row.is-selected:hover {
-  border-color: var(--rb-accent);
+  background-color: transparent;
 }
 
 .weekly-preview-item-row.is-unselected {
-  opacity: 0.78;
+  background-color: transparent;
 }
 
-.weekly-preview-item-row.is-already-added.is-unselected {
-  opacity: 0.72;
+.weekly-preview-item-row.is-unselected .weekly-preview-item-name {
+  color: var(--rb-text-secondary);
 }
 
 .weekly-preview-item-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  min-height: 48px;
+}
+
+.weekly-preview-item-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .weekly-preview-item-label {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   cursor: pointer;
-  flex: 1;
+  width: 100%;
   min-width: 0;
-  padding: 2px 0;
+  min-height: 44px;
+  padding: 4px 0;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .weekly-preview-checkbox {
   width: 20px;
   height: 20px;
-  margin-top: 2px;
+  margin: 0;
   accent-color: var(--rb-checkbox-accent);
   flex-shrink: 0;
   cursor: pointer;
@@ -6002,30 +6122,23 @@ html.phew-circuit-disconnected .app-content {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.weekly-preview-item-main {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 1px;
 }
 
 .weekly-preview-item-text {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.35;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .weekly-preview-item-qty,
 .weekly-preview-item-unit {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--rb-accent);
 }
 
 .weekly-preview-item-name {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--rb-text-primary);
 }
 
@@ -6130,12 +6243,55 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-shopping-preview-footer {
   margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--rb-border);
+  padding-top: 8px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--rb-border-subtle);
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.weekly-preview-confirm-btn {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.weekly-preview-cancel-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--rb-radius-sm);
+  color: var(--rb-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s ease, background-color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.weekly-preview-cancel-btn:hover:not(:disabled),
+.weekly-preview-cancel-btn:focus-visible {
+  color: var(--rb-text-primary);
+  background-color: var(--rb-bg-surface);
+}
+
+.weekly-preview-cancel-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: 2px;
+}
+
+.weekly-preview-cancel-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 @media (max-width: 640px) {
@@ -6144,8 +6300,9 @@ html.phew-circuit-disconnected .app-content {
   }
 
   .weekly-shopping-preview-dialog {
-    padding: 14px;
-    max-height: 92vh;
+    padding: 12px 14px;
+    max-height: 94vh;
+    max-height: calc(100dvh - 16px);
   }
 
   .weekly-preview-item-details {
@@ -6154,9 +6311,11 @@ html.phew-circuit-disconnected .app-content {
 
   .weekly-shopping-preview-footer {
     flex-direction: column-reverse;
+    gap: 4px;
   }
 
   .weekly-shopping-preview-footer .btn-primary-custom,
+  .weekly-shopping-preview-footer .weekly-preview-cancel-btn,
   .weekly-shopping-preview-footer .btn-secondary-custom {
     width: 100%;
     justify-content: center;
@@ -6171,42 +6330,49 @@ html.phew-circuit-disconnected .app-content {
   overflow-wrap: anywhere;
 }
 
-/* Quantity mode bar & per-row quantity controls (SHOP-IMPORT-1 + SHOP-IMPORT-2) */
+/* Quantity mode bar & per-row quantity controls (SHOP-IMPORT-1 + SHOP-IMPORT-2 + MENU-UX-2) */
 .weekly-preview-qty-mode-bar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  background-color: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--rb-border);
-  border-radius: var(--rb-radius-sm);
+  gap: 4px;
+  padding: 0;
+  margin-bottom: 8px;
+  background: transparent;
+  border: none;
   flex-shrink: 0;
 }
 
+.weekly-preview-qty-mode-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .weekly-preview-qty-mode-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--rb-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .weekly-preview-qty-mode-group {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 4px;
+  padding: 3px;
+  background-color: var(--rb-bg-surface);
+  border: 1px solid var(--rb-border-subtle);
+  border-radius: var(--rb-radius-md);
 }
 
 .weekly-preview-qty-mode-btn {
   background-color: transparent;
-  border: 1px solid var(--rb-border);
-  color: var(--rb-text-secondary);
-  border-radius: var(--rb-radius-sm);
-  padding: 8px 10px;
+  border: 1px solid transparent;
+  color: var(--rb-text-primary);
+  border-radius: calc(var(--rb-radius-md) - 2px);
+  padding: 6px 8px;
   font-size: 13px;
-  font-weight: 600;
-  min-height: 40px;
+  font-weight: 500;
+  min-height: 44px;
   cursor: pointer;
   text-align: center;
   line-height: 1.25;
@@ -6216,15 +6382,14 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-preview-qty-mode-btn:hover:not(:disabled) {
   color: var(--rb-text-primary);
-  border-color: var(--rb-accent-border);
-  background-color: rgba(139, 203, 145, 0.06);
+  background-color: rgba(139, 203, 145, 0.08);
 }
 
 .weekly-preview-qty-mode-btn.is-active {
   background-color: var(--rb-accent-subtle);
   border-color: var(--rb-accent);
   color: var(--rb-text-primary);
-  box-shadow: inset 0 0 0 1px var(--rb-accent-border);
+  font-weight: 600;
 }
 
 .weekly-preview-qty-mode-btn:focus-visible {
@@ -6240,20 +6405,20 @@ html.phew-circuit-disconnected .app-content {
 .weekly-preview-item-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .weekly-preview-qty-icon-btn,
 .weekly-preview-warning-btn {
   background: transparent;
-  border: 1px solid var(--rb-border);
+  border: 1px solid transparent;
   color: var(--rb-text-secondary);
   border-radius: var(--rb-radius-sm);
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -6266,13 +6431,13 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-preview-qty-icon-btn.is-with-qty {
   background-color: var(--rb-accent-subtle);
-  border-color: var(--rb-accent);
+  border-color: var(--rb-accent-border);
   color: var(--rb-accent);
 }
 
 .weekly-preview-qty-icon-btn:hover:not(:disabled) {
   color: var(--rb-text-primary);
-  border-color: var(--rb-accent);
+  border-color: var(--rb-accent-border);
   background-color: var(--rb-accent-subtle);
 }
 
@@ -6288,41 +6453,43 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-qty-icon-btn:disabled {
-  opacity: 0.38;
+  opacity: 0.32;
+  color: var(--rb-text-muted);
+  border-color: transparent;
   cursor: default;
-  border-style: dashed;
 }
 
 .weekly-preview-qty-icon-btn.is-compact {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .weekly-preview-warning-btn {
-  border-color: rgba(252, 165, 165, 0.4);
   color: #fca5a5;
 }
 
 .weekly-preview-warning-btn:hover,
 .weekly-preview-warning-btn.is-open {
   background-color: rgba(252, 165, 165, 0.14);
-  border-color: rgba(252, 165, 165, 0.75);
+  border-color: rgba(252, 165, 165, 0.55);
 }
 
 .weekly-preview-group-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--rb-border);
+  background-color: var(--rb-bg-surface);
+  border: 1px solid var(--rb-border-subtle);
   color: var(--rb-text-secondary);
   border-radius: var(--rb-radius-sm);
-  padding: 2px 8px;
+  padding: 4px 8px;
+  margin-left: 30px;
+  margin-bottom: 4px;
   font-size: 12px;
   font-weight: 500;
-  min-height: 28px;
+  min-height: 32px;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   -webkit-tap-highlight-color: transparent;
@@ -9512,9 +9679,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 
 [data-theme="light"] .weekly-preview-collapse-toggle,
 [data-theme="light"] .weekly-preview-meals-list,
-[data-theme="light"] .weekly-preview-summary-bar,
 [data-theme="light"] .weekly-preview-item-details,
-[data-theme="light"] .weekly-preview-qty-mode-bar,
 [data-theme="light"] .weekly-preview-group-badge,
 [data-theme="light"] .weekly-preview-group-sources,
 [data-theme="light"] .rating-modal-summary,

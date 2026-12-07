@@ -1003,6 +1003,389 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void WeeklyMenuShoppingPreview_RendersCompactHeader_WeekContext_AndExpandableMealsWithActualPortions()
+    {
+        var weekStart = new DateOnly(2026, 12, 7);
+        var previewDto = new Phew.Core.Models.WeeklyMenuShoppingPreview
+        {
+            CalendarWeek = CalendarWeek.FromDate(weekStart),
+            WeeklyMenuId = 10,
+            HasSavedMenu = true,
+            Status = WeeklyMenuStatus.Confirmed,
+            PreviewStamp = "stamp-1",
+            PlannedMeals =
+            [
+                new WeeklyMenuPlannedMealDto(0, "Måndag", weekStart, 1, "Kycklingnudlar", 4, 4, "portioner", false, false),
+                new WeeklyMenuPlannedMealDto(2, "Onsdag", weekStart.AddDays(2), 2, "Långkokt högrevsgryta med rödvin och timjan", 4, 6, "portioner", true, false)
+            ],
+            Items =
+            [
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "k1",
+                    Item = new ShoppingListItem { Name = "broccoli", Quantity = 250, Unit = "g" },
+                    IsAlreadyAdded = false,
+                    IsSelectedByDefault = true,
+                    SourceDaysSummary = "Måndag",
+                    SourceContributions = []
+                }
+            ]
+        };
+
+        _httpHandler.MapGet("/api/v1/shopping-list/weekly-menu-preview", () => previewDto);
+
+        var cut = RenderComponent<Phew.Client.Components.WeeklyMenu.WeeklyMenuShoppingPreview>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.InitialWeekDate, weekStart)
+            .Add(x => x.ReferenceToday, weekStart));
+
+        cut.WaitForAssertion(() =>
+        {
+            var title = cut.Find("#weekly-shopping-preview-title").TextContent.Trim();
+            title.Should().Be("Inköpsförslag");
+            cut.Find(".weekly-shopping-preview-subtitle").TextContent.Should().Contain("Vecka 50, 2026");
+            cut.Find(".weekly-shopping-preview-subtitle").TextContent.Should().Contain("7–13 december");
+            cut.Find(".weekly-status-indicator.is-confirmed").TextContent.Should().Contain("Spikad");
+
+            var mealsToggle = cut.Find(".weekly-preview-meals-toggle");
+            mealsToggle.GetAttribute("aria-expanded").Should().Be("false");
+            mealsToggle.TextContent.Should().Contain("2 planerade middagar");
+            cut.FindAll("#weekly-preview-meals-panel").Should().BeEmpty();
+        });
+
+        cut.Find(".weekly-preview-meals-toggle").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-preview-meals-toggle").GetAttribute("aria-expanded").Should().Be("true");
+            var panel = cut.Find("#weekly-preview-meals-panel");
+            panel.TextContent.Should().Contain("Måndag");
+            panel.TextContent.Should().Contain("Kycklingnudlar");
+            panel.TextContent.Should().Contain("4 portioner");
+            panel.TextContent.Should().Contain("Onsdag");
+            panel.TextContent.Should().Contain("Långkokt högrevsgryta med rödvin och timjan");
+            panel.TextContent.Should().Contain("6 portioner");
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuShoppingPreview_SupportsQuantityModeSwitching_RowOverrides_NoQuantityItems_AndNonNestedButtons()
+    {
+        var weekStart = new DateOnly(2026, 12, 7);
+        var previewDto = new Phew.Core.Models.WeeklyMenuShoppingPreview
+        {
+            CalendarWeek = CalendarWeek.FromDate(weekStart),
+            WeeklyMenuId = 11,
+            HasSavedMenu = true,
+            Status = WeeklyMenuStatus.Confirmed,
+            PreviewStamp = "stamp-2",
+            PlannedMeals =
+            [
+                new WeeklyMenuPlannedMealDto(0, "Måndag", weekStart, 1, "Pasta", 4, 4, "portioner", false, false)
+            ],
+            Items =
+            [
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "onion-1",
+                    Item = new ShoppingListItem { Name = "gul lök", Quantity = 1, Unit = "st" },
+                    IsAlreadyAdded = false,
+                    IsSelectedByDefault = true,
+                    SourceDaysSummary = "Måndag",
+                    SourceContributions = []
+                },
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "onion-2",
+                    Item = new ShoppingListItem { Name = "gul lök", Quantity = 2, Unit = "st" },
+                    IsAlreadyAdded = false,
+                    IsSelectedByDefault = true,
+                    SourceDaysSummary = "Tisdag",
+                    SourceContributions = []
+                },
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "salt-1",
+                    Item = new ShoppingListItem { Name = "Salt och svartpeppar", Quantity = null, Unit = null },
+                    IsAlreadyAdded = false,
+                    IsSelectedByDefault = true,
+                    SourceDaysSummary = "Måndag",
+                    SourceContributions = []
+                }
+            ]
+        };
+
+        _httpHandler.MapGet("/api/v1/shopping-list/weekly-menu-preview", () => previewDto);
+
+        var cut = RenderComponent<Phew.Client.Components.WeeklyMenu.WeeklyMenuShoppingPreview>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.InitialWeekDate, weekStart)
+            .Add(x => x.ReferenceToday, weekStart));
+
+        cut.WaitForAssertion(() =>
+        {
+            // QuantityFree groups the two gul lök items into 1 row + 1 salt row = 2 rows
+            cut.FindAll(".weekly-preview-item-row").Count.Should().Be(2);
+            cut.Find(".weekly-preview-confirm-btn").TextContent.Should().Contain("Lägg till i inköpslistan (2)");
+            cut.Find(".weekly-preview-selection-hint").TextContent.Should().Contain("Avmarkera det ni redan har hemma. Tryck på vågen för att inkludera eller ta bort mängden.");
+
+            // Group badge button must NOT be nested inside <label>
+            cut.FindAll("label button").Should().BeEmpty();
+            cut.Find(".weekly-preview-group-badge").TextContent.Should().Contain("2 förekomster");
+
+            // Salt without quantity has disabled quantity toggle
+            var saltRow = cut.Find("[data-ingredient-name='Salt och svartpeppar']");
+            saltRow.QuerySelector(".weekly-preview-qty-icon-btn")!.HasAttribute("disabled").Should().BeTrue();
+        });
+
+        // Switch to Med mängder -> 3 separate rows
+        cut.Find(".weekly-preview-qty-mode-with").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".weekly-preview-item-row").Count.Should().Be(3);
+            cut.Find(".weekly-preview-confirm-btn").TextContent.Should().Contain("Lägg till i inköpslistan (3)");
+            cut.Find("[data-preview-key='onion-1'] .weekly-preview-qty-icon-btn")
+                .GetAttribute("aria-pressed").Should().Be("true");
+        });
+
+        // Per-item quantity override on onion-1
+        cut.Find("[data-preview-key='onion-1'] .weekly-preview-qty-icon-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var onion1 = cut.Find("[data-preview-key='onion-1']");
+            onion1.GetAttribute("data-include-quantity").Should().Be("false");
+            onion1.QuerySelector(".weekly-preview-qty-icon-btn")!.GetAttribute("aria-pressed").Should().Be("false");
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuShoppingPreview_HandlesAlreadyAdded_BulkSelection_Import_AndCancel()
+    {
+        var weekStart = new DateOnly(2026, 12, 7);
+        var previewDto = new Phew.Core.Models.WeeklyMenuShoppingPreview
+        {
+            CalendarWeek = CalendarWeek.FromDate(weekStart),
+            WeeklyMenuId = 12,
+            HasSavedMenu = true,
+            Status = WeeklyMenuStatus.Confirmed,
+            PreviewStamp = "stamp-3",
+            PlannedMeals =
+            [
+                new WeeklyMenuPlannedMealDto(0, "Måndag", weekStart, 1, "Pasta", 4, 4, "portioner", false, false)
+            ],
+            Items =
+            [
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "new-1",
+                    Item = new ShoppingListItem { Name = "broccoli", Quantity = 250, Unit = "g" },
+                    IsAlreadyAdded = false,
+                    IsSelectedByDefault = true,
+                    SourceDaysSummary = "Måndag",
+                    SourceContributions = []
+                },
+                new WeeklyMenuPreviewItemDto
+                {
+                    PreviewItemKey = "old-1",
+                    Item = new ShoppingListItem { Name = "mjölk", Quantity = 1, Unit = "l" },
+                    IsAlreadyAdded = true,
+                    IsSelectedByDefault = false,
+                    SourceDaysSummary = "Måndag",
+                    SourceContributions = []
+                }
+            ]
+        };
+
+        _httpHandler.MapGet("/api/v1/shopping-list/weekly-menu-preview", () => previewDto);
+        ConfirmWeeklyMenuShoppingRequest? postedRequest = null;
+        _httpHandler.MapPost("/api/v1/shopping-list/weekly-menu-import", async req =>
+        {
+            postedRequest = await req.Content!.ReadFromJsonAsync<ConfirmWeeklyMenuShoppingRequest>();
+            var result = new WeeklyMenuShoppingConfirmResult(
+                WeeklyMenuConfirmStatus.Success,
+                1,
+                1,
+                0,
+                previewDto,
+                null);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(result)
+            };
+        });
+
+        WeeklyMenuShoppingConfirmResult? confirmedResult = null;
+        bool cancelled = false;
+        var cut = RenderComponent<Phew.Client.Components.WeeklyMenu.WeeklyMenuShoppingPreview>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.InitialWeekDate, weekStart)
+            .Add(x => x.ReferenceToday, weekStart)
+            .Add(x => x.OnConfirmed, r => confirmedResult = r)
+            .Add(x => x.OnCancel, () => cancelled = true));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-preview-summary-counts").TextContent.Should().Contain("1 vara att lägga till");
+            cut.Find(".weekly-preview-summary-counts").TextContent.Should().Contain("1 redan tillagda");
+            var selectNewBtn = cut.Find(".weekly-preview-select-new-btn");
+            selectNewBtn.TextContent.Trim().Should().Be("Markera endast nya");
+            selectNewBtn.HasAttribute("disabled").Should().BeTrue();
+            cut.Find(".weekly-preview-deselect-all-btn").TextContent.Trim().Should().Be("Avmarkera alla");
+            cut.Find(".weekly-preview-deselect-all-btn").HasAttribute("disabled").Should().BeFalse();
+            cut.Find(".weekly-preview-already-added-toggle").TextContent.Should().Contain("Visa redan tillagda varor (1)");
+        });
+
+        // Expand already-added items and check "Redan tillagd" label + selection
+        cut.Find(".weekly-preview-already-added-toggle").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var alreadyList = cut.Find("#weekly-preview-already-added-panel");
+            alreadyList.TextContent.Should().Contain("Mjölk");
+            alreadyList.TextContent.Should().Contain("Redan tillagd");
+        });
+
+        // Deselect all -> confirm button & deselect-all disabled, select-only-new enabled, count is 0
+        cut.Find(".weekly-preview-deselect-all-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-preview-confirm-btn").TextContent.Should().Contain("Lägg till i inköpslistan (0)");
+            cut.Find(".weekly-preview-confirm-btn").HasAttribute("disabled").Should().BeTrue();
+            cut.Find(".weekly-preview-deselect-all-btn").HasAttribute("disabled").Should().BeTrue();
+            cut.Find(".weekly-preview-select-new-btn").HasAttribute("disabled").Should().BeFalse();
+        });
+
+        // Select only new -> count is 1
+        cut.Find(".weekly-preview-select-new-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-preview-confirm-btn").TextContent.Should().Contain("Lägg till i inköpslistan (1)");
+            cut.Find(".weekly-preview-confirm-btn").HasAttribute("disabled").Should().BeFalse();
+        });
+
+        // Confirm import
+        cut.Find(".weekly-preview-confirm-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            postedRequest.Should().NotBeNull();
+            postedRequest!.SelectedPreviewItemKeys.Should().BeEquivalentTo(["new-1"]);
+            postedRequest.QuantityFreePreviewItemKeys.Should().BeEquivalentTo(["new-1"]);
+            confirmedResult.Should().NotBeNull();
+        });
+
+        // Cancel
+        cut.Find(".weekly-preview-cancel-btn").Click();
+        cancelled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void WeeklyMenuShoppingPreview_HandlesEmptyAndErrorStatesProportionately()
+    {
+        var weekStart = new DateOnly(2026, 12, 7);
+        _httpHandler.MapGet("/api/v1/shopping-list/weekly-menu-preview", () => new Phew.Core.Models.WeeklyMenuShoppingPreview
+        {
+            CalendarWeek = CalendarWeek.FromDate(weekStart),
+            WeeklyMenuId = null,
+            HasSavedMenu = false,
+            Status = WeeklyMenuStatus.Draft,
+            PreviewStamp = "",
+            PlannedMeals = [],
+            Items = []
+        });
+
+        var cut = RenderComponent<Phew.Client.Components.WeeklyMenu.WeeklyMenuShoppingPreview>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.InitialWeekDate, weekStart)
+            .Add(x => x.ReferenceToday, weekStart));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".weekly-preview-empty-title").TextContent.Should().Contain("Ingen sparad veckomeny");
+            cut.Find(".weekly-preview-confirm-btn").HasAttribute("disabled").Should().BeTrue();
+        });
+    }
+
+    [Fact]
+    public void RecipeShoppingPreviewModal_SharedComponentsWorkWithoutRegressions()
+    {
+        var recipePreview = new RecipeShoppingPreview
+        {
+            RecipeId = 1,
+            RecipeTitle = "Pannkakor",
+            BaseServings = 4,
+            TargetServings = 4,
+            ServingsUnit = "port",
+            PreviewStamp = "r-stamp-1",
+            Items =
+            [
+                new RecipePreviewItemDto
+                {
+                    PreviewItemKey = "milk-1",
+                    Item = new ShoppingListItem { Name = "mjölk", Quantity = 6, Unit = "dl" },
+                    IsSelectedByDefault = true
+                },
+                new RecipePreviewItemDto
+                {
+                    PreviewItemKey = "salt-1",
+                    Item = new ShoppingListItem { Name = "salt", Quantity = 1, Unit = "tsk" },
+                    IsSelectedByDefault = true
+                }
+            ]
+        };
+
+        _httpHandler.MapGet("/api/v1/shopping-list/recipe-preview/1", () => recipePreview);
+        ConfirmRecipeShoppingRequest? postedRequest = null;
+        _httpHandler.MapPost("/api/v1/shopping-list/recipe-import", async req =>
+        {
+            postedRequest = await req.Content!.ReadFromJsonAsync<ConfirmRecipeShoppingRequest>();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new RecipeShoppingConfirmResult(RecipeShoppingConfirmStatus.Success, 2, recipePreview))
+            };
+        });
+
+        RecipeShoppingConfirmResult? confirmed = null;
+        bool cancelled = false;
+        var cut = RenderComponent<Phew.Client.Components.Recipes.RecipeShoppingPreviewModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 1)
+            .Add(x => x.Servings, 4)
+            .Add(x => x.OnConfirmed, r => confirmed = r)
+            .Add(x => x.OnCancel, () => cancelled = true));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".weekly-preview-item-row").Count.Should().Be(2);
+            cut.Find(".weekly-preview-qty-mode-free").TextContent.Trim().Should().Be("Utan mängder");
+            cut.Find(".weekly-preview-qty-mode-with").TextContent.Trim().Should().Be("Med mängder");
+            cut.Find(".weekly-preview-confirm-btn").TextContent.Should().Contain("Lägg till i inköpslistan (2)");
+        });
+
+        // Switch to WithQuantity and toggle salt back to quantity-free
+        cut.Find(".weekly-preview-qty-mode-with").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-preview-key='milk-1']").GetAttribute("data-include-quantity").Should().Be("true");
+            cut.Find("[data-preview-key='salt-1']").GetAttribute("data-include-quantity").Should().Be("true");
+        });
+        cut.Find("[data-preview-key='salt-1'] .weekly-preview-qty-icon-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-preview-key='salt-1']").GetAttribute("data-include-quantity").Should().Be("false");
+        });
+
+        cut.Find(".weekly-preview-confirm-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            postedRequest.Should().NotBeNull();
+            postedRequest!.SelectedPreviewItemKeys.Should().BeEquivalentTo(["milk-1", "salt-1"]);
+            postedRequest.QuantityFreePreviewItemKeys.Should().BeEquivalentTo(["salt-1"]);
+            confirmed.Should().NotBeNull();
+        });
+
+        cut.Find(".weekly-preview-cancel-btn").Click();
+        cancelled.Should().BeTrue();
+    }
+
+    [Fact]
     public void ContextualFeedback_SupportsAllSeverities_WithoutRegressions()
     {
         var state = new Phew.Client.Components.Common.FeedbackState();
