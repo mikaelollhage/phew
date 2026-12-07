@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject RecipeAndHomeClient RecipeClient
 @inject CalendarAndMenuClient CalendarClient
+@inject AdminClient AdminClient
 @inject LocalDateSyncService LocalDateSyncService
 @inject RealtimeEventService RealtimeEvents
 
@@ -11,7 +12,7 @@
     <div class="home-page-intro">
         <h1 class="visually-hidden">Hem</h1>
         <p class="home-date-intro">@GetFormattedDateHeading()</p>
-        <p class="home-week-intro">Vecka @GetCurrentIsoWeek()</p>
+        <span class="home-week-intro">Vecka @GetCurrentIsoWeek()</span>
     </div>
 
     <QuickNavigationSection />
@@ -23,7 +24,7 @@
                 <FluentProgressRing />
             </div>
         }
-        else if (hasMealLoadError)
+        else if (hasMealLoadError || todayMeal == null)
         {
             <section class="home-dinner-section" aria-label="Dagens middag" role="status">
                 <div class="home-section-header">
@@ -52,49 +53,48 @@
                 </div>
             </section>
         }
-        else if (todayMeal != null)
+        else if (todayMeal.HasRecipe)
         {
-            @if (todayMeal.HasRecipe)
-            {
-                <TodaysDinnerCard Meal="todayMeal"
-                                  ShowDiscreetLink="false"
-                                  SummaryOverride="todayRatingSummary"
-                                  OnRateRecipe="OpenRatingModal" />
-            }
-            else
-            {
-                <section class="home-dinner-section" aria-label="Dagens middag" role="status">
-                    <div class="home-section-header">
-                        <h2 class="home-section-heading">Dagens middag</h2>
-                    </div>
-                    <div class="home-empty-card">
-                        <div class="home-empty-state">
-                            <div class="home-empty-heading-row">
-                                <span class="home-empty-icon" aria-hidden="true">
-                                    <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
-                                </span>
-                                <h3 class="home-empty-title">Ingen middag planerad för idag</h3>
-                            </div>
-                            <p class="home-empty-desc">
-                                Välj en rätt i veckomenyn eller hitta inspiration bland dina recept.
-                            </p>
-                            <div class="home-empty-actions">
-                                <a href="/weekly-menu" class="btn-primary-custom" id="home-empty-choose-menu-btn">
-                                    Välj rätt i veckomenyn
-                                </a>
-                                <a href="/recipes" class="btn-secondary-custom" id="home-empty-browse-recipes-btn">
-                                    Bläddra bland recept
-                                </a>
-                            </div>
+            <TodaysDinnerCard Meal="todayMeal"
+                              ShowDiscreetLink="false"
+                              SummaryOverride="todayRatingSummary"
+                              OnRateRecipe="OpenRatingModal" />
+        }
+        else
+        {
+            <section class="home-dinner-section" aria-label="Dagens middag" role="status">
+                <div class="home-section-header">
+                    <h2 class="home-section-heading">Dagens middag</h2>
+                </div>
+                <div class="home-empty-card">
+                    <div class="home-empty-state">
+                        <div class="home-empty-heading-row">
+                            <span class="home-empty-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <h3 class="home-empty-title">Ingen middag planerad</h3>
+                        </div>
+                        <p class="home-empty-desc">
+                            Vad är ni sugna på idag?
+                        </p>
+                        <div class="home-empty-actions">
+                            <a href="/weekly-menu" class="btn-primary-custom" id="home-empty-choose-menu-btn">
+                                Välj rätt i veckomenyn
+                            </a>
+                            <a href="/recipes" class="btn-secondary-custom" id="home-empty-browse-recipes-btn">
+                                Bläddra bland recept
+                            </a>
                         </div>
                     </div>
-                </section>
-            }
+                </div>
+            </section>
         }
 
         <HomeCalendarSummarySection Today="currentLocalToday"
                                     Occurrences="calendarOccurrences"
-                                    IsLoading="isCalendarLoading" />
+                                    FamilyMembers="familyMembers"
+                                    IsLoading="isCalendarLoading"
+                                    HasValidData="hasValidCalendarData" />
     </div>
 </div>
 
@@ -111,10 +111,12 @@
 @code {
     private TodaysMealDto? todayMeal;
     private IReadOnlyList<CalendarOccurrenceDto> calendarOccurrences = [];
+    private IReadOnlyList<FamilyMemberSummaryDto> familyMembers = [];
     private DateOnly currentLocalToday;
     private bool isLoading = true;
     private bool hasMealLoadError;
     private bool isCalendarLoading;
+    private bool hasValidCalendarData;
     private bool _isDisposed;
     private RecipeListItemDto? ratingTargetRecipe;
     private bool showRatingModal;
@@ -126,41 +128,82 @@
         LocalDateSyncService.OnDateChanged += HandleLocalDateChanged;
         RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
 
-        await LoadDataAsync();
+        await LoadDataAsync(showLoadingIndicator: true);
     }
 
-    private async Task LoadDataAsync()
+    private async Task LoadDataAsync(bool showLoadingIndicator)
     {
-        isLoading = true;
-        isCalendarLoading = true;
+        if (showLoadingIndicator)
+        {
+            isLoading = true;
+            isCalendarLoading = true;
+        }
         hasMealLoadError = false;
+
         try
         {
-            var (dashboard, _) = await RecipeClient.GetHomeDashboardAsync(currentLocalToday);
             var week = CalendarWeek.FromDate(currentLocalToday);
-            var pendingCalendar = await CalendarClient.GetPendingOccurrencesInRangeAsync(week.WeekStartDate, week.WeekEndDate);
+            var dashboardTask = RecipeClient.GetHomeDashboardAsync(currentLocalToday);
+            var membersTask = LoadFamilyMembersSafeAsync();
+            await Task.WhenAll(dashboardTask, membersTask);
+
+            var (dashboard, dashboardFromCache) = await dashboardTask;
+            var loadedMembers = await membersTask;
+
+            IReadOnlyList<CalendarOccurrenceDto> baseOccurrences = [];
+            var calendarDataValid = false;
+
             if (dashboard != null)
             {
                 todayMeal = dashboard.TodayMeal;
                 todayRatingSummary = todayMeal?.Recipe?.RatingSummary;
-                if (pendingCalendar.Count > 0)
+
+                var sameWeekAsToday = CalendarWeek.FromDate(dashboard.Today).WeekStartDate == week.WeekStartDate;
+                if (!dashboardFromCache || sameWeekAsToday)
                 {
-                    var merged = new List<CalendarOccurrenceDto>(dashboard.WeekOccurrences.Count + pendingCalendar.Count);
-                    merged.AddRange(dashboard.WeekOccurrences);
-                    merged.AddRange(pendingCalendar);
-                    calendarOccurrences = merged;
-                }
-                else
-                {
-                    calendarOccurrences = dashboard.WeekOccurrences;
+                    baseOccurrences = dashboard.WeekOccurrences;
+                    calendarDataValid = true;
                 }
             }
             else
             {
                 todayMeal = null;
                 todayRatingSummary = null;
-                calendarOccurrences = pendingCalendar;
                 hasMealLoadError = true;
+            }
+
+            if (!calendarDataValid)
+            {
+                var cachedWeek = await CalendarClient.GetCachedCalendarWeekAsync(week.WeekStartDate);
+                if (cachedWeek != null)
+                {
+                    baseOccurrences = cachedWeek.Occurrences;
+                    if (loadedMembers.Count == 0 && cachedWeek.FamilyMembers.Count > 0)
+                    {
+                        loadedMembers = cachedWeek.FamilyMembers;
+                    }
+                    calendarDataValid = true;
+                }
+            }
+
+            var pendingCalendar = await CalendarClient.GetPendingOccurrencesInRangeAsync(
+                week.WeekStartDate,
+                week.WeekEndDate,
+                loadedMembers);
+
+            familyMembers = loadedMembers;
+            hasValidCalendarData = calendarDataValid;
+
+            if (pendingCalendar.Count > 0)
+            {
+                var merged = new List<CalendarOccurrenceDto>(baseOccurrences.Count + pendingCalendar.Count);
+                merged.AddRange(baseOccurrences);
+                merged.AddRange(pendingCalendar);
+                calendarOccurrences = merged;
+            }
+            else
+            {
+                calendarOccurrences = baseOccurrences;
             }
         }
         catch
@@ -169,11 +212,25 @@
             todayRatingSummary = null;
             calendarOccurrences = [];
             hasMealLoadError = true;
+            hasValidCalendarData = false;
         }
         finally
         {
             isLoading = false;
             isCalendarLoading = false;
+        }
+    }
+
+    private async Task<IReadOnlyList<FamilyMemberSummaryDto>> LoadFamilyMembersSafeAsync()
+    {
+        try
+        {
+            var (members, _) = await AdminClient.GetFamilyMembersWithCacheAsync(includeInactive: true);
+            return members ?? [];
+        }
+        catch
+        {
+            return [];
         }
     }
 
@@ -191,7 +248,7 @@
         {
             if (_isDisposed || newDate == currentLocalToday) return;
             currentLocalToday = newDate;
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingIndicator: true);
             StateHasChanged();
         });
     }
@@ -203,7 +260,7 @@
         _ = InvokeAsync(async () =>
         {
             if (_isDisposed) return;
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingIndicator: false);
             StateHasChanged();
         });
     }

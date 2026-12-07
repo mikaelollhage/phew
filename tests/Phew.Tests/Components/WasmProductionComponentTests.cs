@@ -187,13 +187,482 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public void HomePage_RendersTodaysDinner_AndQuickNavigation()
+    public void HomePage_RendersApprovedSectionOrder_QuickNav_OptionBDinner_AndTodaysActivities()
     {
+        var today = Services.GetRequiredService<LocalDateSyncService>().CurrentDate;
+        _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
+        {
+            Today = today,
+            TodayMeal = new TodaysMealDto
+            {
+                Date = today,
+                HasSavedMenu = true,
+                MenuStatus = WeeklyMenuStatus.Confirmed,
+                Servings = 4,
+                Recipe = new RecipeListItemDto
+                {
+                    Id = 10,
+                    Title = "Korvstroganoffgratäng med ris – krämig vardagsklassiker i en form",
+                    ImagePath = "images/recipes/korv.webp",
+                    TotalTimeMinutes = 45,
+                    Servings = 4,
+                    ServingsUnit = "portioner",
+                    RatingSummary = new RecipeRatingSummary(1.0, 4)
+                }
+            },
+            WeekOccurrences =
+            [
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 50,
+                    Title = "Julfest Stanstad",
+                    Date = today,
+                    OriginalDate = today,
+                    StartTime = new TimeOnly(18, 0),
+                    ParticipantMemberIds = [1, 2],
+                    FamilyMembers = ["Anna", "Erik"],
+                    ReminderMinutesBefore = 30
+                }
+            ]
+        });
+
         var cut = RenderComponent<HomePage>();
         cut.WaitForAssertion(() =>
         {
-            cut.Markup.Should().Contain("Korvstroganoff");
-            cut.Markup.Should().Contain("Dina vanligaste sidor");
+            cut.Markup.Should().Contain("Korvstroganoffgratäng med ris – krämig vardagsklassiker i en form");
+            cut.Markup.Should().Contain("Dina snabbval");
+            cut.Markup.Should().Contain("Dagens middag");
+            cut.Markup.Should().Contain("Spikad meny");
+            cut.Markup.Should().Contain("Dagens aktiviteter");
+            cut.Markup.Should().Contain("Julfest Stanstad");
+        });
+
+        // 1. Exact Home section order: intro -> quick nav -> dinner -> activities
+        var markup = cut.Markup;
+        var introIdx = markup.IndexOf("home-page-intro", StringComparison.Ordinal);
+        var quickNavIdx = markup.IndexOf("home-quick-nav-section", StringComparison.Ordinal);
+        var dinnerIdx = markup.IndexOf("home-dinner-section", StringComparison.Ordinal);
+        var calendarIdx = markup.IndexOf("home-calendar-section", StringComparison.Ordinal);
+        introIdx.Should().BeGreaterThanOrEqualTo(0);
+        quickNavIdx.Should().BeGreaterThan(introIdx);
+        dinnerIdx.Should().BeGreaterThan(quickNavIdx);
+        calendarIdx.Should().BeGreaterThan(dinnerIdx);
+
+        // Date and week heading on compact intro row
+        cut.Find(".home-date-intro").TextContent.Should().Be(CalendarDisplayHelper.FormatDayHeadingSentenceCase(today));
+        cut.Find(".home-week-intro").TextContent.Should().Be($"Vecka {CalendarWeek.FromDate(today).IsoWeek}");
+
+        // Quick nav shortcuts + accessible info disclosure
+        cut.FindAll(".home-quick-nav-item").Should().HaveCount(4);
+        var infoBtn = cut.Find("#home-quick-nav-info-btn");
+        infoBtn.GetAttribute("aria-expanded").Should().Be("false");
+        cut.FindAll("#home-quick-nav-info-panel").Should().BeEmpty();
+        infoBtn.Click();
+        cut.Find("#home-quick-nav-info-btn").GetAttribute("aria-expanded").Should().Be("true");
+        cut.Find("#home-quick-nav-info-panel").TextContent.Should().Contain("sparas endast i din webbläsare");
+        cut.Find(".home-quick-nav-info-close").Click();
+        cut.FindAll("#home-quick-nav-info-panel").Should().BeEmpty();
+
+        // Dinner status contextual link, metadata, rating interaction, and action links
+        var confirmedStatusLink = cut.Find("a.home-dinner-status.is-confirmed");
+        confirmedStatusLink.ClassList.Should().Contain("home-text-link");
+        confirmedStatusLink.GetAttribute("href").Should().Be("/weekly-menu");
+        confirmedStatusLink.GetAttribute("aria-label").Should().Contain("veckomenyn");
+        confirmedStatusLink.TextContent.Should().Contain("Spikad meny");
+        confirmedStatusLink.QuerySelectorAll("svg").Should().HaveCount(2);
+
+        cut.Find(".todays-dinner-meta").TextContent.Should().Contain("45 min");
+        cut.Find(".todays-dinner-meta").TextContent.Should().Contain("4 portioner");
+        cut.Find(".todays-dinner-rating-badge").TextContent.Should().Contain("1,0");
+        cut.Find(".todays-dinner-rating-badge").TextContent.Should().Contain("4 röster");
+        cut.Find(".todays-dinner-cook-btn").GetAttribute("href").Should().Be("/recipes/10/cook?portioner=4");
+        cut.Find(".todays-dinner-view-btn").GetAttribute("href").Should().Be("/recipes/10");
+
+        var ratingBtn = cut.Find(".todays-dinner-rating-badge");
+        ratingBtn.TagName.Should().Be("BUTTON");
+        ratingBtn.GetAttribute("aria-label").Should().Contain("Klicka för att betygsätta");
+
+        RecipeListItemDto? ratedRecipe = null;
+        var cardCut = RenderComponent<Phew.Client.Components.WeeklyMenu.TodaysDinnerCard>(p => p
+            .Add(x => x.Meal, new TodaysMealDto
+            {
+                Date = today,
+                HasSavedMenu = true,
+                MenuStatus = WeeklyMenuStatus.Confirmed,
+                Servings = 4,
+                Recipe = new RecipeListItemDto
+                {
+                    Id = 10,
+                    Title = "Korvstroganoffgratäng med ris – krämig vardagsklassiker i en form",
+                    TotalTimeMinutes = 45,
+                    Servings = 4,
+                    ServingsUnit = "portioner",
+                    RatingSummary = new RecipeRatingSummary(1.0, 4)
+                }
+            })
+            .Add(x => x.OnRateRecipe, r => ratedRecipe = r));
+        cardCut.Find(".todays-dinner-rating-badge").Click();
+        ratedRecipe.Should().NotBeNull();
+        ratedRecipe!.Id.Should().Be(10);
+
+        // Resten av veckan, duplicated week number, and Idag · N aktiviteter header removed
+        markup.Should().NotContain("Resten av veckan");
+        markup.Should().NotContain("home-calendar-week-label");
+        markup.Should().NotContain("home-calendar-day-header");
+        cut.Find(".home-calendar-open-link").GetAttribute("href").Should().Be("/calendar");
+    }
+
+    [Fact]
+    public void HomePage_HandlesDraftDinnerWithoutImage_AndEmptyDinnerState()
+    {
+        var today = Services.GetRequiredService<LocalDateSyncService>().CurrentDate;
+        _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
+        {
+            Today = today,
+            TodayMeal = new TodaysMealDto
+            {
+                Date = today,
+                HasSavedMenu = true,
+                MenuStatus = WeeklyMenuStatus.Draft,
+                Servings = 2,
+                Recipe = new RecipeListItemDto
+                {
+                    Id = 11,
+                    Title = "Linsgryta utan bild",
+                    ImagePath = null,
+                    TotalTimeMinutes = 25,
+                    Servings = 2,
+                    ServingsUnit = "port"
+                }
+            },
+            WeekOccurrences = []
+        });
+
+        var draftCut = RenderComponent<HomePage>();
+        draftCut.WaitForAssertion(() =>
+        {
+            var draftStatusLink = draftCut.Find("a.home-dinner-status.is-draft");
+            draftStatusLink.ClassList.Should().Contain("home-text-link");
+            draftStatusLink.GetAttribute("href").Should().Be("/weekly-menu");
+            draftStatusLink.GetAttribute("aria-label").Should().Contain("veckomenyn");
+            draftStatusLink.TextContent.Should().Contain("Preliminär meny");
+            draftStatusLink.QuerySelectorAll("svg").Should().HaveCount(2);
+            draftCut.Find(".todays-dinner-card").ClassList.Should().Contain("no-image");
+            draftCut.FindAll(".todays-dinner-image").Should().BeEmpty();
+        });
+
+        // Empty dinner state
+        _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
+        {
+            Today = today,
+            TodayMeal = new TodaysMealDto
+            {
+                Date = today,
+                HasSavedMenu = false,
+                Recipe = null
+            },
+            WeekOccurrences = []
+        });
+
+        var emptyCut = RenderComponent<HomePage>();
+        emptyCut.WaitForAssertion(() =>
+        {
+            emptyCut.Find(".home-empty-title").TextContent.Trim().Should().Be("Ingen middag planerad");
+            emptyCut.Find(".home-empty-desc").TextContent.Trim().Should().Be("Vad är ni sugna på idag?");
+            emptyCut.Find("#home-empty-choose-menu-btn").GetAttribute("href").Should().Be("/weekly-menu");
+            emptyCut.Find("#home-empty-browse-recipes-btn").GetAttribute("href").Should().Be("/recipes");
+            // Empty dinner does NOT use calm-day illustration
+            emptyCut.FindAll(".home-empty-card .home-calendar-calm-illustration").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public void HomePage_Activities_RendersColorRails_ExpandedInlineLabels_FiltersFutureDays_AndIgnoresCalendarFilter()
+    {
+        var today = Services.GetRequiredService<LocalDateSyncService>().CurrentDate;
+        var tomorrow = today.AddDays(1);
+
+        // Even if Calendar's personal member filter is stored, Home shows all family activities
+        JSInterop.Setup<string?>("localStorage.getItem", "phew.calendarMemberFilter")
+            .SetResult("""{"isAllMode":false,"selectedMemberIds":[1],"showShared":false}""");
+
+        _httpHandler.MapGet("/api/v1/family-members", () => new List<FamilyMemberSummaryDto>
+        {
+            new() { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+            new() { Id = 2, Name = "Mamma", ColorKey = "rose", IsActive = true, SortOrder = 2 },
+            new() { Id = 3, Name = "Ebba", ColorKey = "ochre", IsActive = true, SortOrder = 3 },
+            new() { Id = 4, Name = "Saga", ColorKey = "lavender", IsActive = true, SortOrder = 4 }
+        });
+
+        _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
+        {
+            Today = today,
+            TodayMeal = new TodaysMealDto { Date = today, HasSavedMenu = false },
+            WeekOccurrences =
+            [
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 201,
+                    Title = "Ebba gitarr",
+                    Date = today,
+                    OriginalDate = today,
+                    StartTime = new TimeOnly(16, 0),
+                    ParticipantMemberIds = [3],
+                    FamilyMembers = ["Ebba"]
+                },
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 202,
+                    Title = "Julfest Stanstad",
+                    Date = today,
+                    OriginalDate = today,
+                    StartTime = new TimeOnly(18, 0),
+                    Location = "Stanstadskolan",
+                    Notes = "Ta med fika",
+                    ParticipantMemberIds = [2, 3, 4],
+                    FamilyMembers = ["Mamma", "Ebba", "Saga"],
+                    ReminderMinutesBefore = 30
+                },
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 203,
+                    Title = "Storstädning",
+                    Date = today,
+                    OriginalDate = today,
+                    IsAllDay = true
+                },
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 204,
+                    Title = "Morgondagens utflykt",
+                    Date = tomorrow,
+                    OriginalDate = tomorrow,
+                    IsAllDay = true
+                }
+            ]
+        });
+
+        var cut = RenderComponent<HomePage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Ebba gitarr");
+            cut.Markup.Should().Contain("Julfest Stanstad");
+            cut.Markup.Should().Contain("Storstädning");
+        });
+
+        // Future-day events are NOT rendered on Home
+        cut.Markup.Should().NotContain("Morgondagens utflykt");
+
+        // Color rails match single, multi, and shared segments
+        var singleSegments = cut.Find("[data-event-id='201']").QuerySelectorAll(".calendar-event-color-segment");
+        singleSegments.Should().HaveCount(1);
+        singleSegments[0].GetAttribute("data-color-key").Should().Be("ochre");
+
+        var multiSegments = cut.Find("[data-event-id='202']").QuerySelectorAll(".calendar-event-color-segment");
+        multiSegments.Select(s => s.GetAttribute("data-color-key")).Should().Equal("rose", "ochre", "lavender");
+
+        cut.Find("[data-event-id='203']").QuerySelectorAll(".calendar-event-color-segment.is-shared").Should().HaveCount(1);
+
+        // Expand Julfest Stanstad inline and verify details + lightweight Calendar link without edit/delete controls
+        var multiCard = cut.Find("[data-event-id='202']");
+        multiCard.QuerySelector(".calendar-event-summary-btn")!.Click();
+
+        var expandedDetails = cut.Find("[data-event-id='202'] .calendar-event-details");
+        expandedDetails.TextContent.Should().Contain("Stanstadskolan");
+        expandedDetails.TextContent.Should().Contain("Ta med fika");
+        expandedDetails.QuerySelectorAll(".family-member-label-text").Select(n => n.TextContent.Trim())
+            .Should().Equal("Mamma", "Ebba", "Saga");
+        expandedDetails.QuerySelectorAll(".family-member-color-dot").Select(d => d.GetAttribute("data-color-key"))
+            .Should().Equal("rose", "ochre", "lavender");
+        expandedDetails.QuerySelector(".home-calendar-detail-link")!.GetAttribute("href").Should().Be("/calendar");
+        expandedDetails.QuerySelectorAll(".calendar-event-edit-btn").Should().BeEmpty();
+        expandedDetails.QuerySelectorAll(".calendar-event-delete-btn").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(8, 0, false, false)]
+    [InlineData(20, 0, false, false)]
+    [InlineData(0, 0, true, false)]
+    [InlineData(12, 0, false, true)]
+    public void HomeCalendarSummarySection_PreventsCalmDay_WhenAnyEffectiveEventOccursToday(
+        int hour,
+        int minute,
+        bool isAllDay,
+        bool isRecurring)
+    {
+        var today = new DateOnly(2026, 12, 7);
+        var occurrence = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 300,
+            Title = "Aktivitet idag",
+            Date = today,
+            OriginalDate = today,
+            IsAllDay = isAllDay,
+            StartTime = isAllDay ? null : new TimeOnly(hour, minute),
+            IsRecurring = isRecurring,
+            RecurrenceIntervalWeeks = isRecurring ? 1 : 0,
+            RecurrenceDaysOfWeekMask = isRecurring ? IsoWeekdayMask.Monday : IsoWeekdayMask.None
+        };
+
+        var cut = RenderComponent<HomeCalendarSummarySection>(p => p
+            .Add(x => x.Today, today)
+            .Add(x => x.Occurrences, [occurrence])
+            .Add(x => x.HasValidData, true));
+
+        cut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+        cut.Markup.Should().Contain("Aktivitet idag");
+    }
+
+    [Fact]
+    public void HomeCalendarSummarySection_CalmDay_PermitsFutureEvents_BlocksLoadingAndInvalid_AndSwitchesThemeAsset()
+    {
+        var today = new DateOnly(2026, 12, 7);
+        var themeService = Services.GetRequiredService<AppThemeService>();
+        themeService.UpdateFromClient("light", "light");
+
+        // Loading state never renders calm-day
+        var loadingCut = RenderComponent<HomeCalendarSummarySection>(p => p
+            .Add(x => x.Today, today)
+            .Add(x => x.IsLoading, true)
+            .Add(x => x.HasValidData, false));
+        loadingCut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+
+        // Invalid/unavailable data never renders calm-day
+        var unavailableCut = RenderComponent<HomeCalendarSummarySection>(p => p
+            .Add(x => x.Today, today)
+            .Add(x => x.IsLoading, false)
+            .Add(x => x.HasValidData, false));
+        unavailableCut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+        unavailableCut.Find(".home-calendar-unavailable-state").Should().NotBeNull();
+
+        // Future-only events with valid data permit calm-day and resolve Light SVG
+        var calmCut = RenderComponent<HomeCalendarSummarySection>(p => p
+            .Add(x => x.Today, today)
+            .Add(x => x.HasValidData, true)
+            .Add(x => x.Occurrences,
+            [
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 400,
+                    Title = "Imorgon",
+                    Date = today.AddDays(1),
+                    OriginalDate = today.AddDays(1),
+                    IsAllDay = true
+                }
+            ]));
+
+        calmCut.Find(".home-calendar-calm-title").TextContent.Trim().Should().Be("En lugn dag idag");
+        calmCut.Find(".home-calendar-calm-desc").TextContent.Trim().Should().Be("Inga planerade aktiviteter.");
+        var img = calmCut.Find(".home-calendar-calm-illustration");
+        img.GetAttribute("src").Should().Be("/images/illustrations/calm-day-light.svg");
+        img.GetAttribute("alt").Should().BeEmpty();
+        img.GetAttribute("aria-hidden").Should().Be("true");
+
+        // Live theme switch to Dark updates the illustration without reload
+        themeService.UpdateFromClient("dark", "dark");
+        calmCut.WaitForAssertion(() =>
+        {
+            calmCut.Find(".home-calendar-calm-illustration")
+                .GetAttribute("src").Should().Be("/images/illustrations/calm-day-dark.svg");
+        });
+    }
+
+    [Fact]
+    public async Task HomePage_OfflineStates_DistinguishMissingDataFromValidEmpty_AndReactToPendingLocalEvents()
+    {
+        using var offlineCtx = new TestContext();
+        offlineCtx.JSInterop.Mode = JSRuntimeMode.Loose;
+        offlineCtx.Services.AddFluentUIComponents();
+
+        var tier2Store = new Dictionary<string, string>(StringComparer.Ordinal);
+        var jsStub = new InMemoryTier2JsRuntime(tier2Store);
+
+        var failingHttp = new HttpClient(new DelegateHttpMessageHandler(_ =>
+            throw new HttpRequestException("Offline")))
+        {
+            BaseAddress = new Uri("http://localhost/")
+        };
+
+        var connectivity = new ConnectivityService();
+        var localDateProvider = new SwedishLocalDateProvider();
+        var localDateSync = new LocalDateSyncService(localDateProvider);
+        var today = localDateSync.CurrentDate;
+        var recipeClient = new RecipeAndHomeClient(failingHttp, jsStub, connectivity);
+        var calendarClient = new CalendarAndMenuClient(failingHttp, jsStub, connectivity);
+        var adminClient = new AdminClient(failingHttp, jsStub, connectivity);
+
+        offlineCtx.Services.AddSingleton(failingHttp);
+        offlineCtx.Services.AddSingleton<IJSRuntime>(jsStub);
+        offlineCtx.Services.AddSingleton(TimeProvider.System);
+        offlineCtx.Services.AddSingleton<Phew.Core.Interfaces.ILocalDateProvider>(localDateProvider);
+        offlineCtx.Services.AddSingleton(localDateSync);
+        offlineCtx.Services.AddSingleton(new AppThemeService());
+        offlineCtx.Services.AddSingleton(new AppNotificationService());
+        offlineCtx.Services.AddSingleton(connectivity);
+        offlineCtx.Services.AddSingleton(new RealtimeEventService(jsStub, connectivity));
+        offlineCtx.Services.AddSingleton(recipeClient);
+        offlineCtx.Services.AddSingleton(calendarClient);
+        offlineCtx.Services.AddSingleton(adminClient);
+
+        // 1. Completely missing offline cache -> must NOT show calm-day or empty-dinner
+        var missingCut = offlineCtx.RenderComponent<HomePage>();
+        missingCut.WaitForAssertion(() =>
+        {
+            missingCut.Find(".home-empty-title").TextContent.Should().Contain("Kunde inte hämta dagens middag");
+            missingCut.Find(".home-calendar-unavailable-state").Should().NotBeNull();
+        });
+        missingCut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+
+        // 2. Stale home_dashboard from a previous week without current calendar_week cache -> still unavailable
+        await recipeClient.SaveCachedAsync("home_dashboard", new HomeDashboardDto
+        {
+            Today = today.AddDays(-7),
+            TodayMeal = new TodaysMealDto { Date = today.AddDays(-7), HasSavedMenu = false },
+            WeekOccurrences = []
+        });
+        var staleCut = offlineCtx.RenderComponent<HomePage>();
+        staleCut.WaitForAssertion(() =>
+        {
+            staleCut.Find(".home-calendar-unavailable-state").Should().NotBeNull();
+        });
+        staleCut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+
+        // 3. Valid empty offline snapshot for today's week -> calm-day renders offline
+        await recipeClient.SaveCachedAsync("home_dashboard", new HomeDashboardDto
+        {
+            Today = today,
+            TodayMeal = new TodaysMealDto { Date = today, HasSavedMenu = false },
+            WeekOccurrences = []
+        });
+        var validEmptyCut = offlineCtx.RenderComponent<HomePage>();
+        validEmptyCut.WaitForAssertion(() =>
+        {
+            validEmptyCut.Find(".home-calendar-calm-day").Should().NotBeNull();
+        });
+
+        // 4. Adding a pending local offline event for today suppresses calm-day
+        await calendarClient.QueueOfflineSingleEventAsync(new CalendarEventInput
+        {
+            Title = "Lokal tandläkare",
+            StartDate = today,
+            IsAllDay = false,
+            StartTime = new TimeOnly(14, 0)
+        }, existingOpId: "op_today_1", everSubmitted: false);
+
+        var withPendingCut = offlineCtx.RenderComponent<HomePage>();
+        withPendingCut.WaitForAssertion(() =>
+        {
+            withPendingCut.Markup.Should().Contain("Lokal tandläkare");
+            withPendingCut.Markup.Should().Contain("Lokal");
+        });
+        withPendingCut.FindAll(".home-calendar-calm-day").Should().BeEmpty();
+
+        // 5. Removing that final pending local event restores calm-day
+        (await calendarClient.DeletePendingSingleEventAsync("op_today_1")).Should().BeTrue();
+        var restoredCalmCut = offlineCtx.RenderComponent<HomePage>();
+        restoredCalmCut.WaitForAssertion(() =>
+        {
+            restoredCalmCut.Find(".home-calendar-calm-day").Should().NotBeNull();
         });
     }
 

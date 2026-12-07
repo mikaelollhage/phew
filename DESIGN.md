@@ -27,6 +27,7 @@ This document defines the design direction for PHEW!. It complements `ARCHITECTU
 - **Compactness must not compromise accessibility:** Reduce unnecessary vertical whitespace while preserving comfortable touch targets (`>= 44 × 44 px` on mobile) and text contrast.
 - **Validate designs using realistic content density:** Test layouts with dense, overlapping, multi-participant, and expanded items — not only sparse demonstration data.
 - **Adaptive, but predictable:** Personalization should reduce friction without introducing uncertainty. Adaptive interface elements should be transparent, stable and change gradually in response to sustained user behavior. Adaptive navigation must complement predictable primary navigation, not replace it.
+- **Mobile First means Android AND iOS:** Chromium-based Android PWAs and WebKit-based iOS Home Screen web apps are equally important, first-class target platforms. Build with standard cross-browser HTML, CSS, SVG and JavaScript patterns, preserve safe-area insets and standalone PWA layout behavior, avoid hover-dependent interactions, and track physical-device verification separately for both Android and iPhone.
 
 ### PHEW! Visual Design Standard v1 — DESIGN-BASELINE-1
 
@@ -121,6 +122,7 @@ Light, Dark and System modes are equally important. Dark mode is not simply an i
 - Respect reduced-motion preferences.
 - Support long Swedish labels, long family member names and text enlargement.
 - Verify narrow mobile widths (including 320px), typical phones, mobile landscape, tablet and desktop.
+- Verify touch-only interactions without hover reliance, standalone PWA safe-area handling, and compatibility across both Android (Chromium) and iOS (WebKit) targets. Chromium mobile emulation does not verify WebKit/iOS behavior, and desktop/automated checks do not replace physical Android and iPhone verification.
 
 Accessibility targets are design requirements, not a claim that the current application has already passed a complete accessibility audit.
 
@@ -203,27 +205,38 @@ The owner approved a minimalist, non-intrusive connection and recovery status pa
 
 **Status:** Superseded Blazor Server `#components-reconnect-modal` / `reconnect-handler.js` and the separate `/offline-shopping.html` shell were removed in `ARCH-WASM`. Unified WASM connectivity status is implemented in `Phew.Client/Components/Layout/MainLayout.razor` and `ConnectivityService.cs`; physical-device verification of offline freshness and platform consistency is tracked in [`BACKLOG.md`](BACKLOG.md).
 
-### Home v0.5 — HOME-UX-2 and HOME-NAV-1 (Owner-approved direction, implemented)
+### Home v0.7 — HOME-UX-3 (Owner-approved design refinement, implemented locally)
+
+Building on `DESIGN-BASELINE-1` and the approved Calendar visual standard (`CAL-UX-1.5.2`), the owner approved the **Home v0.7** refinement (`HOME-UX-3`), keeping `HOME-NAV-1` adaptive quick navigation while focusing Home exclusively on today and harmonizing surfaces and event presentation with Calendar.
+
+The following `HOME-UX-3` decisions supersede the earlier Home v0.5 (`HOME-UX-2` / `HOME-UX-2.1`) heading, vertical dinner card, Hybrid calendar styling, and remainder-of-week decisions while preserving `HOME-NAV-1` adaptive ranking and local-first semantics:
+
+- **Approved section order:** (1) Existing global application header (`MainLayout.razor`), (2) compact single-row date and week heading (`Måndag 7 december` left, quieter `Vecka 50` right, wrapping naturally on narrow screens), (3) adaptive personal quick navigation (`"Dina snabbval"` with info disclosure), (4) today's dinner (`"Dagens middag"`), (5) today's activities (`"Dagens aktiviteter"`).
+- **Compact quick navigation (`HOME-NAV-1` retained, heading refined):** Heading renamed from `"Dina vanligaste sidor"` to `"Dina snabbval"`. Preserves the 4-column layout, `48 × 48 px` softly tinted PHEW! green icon surfaces, Fluent icons, short Swedish labels, browser-local ranking (`quick-nav.js`), and accessible/dismissible info panel (styled with neutral surface rather than green tint).
+- **Today's dinner — Approved Option B (`TodaysDinnerCard.razor`):** Compact horizontal card on a neutral content-card surface (`#ffffff` Light / `#262830` Dark) with an interactive contextual menu-status link to `/weekly-menu` aligned right in the section header (`HOME-UX-3.1`: `"Spikad meny →"` in green or `"Preliminär meny →"` in gold/amber, matching `.home-text-link` / `"Kalender →"` with status icon + Fluent `ArrowRight`, `>= 44 px` touch target, natural wrapping, and automatic `quick-nav.js` route tracking). Upper area places a `4:5` portrait-cropped recipe image (`~104–112 px` wide on mobile, `88 px` `< 360 px`) on the left and naturally wrapping full title, compact metadata (`45 min · 4 portioner`), and inline interactive rating (`★ 1,0 (4 röster)` / `☆ Betygsätt`, `>= 44 px` touch target without standalone card border/shadow) on the right; lower area places equal-width `"Laga!"` (primary green) and `"Visa recept"` (secondary neutral) buttons (`>= 44 px` height). Missing images collapse cleanly to single-column text without broken image indicators or oversized placeholders.
+- **Action-oriented empty-dinner state (`HomePage.razor`):** When meal data is valid and no recipe is planned for today, displays a neutral softly rounded card with a Fluent `Food` icon, `"Ingen middag planerad"`, `"Vad är ni sugna på idag?"`, and `"Välj rätt i veckomenyn"` / `"Bläddra bland recept"`. Loading and unavailable/failed meal data remain distinct (`"Kunde inte hämta dagens middag"`) and never render as an unplanned meal.
+- **Today's activities & remainder-of-week removal (`HomeCalendarSummarySection.razor`, `CalendarEventCard.razor`):** Section renamed from `"Familjens kalender"` to `"Dagens aktiviteter"` with a compact right-aligned `"Kalender →"` link (`>= 44 px` touch target). Removes the duplicated week label, the separate `"Idag · N aktiviteter"` sub-header, and the entire `"Resten av veckan"` disclosure from Home while preserving full week fetching/caching and all Calendar module features. Today's events render inside a single today-tinted grouping container using shared `CalendarEventCard` cards matching `CAL-UX-1.5.2` (continuous `5 px` `FamilyMemberColorPalette` rails, two-line summary, recurrence/reminder/Lokal indicators, inline expanded `FamilyMemberLabel` dots, location, notes, and a lightweight `"Öppna i kalendern →"` link with no direct edit/delete actions on Home). Home always shows all family members and shared events regardless of `/calendar`'s member filter.
+- **Calm-day illustration & exact display semantics:** Zero effective family events for today's local date (based on valid online or current-week offline calendar data, including pending local offline events) displays a neutral softly rounded card with a centered theme-appropriate SVG (`/images/illustrations/calm-day-light.svg` or `/images/illustrations/calm-day-dark.svg`, `~190–240 px` wide, decorative `alt=""` `aria-hidden="true"`) above normal Blazor-rendered text (`"En lugn dag idag"` / `"Inga planerade aktiviteter."`). Any timed, all-day, recurring, or pending local event today suppresses the illustration; future-only events permit it; loading or missing/stale calendar data without a valid local snapshot shows an unavailable state rather than a false calm day. Theme selection resolves via `AppThemeService` (`Light`, `Dark`, and `System`) without reload, and `OfflineAssetManifestBuilder` + `sw.js` precache both SVGs into the offline shell cache automatically.
+
+**Implementation & verification status:** Implemented locally in `HomePage.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `CalendarEventCard.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `CalendarAndMenuClient.cs`, `OfflineAssetManifestBuilder.cs`, `sw.js`, and `app.css`; automated component/integration/JS tests and headless Edge (Chromium) verification completed; WebKit browser verification unavailable in this Windows environment; physical Android PWA and physical iPhone PWA verification and final owner acceptance remain pending in [`BACKLOG.md`](BACKLOG.md).
+
+### Home v0.5 — HOME-UX-2 and HOME-NAV-1 (Superseded for Home layout by HOME-UX-3; HOME-NAV-1 adaptive algorithm retained)
 
 The owner has approved the minimalist **Home v0.5** redesign (`HOME-UX-2`) and adaptive personal quick navigation (`HOME-NAV-1`), prioritizing them ahead of `TODO-1C`.
 
-**Approved mobile-first structure (exact order):**
+**Historical v0.5 structure (superseded by Home v0.7 above, except header order and `HOME-NAV-1` algorithm):**
 1. Existing global application header (`MainLayout.razor` — unchanged).
 2. Current date and week number (`Söndag 29 november` / `Vecka 48` in sentence-case Swedish).
 3. Personalized quick navigation (`"Dina vanligaste sidor"` with discreet accessible info disclosure).
 4. Today's dinner (`"Dagens middag"`).
 5. Family calendar (`"Familjens kalender"` in Calendar Hybrid visual language).
 
-**Key approved decisions:**
+**Key decisions (adaptive ranking retained; v0.5 visual layout superseded by `HOME-UX-3`):**
 - **Tomorrow's dinner removed:** Home focuses exclusively on today's dinner; tomorrow's meal card and Home-specific tomorrow retrieval are removed completely. Future meals remain in `Veckomeny`.
 - **Static shortcut cards removed:** The large `"Snabbval i vardagen"` cards are replaced by a lightweight 4-column horizontal row (`QuickNavigationSection.razor`) directly below the date/week heading, with `~48 × 48 px` softly tinted icon surfaces, consistent Fluent line icons, short Swedish labels, and `>= 44 × 44 px` touch targets without an enclosing card.
 - **Adaptive, but predictable (stability must not become stagnation):** Default order for new/unavailable storage is `Inköpslista`, `Kalender`, `Veckomeny`, `Att göra`. The ranking updates only when Home is entered (never while Home is visible), adapts gradually via 14-day exponential decay and 20% relative hysteresis, protects cold-start defaults until meaningful usage (`>= 2.0` for non-defaults), and recovers cleanly from prolonged inactivity (`< 0.1` inactive threshold) so stale historical items never retain positions over active usage.
-- **Today's dinner states:** Section heading `"Dagens middag"` outside the softly tinted surface with discreet semantic status (`"Spikad meny"` in green or `"Preliminär meny"` in gold/amber), `16:7` compact mobile image ratio when available, equal-width `"Laga!"` and `"Visa recept"` actions, rating interaction, and lightweight `"Visa hela veckomenyn →"` link. Empty state shows a calm utensil icon, `"Ingen middag planerad för idag"`, and `"Välj rätt i veckomenyn"` / `"Bläddra bland recept"`.
-- **Home calendar Hybrid presentation:** Reuses `CAL-UX-1.1` Hybrid tokens without an enclosing card: softly tinted `"Idag · N aktiviteter"` header, compact event rows with `3 px` muted green left accent, tabular time column, participants, location (Fluent `Location` icon), Fluent `ArrowSync`/`Alert` icons (no emojis), compact `"En lugn dag idag"` empty state, collapsed-by-default `"Resten av veckan"` disclosure with day-grouped Hybrid rows, and lightweight `"Öppna kalendern →"` link.
-
-**Next design review:** Home is the next owner-led design discussion under the new visual baseline. The existing Home v0.5 decisions remain in force until replacements are explicitly approved. Its older Hybrid calendar presentation is a candidate for harmonization, not an instruction to copy the full calendar layout.
-
-**Implementation & verification status:** Implemented in `HomePage.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `MainLayout.razor`, `app.html`, `quick-nav.js` and `app.css`; refined in `HOME-UX-2.1` (`Food` utensil icon for `Veckomeny` shortcut, `8 px` separation between info button and expanded panel, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner transition). Final owner acceptance and physical-device verification are tracked in [`BACKLOG.md`](BACKLOG.md).
+- **Today's dinner states (v0.5 — superseded by Option B):** Section heading `"Dagens middag"` outside the softly tinted surface with discreet semantic status (`"Spikad meny"` in green or `"Preliminär meny"` in gold/amber), `16:7` compact mobile image ratio when available, equal-width `"Laga!"` and `"Visa recept"` actions, rating interaction, and lightweight `"Visa hela veckomenyn →"` link. Empty state showed `"Ingen middag planerad för idag"`.
+- **Home calendar Hybrid presentation (v0.5 — superseded by `HOME-UX-3`):** Reused `CAL-UX-1.1` Hybrid tokens, `"Idag · N aktiviteter"` header, compact event rows with `3 px` left accent, and collapsed-by-default `"Resten av veckan"` disclosure.
 
 ## 9. Phased UI strategy & design review roadmap
 
@@ -247,7 +260,7 @@ For substantial changes, agree on the design before implementation. Verify both 
 
 The proposed Minimalist UI Refresh will review the following areas. This is a design inventory, not a committed implementation order or a replacement for `BACKLOG.md`.
 
-- [x] Home (`HOME-UX-2` and `HOME-NAV-1` implemented in v0.5; physical-device verification pending)
+- [x] Home (`HOME-UX-3` / Home v0.7 owner-approved design implemented locally, retaining `HOME-NAV-1` adaptive quick navigation; verified with automated bUnit/.NET/JS tests and headless Chromium/Edge across mobile/desktop viewports, Light/Dark/System themes, and offline Service Worker caching; WebKit verification unavailable on Windows; physical Android PWA and physical iPhone PWA verification and final owner acceptance pending)
 - [ ] Recipe overview
 - [ ] Recipe details
 - [ ] Recipe creation and editing

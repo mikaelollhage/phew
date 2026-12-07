@@ -53,12 +53,13 @@ public static class OfflineAssetManifestBuilder
             CollectFromEndpointsDocument(doc.RootElement, entries);
         }
 
-        // Supplement from physical wwwroot/_content and wwwroot/_framework if endpoints manifest
+        // Supplement from physical wwwroot/_content, wwwroot/_framework, and static illustrations if endpoints manifest
         // was unavailable or omitted physical files (e.g. non-published dev runs).
         if (!string.IsNullOrWhiteSpace(webRootPath) && Directory.Exists(webRootPath))
         {
             CollectMissingFromDisk(webRootPath, "_content", entries);
             CollectMissingFromDisk(webRootPath, "_framework", entries);
+            CollectMissingFromDisk(webRootPath, "images/illustrations", entries);
         }
 
         var sortedAssets = entries
@@ -238,6 +239,11 @@ public static class OfflineAssetManifestBuilder
             }
 
             return AllowedFrameworkExtensions.Contains(ext);
+        }
+
+        if (normalized.StartsWith("images/illustrations/", StringComparison.Ordinal))
+        {
+            return string.Equals(ext, ".svg", StringComparison.OrdinalIgnoreCase);
         }
 
         return false;

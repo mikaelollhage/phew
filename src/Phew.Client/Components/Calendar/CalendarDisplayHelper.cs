@@ -19,6 +19,8 @@ public enum CalendarRecurringAction
 
 public static class CalendarDisplayHelper
 {
+    public readonly record struct ResolvedParticipant(string Name, string? ColorKey, string ColorHex);
+
     public static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
 
     private static readonly string[] ShortSwedishDayNames =
@@ -181,5 +183,56 @@ public static class CalendarDisplayHelper
             : $"{selectedMembers.Count} av {members.Count} medlemmar";
 
         return state.ShowShared ? $"{memberLabel} + gemensamma" : memberLabel;
+    }
+
+    public static IReadOnlyList<CalendarOccurrenceDto> OrderOccurrences(IEnumerable<CalendarOccurrenceDto> occurrences) =>
+        occurrences
+            .OrderBy(o => o.IsAllDay ? 0 : 1)
+            .ThenBy(o => o.StartTime)
+            .ThenBy(o => o.EndTime)
+            .ThenBy(o => o.Title, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    public static Dictionary<int, FamilyMemberSummaryDto> BuildMemberLookup(
+        IEnumerable<FamilyMemberSummaryDto>? familyMembers)
+    {
+        var map = new Dictionary<int, FamilyMemberSummaryDto>();
+        if (familyMembers == null)
+        {
+            return map;
+        }
+
+        foreach (var member in familyMembers)
+        {
+            map.TryAdd(member.Id, member);
+        }
+
+        return map;
+    }
+
+    public static List<ResolvedParticipant> ResolveParticipants(
+        CalendarOccurrenceDto occurrence,
+        IReadOnlyDictionary<int, FamilyMemberSummaryDto>? memberById)
+    {
+        if (occurrence.ParticipantMemberIds.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<ResolvedParticipant>(occurrence.ParticipantMemberIds.Count);
+        for (var i = 0; i < occurrence.ParticipantMemberIds.Count; i++)
+        {
+            var memberId = occurrence.ParticipantMemberIds[i];
+            FamilyMemberSummaryDto? member = null;
+            memberById?.TryGetValue(memberId, out member);
+            var name = i < occurrence.FamilyMembers.Count && !string.IsNullOrWhiteSpace(occurrence.FamilyMembers[i])
+                ? occurrence.FamilyMembers[i]
+                : member?.Name ?? "Deltagare";
+            var colorKey = member?.ColorKey;
+            var colorHex = FamilyMemberColorPalette.ResolveOrDefault(colorKey).Hex;
+            result.Add(new ResolvedParticipant(name, colorKey, colorHex));
+        }
+
+        return result;
     }
 }

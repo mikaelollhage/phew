@@ -59,6 +59,13 @@ public sealed class CalendarAndMenuClient
         return (mergedCached, true);
     }
 
+    public Task<CalendarWeekResponseDto?> GetCachedCalendarWeekAsync(DateOnly weekDate)
+    {
+        var week = CalendarWeek.FromDate(weekDate);
+        var cacheKey = $"calendar_week_{week.WeekStartDate:yyyy-MM-dd}";
+        return GetCachedAsync<CalendarWeekResponseDto>(cacheKey);
+    }
+
     public async Task<IReadOnlyList<CalendarOccurrenceDto>> GetPendingOccurrencesInRangeAsync(
         DateOnly startDate,
         DateOnly endDate,

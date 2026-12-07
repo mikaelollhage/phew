@@ -173,7 +173,9 @@ public class OfflineAssetsServiceWorkerTests : IDisposable
                 .Select(a => a.GetProperty("url").GetString()!)
                 .ToList();
 
-            // 2. Verify all key Fluent UI JS isolation modules used by Phew.Client are present
+            // 2. Verify all key Fluent UI JS isolation modules and static illustrations used by Phew.Client are present
+            assetUrls.Should().Contain("images/illustrations/calm-day-light.svg");
+            assetUrls.Should().Contain("images/illustrations/calm-day-dark.svg");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/Label/FluentInputLabel.razor.js");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/TextField/FluentTextField.razor.js");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/Search/FluentSearch.razor.js");

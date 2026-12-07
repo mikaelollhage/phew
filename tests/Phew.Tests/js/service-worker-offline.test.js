@@ -311,6 +311,46 @@ test('install aborts without skipWaiting when a required precache asset fails', 
     assert.equal(sw.wasSkipWaitingCalled(), false);
 });
 
+test('install precaches calm-day SVG illustrations and serves them offline independently of bounded recipe image eviction', async () => {
+    const sharedCaches = new FakeCacheStorage();
+    let isOffline = false;
+    const sw = createServiceWorkerEnv({
+        cacheHash: 'illustrations1',
+        manifest: {
+            version: 'v-illu',
+            assets: [
+                { url: 'images/illustrations/calm-day-light.svg', hash: 'sha256-light' },
+                { url: 'images/illustrations/calm-day-dark.svg', hash: 'sha256-dark' }
+            ]
+        },
+        caches: sharedCaches,
+        fetchImpl: async (req) => {
+            if (isOffline) {
+                throw new TypeError('Failed to fetch');
+            }
+            const u = new URL(typeof req === 'string' ? req : req.url, 'https://phew.ollhage.home');
+            return new FakeResponse(`<svg data-asset="${u.pathname}"></svg>`, { status: 200 });
+        }
+    });
+
+    await sw.runInstall();
+    await sw.runActivate();
+
+    // Fill bounded recipe image cache beyond 100 items
+    for (let i = 0; i < 105; i++) {
+        await sw.runFetch(new FakeRequest(`https://phew.ollhage.home/images/recipes/r${i}.webp`));
+    }
+
+    isOffline = true;
+
+    const lightResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/calm-day-light.svg'));
+    const darkResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/calm-day-dark.svg'));
+    assert.equal(lightResp.status, 200);
+    assert.equal(darkResp.status, 200);
+    assert.equal(await lightResp.text(), '<svg data-asset="/images/illustrations/calm-day-light.svg"></svg>');
+    assert.equal(await darkResp.text(), '<svg data-asset="/images/illustrations/calm-day-dark.svg"></svg>');
+});
+
 (async () => {
     let passed = 0;
     for (const t of tests) {

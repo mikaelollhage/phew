@@ -87,6 +87,7 @@ function getManifestPrecacheUrls() {
         .filter((url) => url !== null && (
             url.startsWith('/_framework/') ||
             url.startsWith('/_content/') ||
+            url.startsWith('/images/illustrations/') ||
             url === '/Phew.Web.modules.json'
         ));
 }
@@ -173,7 +174,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    if (url.pathname.startsWith('/images/')) {
+    if (url.pathname.startsWith('/images/') && !url.pathname.startsWith('/images/illustrations/')) {
         event.respondWith(handleBoundedImageRequest(request, url));
         return;
     }
@@ -204,6 +205,7 @@ self.addEventListener('fetch', (event) => {
 
     if (url.pathname.startsWith('/_framework/') ||
         url.pathname.startsWith('/_content/') ||
+        url.pathname.startsWith('/images/illustrations/') ||
         url.pathname === '/Phew.Web.modules.json' ||
         OFFLINE_SHELL_ASSET_SET.has(url.pathname)) {
         event.respondWith((async () => {
