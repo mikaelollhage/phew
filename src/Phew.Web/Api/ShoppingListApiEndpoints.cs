@@ -225,6 +225,7 @@ public static class ShoppingListApiEndpoints
                 Servings = r.Servings,
                 ServingsUnit = r.ServingsUnit,
                 IsFavorite = r.IsFavorite,
+                RatingSummary = RecipeRatingSummary.FromRatings(r.Ratings),
                 Categories = r.RecipeCategories
                     .Where(rc => rc.Category != null)
                     .Select(rc => new CategoryDto

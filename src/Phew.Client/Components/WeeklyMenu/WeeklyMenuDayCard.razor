@@ -249,8 +249,10 @@
                        Categories="PickerCategories"
                        SelectedRecipeId="Day.RecipeId"
                        AllowClear="true"
-                       ClearText="Ingen middag (töm dag)"
-                       Title="@($"Välj middag – {CalendarWeek.GetSwedishDayName(Day.DayIndex)}")"
+                       ClearText="Ingen middag"
+                       Title="Välj middag"
+                       TargetDate="Day.Date"
+                       ReferenceDate="ReferenceDate"
                        OnSelected="HandleRecipePicked"
                        OnCleared="HandleRecipeCleared"
                        OnCancel="CloseRecipePicker" />
@@ -264,6 +266,8 @@
     [Parameter] public bool IsToday { get; set; }
     [Parameter] public bool IsReorderMenuOpen { get; set; }
     [Parameter] public RecipeRatingSummary? RatingSummary { get; set; }
+    [Parameter] public IReadOnlyDictionary<int, RecipeRatingSummary>? RatingSummaries { get; set; }
+    [Parameter] public DateOnly? ReferenceDate { get; set; }
 
     [Parameter] public EventCallback<int> OnToggleReorderMenu { get; set; }
     [Parameter] public EventCallback<int> OnMoveUp { get; set; }
@@ -418,9 +422,13 @@
         Id = r.Id,
         Title = r.Title,
         ImagePath = r.ImagePath,
+        TotalMinutes = r.TotalTimeMinutes,
         Servings = r.Servings,
         ServingsUnit = r.ServingsUnit,
         IsFavorite = r.IsFavorite,
+        RatingSummary = (RatingSummaries != null && RatingSummaries.TryGetValue(r.Id, out var summary))
+            ? summary
+            : RecipeRatingSummary.FromRatings(r.Ratings),
         Categories = (r.RecipeCategories ?? [])
             .Where(rc => rc.Category != null)
             .Select(rc => new CategoryDto { Id = rc.Category!.Id, Name = rc.Category.Name, ColorHex = rc.Category.ColorHex })

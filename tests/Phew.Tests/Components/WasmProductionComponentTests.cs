@@ -1573,10 +1573,301 @@ public class WasmProductionComponentTests : TestContext
             .Add(x => x.Recipes, recipes)
             .Add(x => x.SelectedRecipeId, 10)
             .Add(x => x.AllowClear, true)
-            .Add(x => x.ClearText, "Ingen middag (töm dag)"));
+            .Add(x => x.ClearText, "Ingen middag"));
 
         cut.Find("ul.recipe-picker-grid").Should().NotBeNull();
-        cut.Find(".recipe-picker-clear").TextContent.Should().Contain("Ingen middag (töm dag)");
+        cut.Find(".recipe-picker-clear").TextContent.Should().Contain("Ingen middag");
+        cut.Find(".recipe-picker-card-selected").TextContent.Should().Contain("Planerad");
+        cut.Markup.Should().NotContain("Valt");
+    }
+
+    [Fact]
+    public void RecipePickerModal_DisplaysTargetDateSubtitle_WithYearWhenDifferent()
+    {
+        var recipes = new List<RecipePickerItemDto>
+        {
+            new() { Id = 1, Title = "Lasagne", Servings = 4, ServingsUnit = "portioner" }
+        };
+
+        var sameYearCut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Title, "Välj middag")
+            .Add(x => x.TargetDate, new DateOnly(2026, 12, 7))
+            .Add(x => x.ReferenceDate, new DateOnly(2026, 12, 7))
+            .Add(x => x.Recipes, recipes));
+
+        sameYearCut.Find(".recipe-picker-title").TextContent.Should().Be("Välj middag");
+        sameYearCut.Find(".recipe-picker-subtitle").TextContent.Should().Be("Måndag 7 december");
+
+        var nextYearCut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Title, "Välj middag")
+            .Add(x => x.TargetDate, new DateOnly(2027, 1, 4))
+            .Add(x => x.ReferenceDate, new DateOnly(2026, 12, 30))
+            .Add(x => x.Recipes, recipes));
+
+        nextYearCut.Find(".recipe-picker-subtitle").TextContent.Should().Be("Måndag 4 januari 2027");
+    }
+
+    [Fact]
+    public void RecipePickerModal_SupportsSearchByTitleIngredientAndCategory_AndFavoritesAndCategoryDisclosure()
+    {
+        var catEveryday = new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#397b4d" };
+        var catPasta = new CategoryDto { Id = 2, Name = "Pasta", ColorHex = "#e07a5f" };
+        var recipes = new List<RecipePickerItemDto>
+        {
+            new()
+            {
+                Id = 1,
+                Title = "Kycklinggryta",
+                TotalMinutes = 45,
+                Servings = 4,
+                ServingsUnit = "portioner",
+                IsFavorite = true,
+                RatingSummary = new RecipeRatingSummary(3.8, 4),
+                Categories = [catEveryday],
+                IngredientNames = ["Kycklingfilé", "Curry"]
+            },
+            new()
+            {
+                Id = 2,
+                Title = "Snabb carbonara",
+                TotalMinutes = null,
+                Servings = 2,
+                ServingsUnit = "portioner",
+                IsFavorite = false,
+                RatingSummary = RecipeRatingSummary.Empty,
+                Categories = [catPasta],
+                IngredientNames = ["Spaghetti", "Bacon"]
+            }
+        };
+
+        var cut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Recipes, recipes)
+            .Add(x => x.Categories, [catEveryday, catPasta]));
+
+        // Collapsed by default, simplified summary "Alla kategorier" (no prefix/dot), 2 recept, reserved Favorites check slot
+        cut.FindAll(".recipe-picker-categories").Should().BeEmpty();
+        var catToggle = cut.Find(".recipe-picker-category-toggle");
+        catToggle.GetAttribute("aria-expanded").Should().Be("false");
+        catToggle.GetAttribute("aria-label").Should().Be("Kategorier: Alla kategorier");
+        cut.FindAll(".recipe-picker-category-label").Should().BeEmpty();
+        cut.FindAll(".recipe-picker-category-sep").Should().BeEmpty();
+        cut.FindAll(".recipe-picker-category-toggle .category-dot").Should().BeEmpty();
+        cut.Find(".recipe-picker-category-summary").TextContent.Should().Be("Alla kategorier");
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("2 recept");
+
+        var favBtn = cut.Find(".recipe-picker-favorites");
+        favBtn.GetAttribute("aria-pressed").Should().Be("false");
+        var favCheck = cut.Find(".recipe-picker-favorites-check");
+        favCheck.GetAttribute("aria-hidden").Should().Be("true");
+        favCheck.ClassList.Should().NotContain("is-visible");
+
+        // Card hierarchy: duration & rating (is-rated vs is-unrated), no category rows
+        var cards = cut.FindAll(".recipe-picker-card").ToList();
+        cards.Count.Should().Be(2);
+        cards[0].TextContent.Should().Contain("45 min");
+        cards[0].TextContent.Should().Contain("3,8");
+        cards[0].TextContent.Should().Contain("(4)");
+        cards[0].TextContent.Should().Contain("4 portioner");
+        cards[0].QuerySelector(".recipe-picker-card-rating.is-rated").Should().NotBeNull();
+        cards[1].TextContent.Should().Contain("Inga betyg");
+        cards[1].TextContent.Should().Contain("2 portioner");
+        cards[1].QuerySelector(".recipe-picker-card-rating.is-unrated").Should().NotBeNull();
+        cut.FindAll(".recipe-picker-card-cats").Should().BeEmpty();
+
+        // Expand categories, select Pasta, verify summary + category dot and count, panel stays open
+        cut.Find(".recipe-picker-category-toggle").Click();
+        cut.Find(".recipe-picker-category-toggle").GetAttribute("aria-expanded").Should().Be("true");
+        cut.FindAll(".recipe-picker-categories .day-category-option").First(b => b.TextContent.Contains("Pasta")).Click();
+        cut.Find(".recipe-picker-category-summary").TextContent.Should().Be("Pasta");
+        cut.Find(".recipe-picker-category-toggle").GetAttribute("aria-label").Should().Be("Kategorier: Pasta");
+        cut.FindAll(".recipe-picker-category-toggle .category-dot").Count.Should().Be(1);
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+        cut.FindAll(".recipe-picker-categories").Should().NotBeEmpty();
+
+        // Collapse categories while active filter & dot stay visible in summary
+        cut.Find(".recipe-picker-category-toggle").Click();
+        cut.FindAll(".recipe-picker-categories").Should().BeEmpty();
+        cut.Find(".recipe-picker-category-summary").TextContent.Should().Be("Pasta");
+        cut.FindAll(".recipe-picker-category-toggle .category-dot").Count.Should().Be(1);
+
+        // Combined filter (Pasta + Favoriter -> 0 results: no redundant "0 recept" counter, combined empty state shown)
+        cut.Find(".recipe-picker-favorites").Click();
+        cut.Find(".recipe-picker-favorites").GetAttribute("aria-pressed").Should().Be("true");
+        cut.Find(".recipe-picker-favorites-check").ClassList.Should().Contain("is-visible");
+        cut.FindAll(".recipe-picker-count").Should().BeEmpty();
+        cut.Find(".recipe-picker-empty-title").TextContent.Should().Be("Inga recept matchar ditt urval");
+        cut.Find(".recipe-picker-reset").TextContent.Should().Be("Rensa sökning och filter");
+        cut.Find(".recipe-picker-reset").Click();
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("2 recept");
+
+        // Search by ingredient ("Curry")
+        var search = cut.Find("input.recipe-picker-search");
+        search.GetAttribute("placeholder").Should().Be("Sök recept…");
+        search.Input("Curry");
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+        cut.Find(".recipe-picker-card-title").TextContent.Should().Be("Kycklinggryta");
+
+        // Clear search button
+        cut.Find(".recipe-picker-search-clear").Click();
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("2 recept");
+
+        // Search by category name ("Pasta")
+        cut.Find("input.recipe-picker-search").Input("Pasta");
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+        cut.Find(".recipe-picker-card-title").TextContent.Should().Be("Snabb carbonara");
+    }
+
+    [Fact]
+    public void RecipePickerModal_ShowsContextAwareEmptyStates_AndFooterActions()
+    {
+        var cat = new CategoryDto { Id = 1, Name = "Fisk", ColorHex = "#2b6cb0" };
+        var recipes = new List<RecipePickerItemDto>
+        {
+            new() { Id = 1, Title = "Korvstroganoff", Servings = 4, ServingsUnit = "portioner", IsFavorite = false }
+        };
+
+        var cut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Recipes, recipes)
+            .Add(x => x.Categories, [cat])
+            .Add(x => x.SelectedRecipeId, (int?)null)
+            .Add(x => x.AllowClear, true));
+
+        // Empty target day hides Ingen middag and Planerad badge
+        cut.FindAll(".recipe-picker-clear").Should().BeEmpty();
+        cut.FindAll(".recipe-picker-card-selected").Should().BeEmpty();
+        cut.Find(".recipe-picker-cancel").TextContent.Trim().Should().Be("Avbryt");
+
+        // Search-only empty state
+        cut.Find("input.recipe-picker-search").Input("Tacos");
+        cut.Find(".recipe-picker-empty-title").TextContent.Should().Be("Inga recept hittades");
+        cut.Find(".recipe-picker-reset").TextContent.Should().Be("Rensa sökning");
+        cut.Find(".recipe-picker-reset").Click();
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+
+        // Favorites-only empty state
+        cut.Find(".recipe-picker-favorites").Click();
+        cut.Find(".recipe-picker-empty-title").TextContent.Should().Be("Inga matchande favoriter");
+        cut.Find(".recipe-picker-reset").TextContent.Should().Be("Visa alla recept");
+        cut.Find(".recipe-picker-reset").Click();
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+
+        // Category-only empty state
+        cut.Find(".recipe-picker-category-toggle").Click();
+        cut.FindAll(".recipe-picker-categories .day-category-option").First(b => b.TextContent.Contains("Fisk")).Click();
+        cut.Find(".recipe-picker-empty-title").TextContent.Should().Be("Inga recept i det här urvalet");
+        cut.Find(".recipe-picker-reset").TextContent.Should().Be("Rensa filter");
+        cut.Find(".recipe-picker-reset").Click();
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+
+        // Empty recipe collection
+        var emptyCut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Recipes, new List<RecipePickerItemDto>()));
+        emptyCut.Find(".recipe-picker-empty-title").TextContent.Should().Be("Det finns inga sparade recept ännu.");
+        emptyCut.FindAll(".recipe-picker-reset").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RecipePickerModal_SelectionClearAndCancelCallbacks_WorkWithoutUnintendedMutation()
+    {
+        var recipes = new List<RecipePickerItemDto>
+        {
+            new() { Id = 10, Title = "Lasagne", Servings = 4, ServingsUnit = "portioner" },
+            new() { Id = 11, Title = "Pasta", Servings = 4, ServingsUnit = "portioner" }
+        };
+        RecipePickerItemDto? picked = null;
+        bool cleared = false;
+        int cancelled = 0;
+
+        var cut = RenderComponent<RecipePickerModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.Recipes, recipes)
+            .Add(x => x.SelectedRecipeId, 10)
+            .Add(x => x.AllowClear, true)
+            .Add(x => x.ClearText, "Ingen middag")
+            .Add(x => x.OnSelected, r => { picked = r; })
+            .Add(x => x.OnCleared, () => { cleared = true; })
+            .Add(x => x.OnCancel, () => { cancelled++; }));
+
+        cut.FindAll(".recipe-picker-card").ElementAt(1).Click();
+        picked?.Id.Should().Be(11);
+
+        cut.Find(".recipe-picker-clear").Click();
+        cleared.Should().BeTrue();
+
+        cut.Find(".recipe-picker-cancel").Click();
+        cut.Find(".recipe-picker-close").Click();
+        cancelled.Should().Be(2);
+    }
+
+    [Fact]
+    public void WeeklyMenuDayCard_OpensRedesignedRecipePicker_WithDateRatingsAndIngredients()
+    {
+        var dayDate = new DateOnly(2026, 12, 7);
+        var recipe1 = new Recipe
+        {
+            Id = 1,
+            Title = "Korvstroganoffgratäng med ris – krämig vardagsklassiker i en form",
+            CookTimeMinutes = 60,
+            Servings = 4,
+            ServingsUnit = "portioner",
+            Ingredients = [new Ingredient { Name = "Falukorv" }]
+        };
+        var recipe2 = new Recipe
+        {
+            Id = 2,
+            Title = "Lax i ugn",
+            CookTimeMinutes = 30,
+            Servings = 4,
+            ServingsUnit = "portioner",
+            Ingredients = [new Ingredient { Name = "Laxfilé" }]
+        };
+        var day = new WeeklyMenuDay
+        {
+            DayIndex = 0,
+            Date = dayDate,
+            RecipeId = 1,
+            Recipe = recipe1,
+            Servings = 4
+        };
+        var summaries = new Dictionary<int, RecipeRatingSummary>
+        {
+            [1] = new RecipeRatingSummary(1.0, 1),
+            [2] = new RecipeRatingSummary(4.5, 2)
+        };
+        (int DayIndex, int? RecipeId)? changed = null;
+
+        var cut = RenderComponent<Phew.Client.Components.WeeklyMenu.WeeklyMenuDayCard>(p => p
+            .Add(x => x.Day, day)
+            .Add(x => x.AllDays, [day])
+            .Add(x => x.AllRecipes, [recipe1, recipe2])
+            .Add(x => x.RatingSummaries, summaries)
+            .Add(x => x.ReferenceDate, dayDate)
+            .Add(x => x.OnManualRecipeChanged, args => { changed = args; }));
+
+        cut.Find(".weekly-day-change-recipe-toggle").Click();
+
+        cut.Find(".recipe-picker-title").TextContent.Should().Be("Välj middag");
+        cut.Find(".recipe-picker-subtitle").TextContent.Should().Be("Måndag 7 december");
+        cut.Find(".recipe-picker-card.is-selected .recipe-picker-card-selected").TextContent.Should().Contain("Planerad");
+        cut.Find(".recipe-picker-clear").TextContent.Trim().Should().Be("Ingen middag");
+
+        // Search by ingredient passed from AllRecipes
+        cut.Find("input.recipe-picker-search").Input("Laxfilé");
+        cut.Find(".recipe-picker-count").TextContent.Should().Be("1 recept");
+        cut.Find(".recipe-picker-card-title").TextContent.Should().Be("Lax i ugn");
+        cut.Find(".recipe-picker-card").TextContent.Should().Contain("30 min");
+        cut.Find(".recipe-picker-card").TextContent.Should().Contain("4,5");
+
+        // Select recipe updates target day
+        cut.Find(".recipe-picker-card").Click();
+        changed.Should().NotBeNull();
+        changed!.Value.DayIndex.Should().Be(0);
+        changed!.Value.RecipeId.Should().Be(2);
     }
 
     [Fact]

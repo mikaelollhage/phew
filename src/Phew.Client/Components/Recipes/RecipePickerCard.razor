@@ -10,7 +10,17 @@
         }
         else
         {
-            <span class="recipe-picker-card-placeholder" aria-hidden="true">🥘</span>
+            <span class="recipe-picker-card-placeholder" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
+            </span>
+        }
+
+        @if (IsSelected)
+        {
+            <span class="recipe-picker-card-selected" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Planerad</span>
+            </span>
         }
 
         @if (Recipe.IsFavorite)
@@ -19,45 +29,45 @@
                 <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
             </span>
         }
-
-        @if (IsSelected)
-        {
-            <span class="recipe-picker-card-selected" aria-hidden="true">✓ Valt</span>
-        }
     </span>
 
     <span class="recipe-picker-card-body">
-        <span class="recipe-picker-card-title">@Recipe.Title</span>
+        <span class="recipe-picker-card-title" lang="sv">@Recipe.Title</span>
 
-        <span class="recipe-picker-card-meta">
-            @if (Recipe.TotalMinutes.HasValue)
-            {
-                <span class="recipe-picker-card-meta-item">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Timer())" Color="Color.Neutral" />
-                    @Recipe.TotalMinutes min
-                </span>
-            }
-            <span class="recipe-picker-card-meta-item">
-                <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Neutral" />
-                @Recipe.Servings @Recipe.ServingsUnit
-            </span>
-        </span>
-
-        @if (Recipe.Categories.Count > 0)
-        {
-            <span class="recipe-picker-card-cats">
-                @foreach (var category in Recipe.Categories.Take(2))
+        <span class="recipe-picker-card-meta-group">
+            <span class="recipe-picker-card-meta">
+                @if (Recipe.TotalMinutes.HasValue)
                 {
-                    <span class="recipe-picker-card-cat">
-                        @if (!string.IsNullOrWhiteSpace(category.ColorHex))
-                        {
-                            <span class="category-dot" style="background-color: @category.ColorHex;"></span>
-                        }
-                        @category.Name
+                    <span class="recipe-picker-card-meta-item recipe-picker-card-duration">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>@Recipe.TotalMinutes min</span>
+                    </span>
+                    <span class="recipe-picker-card-meta-sep" aria-hidden="true">·</span>
+                }
+
+                @if (Recipe.RatingSummary.HasRatings)
+                {
+                    <span class="recipe-picker-card-meta-item recipe-picker-card-rating is-rated">
+                        <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
+                        <span>@Recipe.RatingSummary.FormatAverageSwedish() <span class="recipe-picker-card-rating-count">(@Recipe.RatingSummary.VoteCount)</span></span>
+                    </span>
+                }
+                else
+                {
+                    <span class="recipe-picker-card-meta-item recipe-picker-card-rating is-unrated">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Star())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Inga betyg</span>
                     </span>
                 }
             </span>
-        }
+
+            <span class="recipe-picker-card-meta">
+                <span class="recipe-picker-card-meta-item recipe-picker-card-servings">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@Recipe.Servings @Recipe.ServingsUnit</span>
+                </span>
+            </span>
+        </span>
     </span>
 </button>
 
@@ -78,6 +88,14 @@
             {
                 parts.Add($"{Recipe.TotalMinutes} minuter");
             }
+            if (Recipe.RatingSummary.HasRatings)
+            {
+                parts.Add($"betyg {Recipe.RatingSummary.FormatAverageSwedish()} av 5, {Recipe.RatingSummary.FormatVoteCountSwedish()}");
+            }
+            else
+            {
+                parts.Add("inga betyg");
+            }
             parts.Add($"{Recipe.Servings} {Recipe.ServingsUnit}");
             if (Recipe.IsFavorite)
             {
@@ -85,7 +103,7 @@
             }
             if (IsSelected)
             {
-                parts.Add("nuvarande val");
+                parts.Add("planerad");
             }
             return string.Join(", ", parts);
         }

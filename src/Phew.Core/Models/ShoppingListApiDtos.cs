@@ -82,6 +82,7 @@ public sealed class RecipePickerItemDto
     public int Servings { get; set; }
     public string ServingsUnit { get; set; } = "port";
     public bool IsFavorite { get; set; }
+    public RecipeRatingSummary RatingSummary { get; set; } = RecipeRatingSummary.Empty;
     public List<CategoryDto> Categories { get; set; } = new();
     public List<string> IngredientNames { get; set; } = new();
 }

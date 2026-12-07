@@ -14,6 +14,21 @@ export function captureOpener() {
     document.body.classList.add("rb-modal-open");
 }
 
+export function focusOnOpen(searchInput, dialogContainer) {
+    const isMobileOrTouch =
+        (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+        window.innerWidth < 768;
+
+    const target = isMobileOrTouch ? (dialogContainer || searchInput) : (searchInput || dialogContainer);
+    if (target && typeof target.focus === "function") {
+        try {
+            target.focus({ preventScroll: true });
+        } catch {
+            target.focus();
+        }
+    }
+}
+
 export function restoreOpener() {
     if (activePickers > 0) {
         activePickers--;
@@ -30,4 +45,3 @@ export function restoreOpener() {
         requestAnimationFrame(() => element.focus());
     }
 }
-

@@ -345,8 +345,10 @@ else
                                AllCategories="allCategories"
                                AllRecipes="allRecipes"
                                IsToday="@(day.Date == localToday)"
+                               ReferenceDate="localToday"
                                IsReorderMenuOpen="@(activeReorderDayIndex == day.DayIndex)"
                                RatingSummary="@GetRatingSummary(day.Recipe)"
+                               RatingSummaries="ratingSummariesByRecipeId"
                                OnToggleReorderMenu="HandleToggleReorderMenu"
                                OnMoveUp="HandleMoveUp"
                                OnMoveDown="HandleMoveDown"
@@ -556,6 +558,7 @@ else
                     Servings = r.Servings,
                     ServingsUnit = r.ServingsUnit,
                     IsFavorite = r.IsFavorite,
+                    Ingredients = r.IngredientNames.Select(n => new Ingredient { Name = n }).ToList(),
                     RecipeCategories = r.Categories.Select(c => new RecipeCategory
                     {
                         RecipeId = r.Id,
