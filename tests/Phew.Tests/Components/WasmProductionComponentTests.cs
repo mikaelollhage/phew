@@ -1165,6 +1165,239 @@ public class WasmProductionComponentTests : TestContext
         cut.FindAll(".todo-delete-task-btn").Count.Should().Be(1);
     }
 
+    [Fact]
+    public void MainLayout_RoutineOnlineMutations_DoNotShowGlobalSyncBanner()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        // Routine online Shopping List check/uncheck (optimistic outbox 0 -> 1 -> syncing -> 0)
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 1);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 1);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        connectivity.RecordSuccessfulSync(new DateTimeOffset(2026, 12, 7, 8, 0, 0, TimeSpan.Zero));
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        // Routine online Todo complete & reopen + follow-up SSE refresh
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 1);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 1);
+        connectivity.RecordSuccessfulSync(new DateTimeOffset(2026, 12, 7, 8, 1, 0, TimeSpan.Zero));
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Hidden);
+        connectivity.TransientStatusMessage.Should().BeNull();
+    }
+
+    [Fact]
+    public void MainLayout_BackgroundAndInitialRefreshes_RemainSilent()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        // Initial startup snapshot fetches
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+        connectivity.RecordSuccessfulSync(new DateTimeOffset(2026, 12, 7, 8, 5, 0, TimeSpan.Zero));
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        // SSE / visibility-driven background refreshes
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("calendar", isSyncing: true, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MainLayout_OfflineToOnlineRecovery_WithoutPendingOperations_SimplyDismissesBanner()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        connectivity.UpdateBrowserOnline(false);
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-offline");
+            banner.ClassList.Should().Contain("is-persistent");
+        });
+
+        // Reconnect with zero pending operations: dismiss banner directly with no transient success text
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        cut.WaitForAssertion(() => cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty());
+
+        // Follow-up background snapshot refresh after reconnect stays silent
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty();
+        connectivity.TransientStatusMessage.Should().BeNull();
+    }
+
+    [Fact]
+    public void MainLayout_OfflineToOnlineRecovery_WithPendingOperations_ShowsTransientBannerAndSurvivesSseRefresh()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        connectivity.UpdateBrowserOnline(false);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 1);
+
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-offline");
+            banner.ClassList.Should().Contain("is-persistent");
+            banner.GetAttribute("role").Should().Be("status");
+        });
+
+        // Reconnect with pending offline work
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-syncing");
+            banner.ClassList.Should().Contain("is-transient");
+            banner.TextContent.Should().Contain("Synkroniserar 1 ändring");
+        });
+
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 1);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-synced");
+            banner.ClassList.Should().Contain("is-transient");
+            banner.TextContent.Should().Contain("Ändringar synkroniserade");
+        });
+
+        // Immediate SSE refresh after sync must not flash "Synkroniserar…" or wipe the confirmation
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        var persistedConfirmation = cut.Find("#wasm-connectivity-banner");
+        persistedConfirmation.ClassList.Should().Contain("is-synced");
+        persistedConfirmation.TextContent.Should().Contain("Ändringar synkroniserade");
+    }
+
+    [Fact]
+    public void MainLayout_FailedOrPartiallyCompletedRecovery_DoesNotShowSuccessBanner()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var cut = RenderComponent<MainLayout>();
+
+        // 1. Offline with 2 pending ops -> reconnect -> HTTP error leaves 1 op pending
+        connectivity.UpdateBrowserOnline(false);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 2);
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 2);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 1, lastSyncError: "Kunde inte synkronisera med servern just nu.");
+
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-error");
+            banner.ClassList.Should().Contain("is-persistent");
+            banner.GetAttribute("role").Should().Be("alert");
+            banner.TextContent.Should().Contain("Kunde inte synkronisera");
+        });
+        connectivity.TransientStatusMessage.Should().BeNull();
+
+        // 2. Remaining op is rejected into unresolved conflicts (pending -> 0, unresolvedConflictCount -> 1): no false success
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0, lastSyncError: null, unresolvedConflictCount: 1);
+        cut.WaitForAssertion(() => cut.FindAll("#wasm-connectivity-banner").Should().BeEmpty());
+        connectivity.TransientStatusMessage.Should().BeNull();
+
+        // 3. Offline with 1 pending op -> reconnect -> drops offline again mid-sync: returns to Offline, no success
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0, lastSyncError: null, unresolvedConflictCount: 0);
+        connectivity.UpdateBrowserOnline(false);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 1);
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 1);
+        connectivity.UpdateServerReachable(false);
+
+        cut.WaitForAssertion(() =>
+        {
+            var banner = cut.Find("#wasm-connectivity-banner");
+            banner.ClassList.Should().Contain("is-offline");
+            banner.TextContent.Should().Contain("1 väntande");
+        });
+        connectivity.TransientStatusMessage.Should().BeNull();
+    }
+
+    [Fact]
+    public void ConnectivityService_MultipleModulesSynchronizingInSameRecoverySession_ShowsSingleSuccessBanner()
+    {
+        var connectivity = new ConnectivityService();
+        var syncedBannerEmissions = 0;
+        ConnectivityBannerKind lastKind = ConnectivityBannerKind.Hidden;
+        connectivity.OnChanged += () =>
+        {
+            var currentKind = connectivity.BannerState.Kind;
+            if (currentKind == ConnectivityBannerKind.Synced && lastKind != ConnectivityBannerKind.Synced)
+            {
+                syncedBannerEmissions++;
+            }
+            lastKind = currentKind;
+        };
+
+        // Queue offline changes across Shopping, Todo and Calendar
+        connectivity.UpdateBrowserOnline(false);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 2);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 1);
+        connectivity.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: 1);
+        connectivity.PendingCount.Should().Be(4);
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Offline);
+
+        // Connectivity returns
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Syncing);
+        connectivity.BannerState.Message.Should().Contain("4 ändringar");
+
+        // Shopping syncs and finishes first: must NOT emit success while todo & calendar remain pending
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 2);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Syncing);
+        connectivity.BannerState.Message.Should().Contain("2 ändringar");
+        syncedBannerEmissions.Should().Be(0);
+
+        // Todo syncs and finishes next: must NOT emit success while calendar remains pending
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 1);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Syncing);
+        connectivity.BannerState.Message.Should().Contain("1 ändring");
+        syncedBannerEmissions.Should().Be(0);
+
+        // Calendar syncs and finishes last: emit ONE single success confirmation
+        connectivity.UpdateModuleSyncState("calendar", isSyncing: true, pendingCount: 1);
+        connectivity.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: 0);
+        connectivity.BannerState.Kind.Should().Be(ConnectivityBannerKind.Synced);
+        connectivity.BannerState.Message.Should().Be("Ändringar synkroniserade");
+        syncedBannerEmissions.Should().Be(1);
+
+        // Follow-up background refreshes across modules must NOT emit additional success banners
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: true, pendingCount: 0);
+        connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: 0);
+        syncedBannerEmissions.Should().Be(1);
+    }
+
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);

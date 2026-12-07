@@ -939,7 +939,8 @@
         Connectivity.UpdateBrowserOnline(newState.BrowserOnline);
         Connectivity.UpdateServerReachable(newState.ServerReachable);
         Connectivity.TryRecordSuccessfulSyncIso(newState.LastSyncedAt);
-        Connectivity.UpdateModuleSyncState("todo", newState.IsSyncing, newState.PendingCount, newState.LastError);
+        var unresolvedConflicts = newState.Conflicts.Count + (newState.HasConflict && newState.Conflicts.Count == 0 ? 1 : 0);
+        Connectivity.UpdateModuleSyncState("todo", newState.IsSyncing, newState.PendingCount, newState.LastError, unresolvedConflicts);
 
         activeLists = state.Lists.Where(l => !l.IsArchived).OrderBy(l => l.SortOrder).ThenBy(l => l.Id).ToList();
         archivedLists = state.Lists.Where(l => l.IsArchived).OrderBy(l => l.SortOrder).ThenBy(l => l.Id).ToList();
@@ -1621,7 +1622,8 @@
         if (isDisposed) return;
         isDisposed = true;
         RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
-        Connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null);
+        var unresolvedConflicts = state.Conflicts.Count + (state.HasConflict && state.Conflicts.Count == 0 ? 1 : 0);
+        Connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null, unresolvedConflictCount: unresolvedConflicts);
         try
         {
             await JSRuntime.InvokeVoidAsync("phew.unregisterRowMenuHost");

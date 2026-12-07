@@ -671,7 +671,8 @@
         Connectivity.UpdateBrowserOnline(newState.BrowserOnline);
         Connectivity.UpdateServerReachable(newState.ServerReachable);
         Connectivity.TryRecordSuccessfulSyncIso(newState.LastSyncedAt);
-        Connectivity.UpdateModuleSyncState("shopping", newState.IsSyncing, newState.PendingCount, newState.LastError);
+        var unresolvedConflicts = newState.Conflicts.Count + (newState.HasIdentityMismatch ? 1 : 0);
+        Connectivity.UpdateModuleSyncState("shopping", newState.IsSyncing, newState.PendingCount, newState.LastError, unresolvedConflicts);
     }
 
     private void HandleRealtimeModuleChanged(string module, long version)
@@ -1544,7 +1545,8 @@
     {
         isDisposed = true;
         RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
-        Connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null);
+        var unresolvedConflicts = state.Conflicts.Count + (state.HasIdentityMismatch ? 1 : 0);
+        Connectivity.UpdateModuleSyncState("shopping", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null, unresolvedConflictCount: unresolvedConflicts);
         if (isShoppingMode)
         {
             try { await JSRuntime.InvokeVoidAsync("phew.releaseWakeLock"); } catch { }

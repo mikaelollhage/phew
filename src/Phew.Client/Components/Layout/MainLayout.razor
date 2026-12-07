@@ -59,15 +59,19 @@
                 </a>
             </header>
 
-            @if (ShowConnectivityBanner)
+            @{
+                var connectivityBanner = Connectivity.BannerState;
+            }
+            @if (connectivityBanner.IsVisible)
             {
                 <div id="wasm-connectivity-banner"
-                     class="offline-status-banner @GetConnectivityBannerCssClass()"
-                     role="status"
-                     aria-live="polite">
+                     class="offline-status-banner @connectivityBanner.CssClass @(connectivityBanner.IsTransient ? "is-transient" : "is-persistent")"
+                     role="@(connectivityBanner.Kind == ConnectivityBannerKind.Error ? "alert" : "status")"
+                     aria-live="@(connectivityBanner.Kind == ConnectivityBannerKind.Error ? "assertive" : "polite")"
+                     aria-atomic="true">
                     <div class="offline-status-banner-inner">
                         <span class="offline-status-dot" aria-hidden="true"></span>
-                        <span class="offline-status-text">@GetConnectivityBannerText()</span>
+                        <span class="offline-status-text">@connectivityBanner.Message</span>
                     </div>
                 </div>
             }
@@ -130,62 +134,6 @@
     private bool isMobileNavMode;
 
     private sealed record ClientLocalDateInfo(string? Date, string? TimeZone);
-
-    private bool ShowConnectivityBanner =>
-        !Connectivity.IsEffectivelyOnline ||
-        Connectivity.IsSyncing ||
-        !string.IsNullOrWhiteSpace(Connectivity.LastSyncError) ||
-        !string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage);
-
-    private string GetConnectivityBannerCssClass()
-    {
-        if (!Connectivity.IsEffectivelyOnline)
-        {
-            return "is-offline";
-        }
-        if (!string.IsNullOrWhiteSpace(Connectivity.LastSyncError))
-        {
-            return "is-error";
-        }
-        if (Connectivity.IsSyncing)
-        {
-            return "is-syncing";
-        }
-        if (!string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage))
-        {
-            return "is-synced";
-        }
-        return "is-online";
-    }
-
-    private string GetConnectivityBannerText()
-    {
-        if (!Connectivity.IsEffectivelyOnline)
-        {
-            var lastSynced = Connectivity.FormatLastSyncedLocal();
-            var baseText = !string.IsNullOrWhiteSpace(lastSynced)
-                ? $"Offline-läge · Senast synkad {lastSynced}"
-                : "Offline-läge";
-            return Connectivity.PendingCount > 0
-                ? $"{baseText} · {Connectivity.PendingCount} väntande"
-                : baseText;
-        }
-        if (!string.IsNullOrWhiteSpace(Connectivity.LastSyncError))
-        {
-            return Connectivity.LastSyncError!;
-        }
-        if (Connectivity.IsSyncing)
-        {
-            return Connectivity.PendingCount > 0
-                ? $"Synkroniserar {Connectivity.PendingCount} ändring{(Connectivity.PendingCount == 1 ? "" : "ar")}…"
-                : "Synkroniserar…";
-        }
-        if (!string.IsNullOrWhiteSpace(Connectivity.TransientStatusMessage))
-        {
-            return Connectivity.TransientStatusMessage!;
-        }
-        return "Ansluten";
-    }
 
     protected override void OnInitialized()
     {

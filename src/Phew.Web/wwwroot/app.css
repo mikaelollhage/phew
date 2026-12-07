@@ -10660,6 +10660,20 @@ fluent-dialog.rating-modal-dialog::part(control) {
   line-height: 1.35;
 }
 
+.offline-status-banner.is-transient {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 901;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+[data-theme="light"] .offline-status-banner.is-transient {
+  box-shadow: 0 6px 16px rgba(23, 70, 56, 0.14);
+}
+
 .offline-status-banner-inner {
   display: flex;
   align-items: center;

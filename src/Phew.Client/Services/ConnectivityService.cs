@@ -2,29 +2,68 @@ using System.Globalization;
 
 namespace Phew.Client.Services;
 
+public enum ConnectivityBannerKind
+{
+    Hidden,
+    Offline,
+    Error,
+    Syncing,
+    Synced
+}
+
+public sealed record ConnectivityBannerState(
+    ConnectivityBannerKind Kind,
+    string CssClass,
+    string Message,
+    bool IsTransient)
+{
+    public static readonly ConnectivityBannerState Hidden = new(
+        ConnectivityBannerKind.Hidden,
+        string.Empty,
+        string.Empty,
+        IsTransient: false);
+
+    public bool IsVisible => Kind != ConnectivityBannerKind.Hidden;
+}
+
 /// <summary>
 /// Shared client connectivity and synchronization state for the WASM shell.
-/// Aggregates browser online status, server reachability, per-module sync status,
-/// pending operation counts, actual last successful sync timestamp, and transient
-/// reconnection/sync-completion notices.
+/// Separates internal synchronization state (browser online status, server reachability,
+/// per-module sync activity, pending operation counts, unresolved conflicts, errors, and
+/// last successful sync timestamp) from user-facing banner notification policy.
 /// </summary>
 public sealed class ConnectivityService : IDisposable
 {
+    private static readonly TimeSpan TransientStatusDuration = TimeSpan.FromSeconds(3.5);
+
+    private readonly TimeProvider _timeProvider;
     private readonly Dictionary<string, ModuleSyncState> _moduleStates = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _transientCts;
+    private bool _isRecoverySessionActive;
     private bool _disposed;
 
-    private sealed record ModuleSyncState(bool IsSyncing, int PendingCount, string? LastSyncError);
+    private sealed record ModuleSyncState(
+        bool IsSyncing,
+        int PendingCount,
+        string? LastSyncError,
+        int UnresolvedConflictCount);
+
+    public ConnectivityService(TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     public bool IsBrowserOnline { get; private set; } = true;
     public bool IsServerReachable { get; private set; } = true;
     public bool IsSyncing { get; private set; }
     public int PendingCount { get; private set; }
+    public int UnresolvedConflictCount { get; private set; }
     public string? LastSyncError { get; private set; }
     public string? TransientStatusMessage { get; private set; }
     public DateTimeOffset? LastSyncedAt { get; private set; }
 
     public bool IsEffectivelyOnline => IsBrowserOnline && IsServerReachable;
+    public ConnectivityBannerState BannerState => BuildBannerState();
 
     public event Action? OnChanged;
     public event Action<DateTimeOffset>? OnLastSyncedAtChanged;
@@ -36,7 +75,7 @@ public sealed class ConnectivityService : IDisposable
 
     public void RecordSuccessfulSync(DateTimeOffset? syncedAtUtc = null)
     {
-        var timestamp = (syncedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var timestamp = (syncedAtUtc ?? _timeProvider.GetUtcNow()).ToUniversalTime();
         if (LastSyncedAt.HasValue && timestamp <= LastSyncedAt.Value)
         {
             return;
@@ -79,13 +118,18 @@ public sealed class ConnectivityService : IDisposable
             {
                 changed = true;
             }
+            if (_isRecoverySessionActive || TransientStatusMessage != null)
+            {
+                changed = true;
+            }
+            _isRecoverySessionActive = false;
             ClearTransientStatusInternal();
         }
         if (changed)
         {
             if (!wasEffectivelyOnline && IsEffectivelyOnline)
             {
-                ShowTransientStatusInternal(PendingCount > 0 ? null : "Anslutningen är tillbaka");
+                HandleConnectivityRestoredInternal();
             }
             OnChanged?.Invoke();
         }
@@ -103,38 +147,47 @@ public sealed class ConnectivityService : IDisposable
         if (!reachable)
         {
             ClearAllModuleSyncingInternal();
+            _isRecoverySessionActive = false;
             ClearTransientStatusInternal();
         }
-        else if (!wasEffectivelyOnline && IsEffectivelyOnline && !IsSyncing)
+        else if (!wasEffectivelyOnline && IsEffectivelyOnline)
         {
-            ShowTransientStatusInternal(PendingCount > 0 ? null : "Anslutningen är tillbaka");
+            HandleConnectivityRestoredInternal();
         }
 
         OnChanged?.Invoke();
     }
 
-    public void UpdateSyncState(bool isSyncing, int pendingCount, string? lastSyncError = null)
+    public void UpdateSyncState(bool isSyncing, int pendingCount, string? lastSyncError = null, int unresolvedConflictCount = 0)
     {
-        UpdateModuleSyncState("default", isSyncing, pendingCount, lastSyncError);
+        UpdateModuleSyncState("default", isSyncing, pendingCount, lastSyncError, unresolvedConflictCount);
     }
 
-    public void UpdateModuleSyncState(string module, bool isSyncing, int pendingCount, string? lastSyncError = null)
+    public void UpdateModuleSyncState(
+        string module,
+        bool isSyncing,
+        int pendingCount,
+        string? lastSyncError = null,
+        int unresolvedConflictCount = 0)
     {
         var key = string.IsNullOrWhiteSpace(module) ? "default" : module.Trim();
-        var prevTotalPending = PendingCount;
-        var prevSyncing = IsSyncing;
-        var prevError = LastSyncError;
 
-        _moduleStates[key] = new ModuleSyncState(isSyncing, Math.Max(0, pendingCount), lastSyncError);
+        _moduleStates[key] = new ModuleSyncState(
+            isSyncing,
+            Math.Max(0, pendingCount),
+            lastSyncError,
+            Math.Max(0, unresolvedConflictCount));
 
         var nextSyncing = _moduleStates.Values.Any(s => s.IsSyncing);
         var nextPending = _moduleStates.Values.Sum(s => s.PendingCount);
+        var nextConflicts = _moduleStates.Values.Sum(s => s.UnresolvedConflictCount);
         var nextError = _moduleStates.Values
             .Select(s => s.LastSyncError)
             .FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
 
         if (IsSyncing == nextSyncing &&
             PendingCount == nextPending &&
+            UnresolvedConflictCount == nextConflicts &&
             string.Equals(LastSyncError, nextError, StringComparison.Ordinal))
         {
             return;
@@ -142,19 +195,32 @@ public sealed class ConnectivityService : IDisposable
 
         IsSyncing = nextSyncing;
         PendingCount = nextPending;
+        UnresolvedConflictCount = nextConflicts;
         LastSyncError = nextError;
 
-        if (IsSyncing || !string.IsNullOrWhiteSpace(LastSyncError))
+        if (!IsEffectivelyOnline)
         {
             ClearTransientStatusInternal();
         }
-        else if (IsEffectivelyOnline && prevTotalPending > 0 && nextPending == 0 && string.IsNullOrWhiteSpace(nextError))
+        else if (!string.IsNullOrWhiteSpace(LastSyncError))
         {
-            ShowTransientStatusInternal("Ändringar synkroniserade");
+            ClearTransientStatusInternal();
+            if (_isRecoverySessionActive && !IsSyncing && PendingCount == 0)
+            {
+                _isRecoverySessionActive = false;
+            }
         }
-        else if (prevSyncing && !nextSyncing && IsEffectivelyOnline && nextPending == 0 && string.IsNullOrWhiteSpace(nextError) && prevError != null)
+        else if (_isRecoverySessionActive && !IsSyncing && PendingCount == 0)
         {
-            ShowTransientStatusInternal("Synkronisering klar");
+            _isRecoverySessionActive = false;
+            if (UnresolvedConflictCount == 0)
+            {
+                ShowTransientStatusInternal("Ändringar synkroniserade");
+            }
+            else
+            {
+                ClearTransientStatusInternal();
+            }
         }
 
         OnChanged?.Invoke();
@@ -162,13 +228,65 @@ public sealed class ConnectivityService : IDisposable
 
     public void NotifySynced(string message = "Ändringar synkroniserade")
     {
-        if (!IsEffectivelyOnline || IsSyncing || !string.IsNullOrWhiteSpace(LastSyncError))
+        if (!IsEffectivelyOnline ||
+            IsSyncing ||
+            PendingCount > 0 ||
+            UnresolvedConflictCount > 0 ||
+            !string.IsNullOrWhiteSpace(LastSyncError))
         {
             return;
         }
 
         ShowTransientStatusInternal(message);
         OnChanged?.Invoke();
+    }
+
+    private void HandleConnectivityRestoredInternal()
+    {
+        ClearTransientStatusInternal();
+        if (PendingCount > 0)
+        {
+            _isRecoverySessionActive = true;
+        }
+        else
+        {
+            _isRecoverySessionActive = false;
+        }
+    }
+
+    private ConnectivityBannerState BuildBannerState()
+    {
+        if (!IsEffectivelyOnline)
+        {
+            var lastSynced = FormatLastSyncedLocal();
+            var baseText = !string.IsNullOrWhiteSpace(lastSynced)
+                ? $"Offline-läge · Senast synkad {lastSynced}"
+                : "Offline-läge";
+            var text = PendingCount > 0
+                ? $"{baseText} · {PendingCount} väntande"
+                : baseText;
+            return new ConnectivityBannerState(ConnectivityBannerKind.Offline, "is-offline", text, IsTransient: false);
+        }
+
+        if (!string.IsNullOrWhiteSpace(LastSyncError))
+        {
+            return new ConnectivityBannerState(ConnectivityBannerKind.Error, "is-error", LastSyncError!, IsTransient: false);
+        }
+
+        if (_isRecoverySessionActive && (IsSyncing || PendingCount > 0))
+        {
+            var text = PendingCount > 0
+                ? $"Synkroniserar {PendingCount} ändring{(PendingCount == 1 ? "" : "ar")}…"
+                : "Synkroniserar…";
+            return new ConnectivityBannerState(ConnectivityBannerKind.Syncing, "is-syncing", text, IsTransient: true);
+        }
+
+        if (!string.IsNullOrWhiteSpace(TransientStatusMessage))
+        {
+            return new ConnectivityBannerState(ConnectivityBannerKind.Synced, "is-synced", TransientStatusMessage!, IsTransient: true);
+        }
+
+        return ConnectivityBannerState.Hidden;
     }
 
     private void ShowTransientStatusInternal(string? message)
@@ -189,7 +307,7 @@ public sealed class ConnectivityService : IDisposable
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3.5), ct);
+            await Task.Delay(TransientStatusDuration, _timeProvider, ct);
             if (!ct.IsCancellationRequested && !_disposed && TransientStatusMessage != null)
             {
                 TransientStatusMessage = null;

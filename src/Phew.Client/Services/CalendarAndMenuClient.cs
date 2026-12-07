@@ -80,7 +80,8 @@ public sealed class CalendarAndMenuClient
     private async Task<CalendarWeekResponseDto?> MergePendingEventsIntoWeekAsync(CalendarWeek week, CalendarWeekResponseDto? baseWeek)
     {
         var pending = await GetPendingEnvelopeAsync();
-        _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: pending.Count);
+        var rejected = await GetRejectedSingleEventsAsync();
+        _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: pending.Count, unresolvedConflictCount: rejected.Count);
 
         var members = baseWeek?.FamilyMembers != null && baseWeek.FamilyMembers.Count > 0
             ? baseWeek.FamilyMembers
@@ -264,6 +265,8 @@ public sealed class CalendarAndMenuClient
             var rejected = await GetRejectedSingleEventsAsync();
             rejected.RemoveAll(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
             await SaveCachedStrictAsync(RejectedEventsCacheKey, rejected);
+            var pending = await GetPendingEnvelopeUnlockedAsync();
+            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: pending.Count, unresolvedConflictCount: rejected.Count);
         });
 
     public async Task<int> RetryRejectedSingleEventAsync(string opId, CancellationToken ct = default)
@@ -462,7 +465,12 @@ public sealed class CalendarAndMenuClient
             await WithPendingLockAsync(async () =>
             {
                 var finalList = await GetPendingEnvelopeUnlockedAsync();
-                _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: finalList.Count);
+                var rejectedList = await GetRejectedSingleEventsAsync();
+                _connectivity?.UpdateModuleSyncState(
+                    "calendar",
+                    isSyncing: false,
+                    pendingCount: finalList.Count,
+                    unresolvedConflictCount: rejectedList.Count);
             }, ct);
 
             return flushed;
