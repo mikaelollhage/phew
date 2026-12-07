@@ -4,8 +4,8 @@
 >
 > **Less noise. More life.**
 
-**Version:** 0.1 — Design foundations  
-**Date:** 2026-11-29  
+**Version:** 0.2 — Visual design baseline  
+**Date:** 2026-12-07  
 **Status:** Living document
 
 ## 1. Purpose
@@ -27,6 +27,29 @@ This document defines the design direction for PHEW!. It complements `ARCHITECTU
 - **Compactness must not compromise accessibility:** Reduce unnecessary vertical whitespace while preserving comfortable touch targets (`>= 44 × 44 px` on mobile) and text contrast.
 - **Validate designs using realistic content density:** Test layouts with dense, overlapping, multi-participant, and expanded items — not only sparse demonstration data.
 - **Adaptive, but predictable:** Personalization should reduce friction without introducing uncertainty. Adaptive interface elements should be transparent, stable and change gradually in response to sustained user behavior. Adaptive navigation must complement predictable primary navigation, not replace it.
+
+### PHEW! Visual Design Standard v1 — DESIGN-BASELINE-1
+
+The owner-approved calendar redesign (`CAL-UX-1.5`–`CAL-UX-1.6`) is the visual reference implementation for PHEW!. It establishes the quality baseline for new UI and future improvements, not a universal page template. The standard is normative; the application-wide rollout remains incremental.
+
+**Same visual identity. Different purpose-built layouts.**
+
+| Principle | Required design direction |
+| --- | --- |
+| Meaningful surface hierarchy | Distinguish page background, grouping surfaces and content surfaces where useful. Use cards to explain relationships, not to decorate every section. Avoid both flatness and unnecessary nesting. |
+| Balanced density | Prioritize useful content above the fold. Remove redundant controls, excessive padding and dead space before reducing text size or touch targets. Let content determine height. |
+| Semantic color | Use family and category colors consistently for identity, and brand green for primary actions, selections and meaningful states. Preserve non-color cues. |
+| Progressive disclosure | Keep essential information visible. Summarize secondary controls and reveal them inline when needed; make active filters understandable even when collapsed. Do not hide essential actions merely to save space. |
+| Clear hierarchy | Use readable primary titles, quieter metadata, one obvious primary action per context, and restrained secondary or destructive actions. |
+| Coherent visual language | Reuse existing typography, spacing, radii, borders, icons and restrained shadows. Maintain warmth and natural Swedish wording. |
+| Equal theme quality | Design Light and Dark surfaces deliberately, preserving distinct layers, readable contrast and semantic accents in both. |
+| Accessible mobile-first interaction | Preserve comfortable touch targets, keyboard access, focus, natural wrapping and narrow-screen usability. Adapt layouts to desktop rather than simply stretching them. |
+
+The calendar demonstrates these principles through compact day grouping, content-driven event cards, semantic participant rails, a clickable day axis and a collapsed filter summary. Its week layout, axis widths, rail dimensions and exact day-specific colors are module-specific decisions, not mandatory global component dimensions. Recipe imagery, shopping rows and other domain-specific layouts should retain their own useful character.
+
+The documented calendar surface values in section 8 are concrete visual references, not newly mandated global tokens. Inspect existing shared styles and Fluent UI integration before introducing or changing tokens. Reuse shared semantic tokens where their roles match; consolidate repeated patterns incrementally when real use cases justify it. Do not create a parallel design system, speculative component library or application-wide CSS rewrite.
+
+**Acceptance standard:** A page should feel recognizably PHEW!, make its most important content and actions immediately understandable, and use space and color intentionally. Review realistic sparse and dense content, expanded states, long labels, empty and filtered states, both themes and narrow mobile widths. Preserve existing behavior, offline parity, data integrity and accessibility. Consistency does not require identical layouts.
 
 ## 3. Brand and color
 
@@ -107,15 +130,15 @@ Major visual or interaction changes follow this workflow:
 
 1. Capture the current interface using screenshots and relevant interaction examples.
 2. Identify usability problems and opportunities to reduce visual complexity.
-3. Create an interactive prototype with representative content and relevant interactions.
-4. Review and refine the prototype with the owner.
+3. Explore alternatives with representative content and relevant interactions. Prefer lightweight clickable design visualizations during owner-led design discussions; a separate coded prototype is not required for ordinary UI work.
+4. Review and refine the design with the owner.
 5. Obtain explicit owner approval before production implementation.
 6. Translate the approved design into a focused implementation brief.
 7. Implement using existing application architecture and reusable components.
 8. Verify behavior, responsiveness, accessibility and both themes; perform physical-device verification where appropriate.
 9. Record approved reusable patterns in this document and update the backlog.
 
-Prototypes are design references, not production code. Their sample data and simulated interactions do not establish backend behavior. Preserve existing business rules, data integrity and functionality unless a separate functional change is approved.
+Design visualizations and prototypes are design references, not production code. Once the design is agreed, implement directly in existing components. Use a separate technical prototype only when uncertainty or risk warrants it. Their sample data and simulated interactions do not establish backend behavior. Preserve existing business rules, data integrity and functionality unless a separate functional change is approved.
 
 Minor bug fixes and narrowly scoped accessibility or consistency corrections do not require a full prototype. Material deviations from an approved design require owner review.
 
@@ -135,7 +158,7 @@ Building on `CAL-3`, `CAL-3.1` and `CAL-UX-1`, physical Android review showed th
 - Desktop-specific calendar optimization is intentionally deferred to **Phase 2 — Desktop Refinement**.
 - **Optional future improvement:** Temporary week-change feedback when the user swipes while the week heading is scrolled outside the viewport (not a current implementation requirement).
 
-The following evolving design patterns were established by `CAL-UX-1` and `CAL-UX-1.1` (intended as reusable references rather than rigid universal requirements for every future page):
+The following historical patterns were established by `CAL-UX-1` and `CAL-UX-1.1`. Where they conflict with the later `CAL-UX-1.5`–`CAL-UX-1.6` decisions below, the later decisions take precedence. In particular, the old always-visible filter, full-width day heading and separate time column are no longer the current calendar baseline:
 
 - **Page heading and primary action:** Concise sentence-case page title (`"Kalender"`) paired alongside the primary action (`"+ Ny händelse"`) in a compact, naturally wrapping header row.
 - **Compact period navigation:** Three-part navigation with compact `44 × 44 px` icon buttons on the left/right and centered period title (`Vecka 48, 2026`) plus secondary date interval (`23–29 november`), with a discreet `"Denna vecka"` return control when viewing another week.
@@ -164,6 +187,8 @@ To surface more calendar content above the fold without cramping touch targets, 
 
 - **Collapsed summary row (`.calendar-filter-toggle-btn`):** Defaults to collapsed when entering `/calendar` (and stays collapsed across reload/navigation while preserving stored filter state). Spans full width at `>= 44 px` height without an enclosing card, shadow, or horizontal dividers. Shows up to 6 family-color indicator dots on the left (filled for selected members, outlined for unselected members, plus a `+{N}` overflow badge for larger families) followed by a human-readable Swedish summary (`Alla aktiviteter`, `Ebba + gemensamma`, `2 av 4 medlemmar`, `2 av 4 medlemmar + gemensamma`, `Gemensamma`, `Inga valda`, `Ebba`, `Alla medlemmar`), and a filter icon + `"Filter"` + discreet chevron on the right.
 - **Inline expanded panel (`#calendar-filter-panel`):** Expands directly beneath the row with a subtle rounded surface in Light/Dark themes, retaining `"Visa aktiviteter för"`, `"Alla"`, individual member chips (now displaying family-color dots alongside existing non-color selection states), `"Återställ"`, and `"Visa gemensamma händelser"`. Filter updates apply immediately and persist via `phew.calendarMemberFilter`, keeping the panel open while adjusting filters and preserving selections when collapsed.
+
+**Reference acceptance:** The owner visually approved the compact filter and full-week presentation on physical Android in Light mode on 2026-12-07. Headless verification covers both themes and responsive widths. Physical Dark mode, swipe and filter persistence for the final revision are not confirmed by the latest screenshots; physical iOS remains unconfirmed.
 
 ### Connection and recovery status — PWA-UX-1 & Unified WASM Connectivity Banner
 
@@ -196,15 +221,27 @@ The owner has approved the minimalist **Home v0.5** redesign (`HOME-UX-2`) and a
 - **Today's dinner states:** Section heading `"Dagens middag"` outside the softly tinted surface with discreet semantic status (`"Spikad meny"` in green or `"Preliminär meny"` in gold/amber), `16:7` compact mobile image ratio when available, equal-width `"Laga!"` and `"Visa recept"` actions, rating interaction, and lightweight `"Visa hela veckomenyn →"` link. Empty state shows a calm utensil icon, `"Ingen middag planerad för idag"`, and `"Välj rätt i veckomenyn"` / `"Bläddra bland recept"`.
 - **Home calendar Hybrid presentation:** Reuses `CAL-UX-1.1` Hybrid tokens without an enclosing card: softly tinted `"Idag · N aktiviteter"` header, compact event rows with `3 px` muted green left accent, tabular time column, participants, location (Fluent `Location` icon), Fluent `ArrowSync`/`Alert` icons (no emojis), compact `"En lugn dag idag"` empty state, collapsed-by-default `"Resten av veckan"` disclosure with day-grouped Hybrid rows, and lightweight `"Öppna kalendern →"` link.
 
+**Next design review:** Home is the next owner-led design discussion under the new visual baseline. The existing Home v0.5 decisions remain in force until replacements are explicitly approved. Its older Hybrid calendar presentation is a candidate for harmonization, not an instruction to copy the full calendar layout.
+
 **Implementation & verification status:** Implemented in `HomePage.razor`, `QuickNavigationSection.razor`, `TodaysDinnerCard.razor`, `HomeCalendarSummarySection.razor`, `MainLayout.razor`, `app.html`, `quick-nav.js` and `app.css`; refined in `HOME-UX-2.1` (`Food` utensil icon for `Veckomeny` shortcut, `8 px` separation between info button and expanded panel, compact inline empty-dinner heading row, and `10 px` tighter quick-nav-to-dinner transition). Final owner acceptance and physical-device verification are tracked in [`BACKLOG.md`](BACKLOG.md).
 
 ## 9. Phased UI strategy & design review roadmap
 
 ### Mobile First, Desktop Refined (Approved 3-phase strategy)
 
-1. **Phase 1 — Mobile First Design:** Redesign and approve all application pages for mobile use. Preserve desktop functionality, accessibility and responsive compatibility throughout this phase. Desktop-specific visual optimization is intentionally deferred. `TODO-UX-1` remains last among active mobile UI redesign projects.
+1. **Phase 1 — Mobile First Design:** Assess all application pages against the visual baseline and approve their mobile presentation; redesign only where justified. Preserve desktop functionality, accessibility and responsive compatibility throughout this phase. Desktop-specific visual optimization is intentionally deferred. `TODO-UX-1` remains last among active mobile UI redesign projects.
 2. **Phase 2 — Desktop Refinement:** After mobile design approval, review and optimize each page for larger screens, including desktop-specific calendar layout improvements.
 3. **Phase 3 — Final Design Consistency Audit:** Review the entire application for consistency, accessibility, interaction quality and reusable design patterns.
+
+### Incremental visual consistency initiative
+
+Review Home next, then assess the remaining pages in coordination with `BACKLOG.md`. Classify each page after reviewing its actual mobile presentation:
+
+- **Retain:** Already meets the standard; no changes for their own sake.
+- **Harmonize:** Focused adjustments to shared visual patterns, spacing, surfaces, controls or metadata.
+- **Reconsider:** Owner-led design discussion where information hierarchy, density or interaction needs meaningful improvement.
+
+For substantial changes, agree on the design before implementation. Verify both themes, responsive behavior and affected interactions, then obtain physical-device approval. Record approved patterns here and implementation/verification status in the backlog. Do not pre-approve redesigns or introduce broad changes during unrelated work. Keep desktop refinement and the final consistency audit as separate phases.
 
 ### Page-by-page design inventory
 
@@ -218,7 +255,7 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 - [ ] Favorites
 - [ ] Weekly menu
 - [ ] Shopping list
-- [x] Calendar (`CAL-3`, `CAL-UX-1`, `CAL-UX-1.1` Hybrid and `CAL-UX-1.2` swipe navigation approved on physical Android; `CAL-UX-1.5` / `1.5.1` / `1.5.2` day containers, compact clickable mobile/desktop day axis, two-line card hierarchy & family color rail approved on physical Android; `CAL-UX-1.6` compact expandable filter bar implemented locally and verified in headless Edge at 320, 360, 390, 430 px and 1280×800 desktop in Light/Dark themes and with 8-member family; physical verification of `CAL-UX-1.6` pending)
+- [x] Calendar (`CAL-3`, `CAL-UX-1`, `CAL-UX-1.1` Hybrid and `CAL-UX-1.2` swipe navigation approved on physical Android; `CAL-UX-1.5` / `1.5.1` / `1.5.2` day containers, compact clickable mobile/desktop day axis, two-line card hierarchy & family color rail approved on physical Android; `CAL-UX-1.6` compact expandable filter bar implemented locally and verified in headless Edge at 320, 360, 390, 430 px and 1280×800 desktop in Light/Dark themes and with 8-member family; `CAL-UX-1.6` visually approved on physical Android in Light mode; final physical Dark mode, swipe and filter persistence checks unconfirmed)
 - [ ] To-do lists (`TODO-UX-1` — last among active mobile UI redesign projects)
 - [ ] Notifications
 - [ ] Settings
@@ -232,14 +269,14 @@ Coordinate implementation with the existing backlog. Preserve `TODO-UX-1` as the
 - **Owner:** Approves design direction, prototypes and production acceptance.
 - **Design collaboration:** Develops prototypes, design rationale and reusable patterns with the owner.
 - **Hydrogen:** Investigates and implements approved designs; reports deviations, limitations and verification results.
-- **Argon:** Performs independent read-only reviews when requested, including consistency, accessibility and regression risks.
+- **Neon (formerly Argon):** Performs independent read-only reviews when requested, including consistency, accessibility and regression risks.
 
-Hydrogen and Argon should consult this document before UI-related work. Do not introduce broad visual changes during unrelated functional tasks. Update this document when the owner approves a new reusable design decision. Record implementation and verification status in `BACKLOG.md`; record technical architecture decisions in `ARCHITECTURE.md`.
+Hydrogen and independent reviewers should consult this document before UI-related work. Do not introduce broad visual changes during unrelated functional tasks. Update this document when the owner approves a new reusable design decision. Record implementation and verification status in `BACKLOG.md`; record technical architecture decisions in `ARCHITECTURE.md`.
 
 ## 11. Evolution
 
 - **0.1:** Design foundations and Prototype First workflow.
-- **0.2 (proposed):** Visual language, typography, spacing and semantic tokens.
+- **0.2:** Visual Design Standard v1 established from the approved calendar; incremental harmonization and owner-led design visualization workflow. Full token consolidation remains future work.
 - **0.3 (proposed):** Reusable component and interaction patterns.
 - **1.0 (proposed):** Consolidated design system after page-by-page review and verification.
 
