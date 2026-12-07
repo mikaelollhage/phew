@@ -225,7 +225,7 @@
                     }
                 </div>
 
-                @if (EditScope != CalendarEditScope.SingleOccurrence && Connectivity.IsEffectivelyOnline)
+                @if (EditScope != CalendarEditScope.SingleOccurrence && Connectivity.IsEffectivelyOnline && !IsEditingPendingLocal)
                 {
                     <div class="calendar-form-recurrence-box">
                         <label class="calendar-checkbox-label">
@@ -366,6 +366,8 @@
     [Parameter] public CalendarEditScope EditScope { get; set; } = CalendarEditScope.NewEvent;
     [Parameter] public CalendarOccurrenceDto? OccurrenceToEdit { get; set; }
     [Parameter] public CalendarEventDetailDto? SeriesEventToEdit { get; set; }
+    [Parameter] public string? PendingOpIdToEdit { get; set; }
+    [Parameter] public CalendarEventInput? PendingInputToEdit { get; set; }
     [Parameter] public IReadOnlyList<FamilyMember> AvailableFamilyMembers { get; set; } = [];
     [Parameter] public EventCallback<DateOnly> OnSaved { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
@@ -394,14 +396,17 @@
     private bool _pendingScrollToOperationalError;
 
     private bool IsRecurring => isRecurring;
+    private bool IsEditingPendingLocal => !string.IsNullOrWhiteSpace(PendingOpIdToEdit) && PendingInputToEdit != null;
 
-    private string DialogTitle => EditScope switch
-    {
-        CalendarEditScope.NewEvent => "Ny händelse",
-        CalendarEditScope.SingleOccurrence => "Redigera detta tillfälle",
-        CalendarEditScope.EntireSeries => isRecurring ? "Redigera hela serien" : "Redigera händelse",
-        _ => "Händelse"
-    };
+    private string DialogTitle => IsEditingPendingLocal
+        ? "Redigera händelse"
+        : EditScope switch
+        {
+            CalendarEditScope.NewEvent => "Ny händelse",
+            CalendarEditScope.SingleOccurrence => "Redigera detta tillfälle",
+            CalendarEditScope.EntireSeries => isRecurring ? "Redigera hela serien" : "Redigera händelse",
+            _ => "Händelse"
+        };
 
     protected override void OnParametersSet()
     {
@@ -441,6 +446,28 @@
         _pendingScrollField = null;
         _pendingScrollToOperationalError = false;
         isSaving = false;
+
+        if (IsEditingPendingLocal && PendingInputToEdit != null)
+        {
+            title = PendingInputToEdit.Title ?? string.Empty;
+            dateString = PendingInputToEdit.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            isAllDay = PendingInputToEdit.IsAllDay;
+            startTimeString = PendingInputToEdit.StartTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "09:00";
+            endTimeString = PendingInputToEdit.EndTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
+            location = PendingInputToEdit.Location;
+            notes = PendingInputToEdit.Notes;
+            selectedMemberIds = PendingInputToEdit.ParticipantMemberIds?.Where(id => id > 0).Distinct().ToList() ?? [];
+            legacyParticipantNames = selectedMemberIds.Count == 0 && PendingInputToEdit.FamilyMembers != null
+                ? PendingInputToEdit.FamilyMembers.Where(n => !string.IsNullOrWhiteSpace(n)).ToList()
+                : [];
+            clearLegacyParticipants = false;
+            reminderMinutesBefore = PendingInputToEdit.ReminderMinutesBefore;
+            isRecurring = false;
+            recurrenceIntervalWeeks = 1;
+            recurrenceDaysMask = IsoWeekdayMaskExtensions.FromDate(PendingInputToEdit.StartDate);
+            recurrenceEndDateString = string.Empty;
+            return;
+        }
 
         if (EditScope == CalendarEditScope.NewEvent)
         {
@@ -739,7 +766,17 @@
                     RecurrenceEndDate = isRecurring ? parsedRecurrenceEndDate : null
                 };
 
-                if (EditScope == CalendarEditScope.EntireSeries && SeriesEventToEdit != null)
+                if (IsEditingPendingLocal && !string.IsNullOrWhiteSpace(PendingOpIdToEdit))
+                {
+                    var updated = await ApiClient.UpdatePendingSingleEventAsync(PendingOpIdToEdit, input);
+                    if (!updated)
+                    {
+                        operationalError = "Händelsen håller på att synkas och kan inte redigeras lokalt just nu.";
+                        _pendingScrollToOperationalError = true;
+                        return;
+                    }
+                }
+                else if (EditScope == CalendarEditScope.EntireSeries && SeriesEventToEdit != null)
                 {
                     await ApiClient.UpdateEventAsync(SeriesEventToEdit.Id, input);
                 }
@@ -749,14 +786,15 @@
                 }
                 else
                 {
+                    var opId = !isRecurring ? CalendarAndMenuClient.CreateOperationId() : null;
                     try
                     {
-                        await ApiClient.CreateEventAsync(input);
+                        await ApiClient.CreateEventAsync(input, opId);
                     }
                     catch (HttpRequestException) when (!isRecurring)
                     {
                         Connectivity.UpdateServerReachable(false);
-                        await ApiClient.QueueOfflineSingleEventAsync(input);
+                        await ApiClient.QueueOfflineSingleEventAsync(input, existingOpId: opId, everSubmitted: true);
                     }
                 }
             }

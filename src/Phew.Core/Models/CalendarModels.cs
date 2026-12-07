@@ -24,6 +24,8 @@ public sealed record CalendarOccurrenceDto
     public int RecurrenceIntervalWeeks { get; init; }
     public IsoWeekdayMask RecurrenceDaysOfWeekMask { get; init; }
     public DateOnly? RecurrenceEndDate { get; init; }
+    public string? PendingOpId { get; init; }
+    public bool CanMutateLocally { get; init; }
 }
 
 /// <summary>

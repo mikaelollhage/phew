@@ -13,6 +13,7 @@ public sealed class TodoItemDto
     public DateTimeOffset UpdatedAt { get; set; }
     public bool IsLocalOnly { get; set; }
     public string? LocalItemId { get; set; }
+    public bool CanMutateLocally { get; set; }
 }
 
 public sealed class TodoListDto

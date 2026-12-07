@@ -22,6 +22,7 @@ import {
     createSetCheckedOperation,
     createUniqueId,
     isTerminalOutcome,
+    normalizeQuickAddText,
     normalizeServerSnapshot,
     resolveEffectiveOutcome
 } from './shopping-sync-model.js';
@@ -334,6 +335,251 @@ export class ShoppingOfflineStore {
             });
         });
         this._notifyChange('outbox');
+        return result;
+    }
+
+    /**
+     * Atomically claims the next batch of pending operations for submission and
+     * durably marks them everSubmitted = true BEFORE any network request is dispatched.
+     * Eliminates TOCTOU races between sync submission and local edits/deletes.
+     */
+    async claimBatchForSubmission(maxBatchSize, requestContext = null) {
+        const result = await withOfflineLock(OUTBOX_LOCK_NAME, async () => {
+            const db = await this._db.open();
+            try {
+                const tx = db.transaction(
+                    [OFFLINE_STORES.SNAPSHOTS, OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META],
+                    'readwrite'
+                );
+
+                const currentSnapshot = await requestToPromise(
+                    tx.objectStore(OFFLINE_STORES.SNAPSHOTS).get(SHOPPING_MODULE)
+                );
+                const existingMeta = await requestToPromise(
+                    tx.objectStore(OFFLINE_STORES.SYNC_META).get(SHOPPING_MODULE)
+                );
+
+                if (requestContext && !matchesRequestContext(requestContext, currentSnapshot, existingMeta)) {
+                    await transactionDone(tx);
+                    return { claimed: false, reason: 'stale_context', batchOps: [], changed: false };
+                }
+
+                const opsStore = tx.objectStore(OFFLINE_STORES.PENDING_OPS);
+                const existingOps = await requestToPromise(opsStore.index('byModule').getAll(SHOPPING_MODULE));
+                const sorted = (existingOps || []).slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
+                const batchOps = sorted.slice(0, maxBatchSize);
+
+                let changed = false;
+                for (let i = 0; i < batchOps.length; i++) {
+                    const op = batchOps[i];
+                    if (op && op.everSubmitted !== true) {
+                        const updated = Object.assign({}, op, { everSubmitted: true });
+                        opsStore.put(updated);
+                        batchOps[i] = updated;
+                        changed = true;
+                    }
+                }
+
+                await transactionDone(tx);
+                return { claimed: true, reason: null, batchOps, changed };
+            } catch (err) {
+                throw toStorageError(err, 'Kunde inte förbereda väntande ändringar för synkronisering.');
+            }
+        }, this._navigator);
+
+        if (result.claimed && result.changed) {
+            this._notifyChange('outbox');
+        }
+        return result;
+    }
+
+    /**
+     * Edits a locally created, provably unsent (everSubmitted === false) shopping item.
+     * Rotates opId as defense-in-depth while preserving seq and localItemId so dependent
+     * set_checked operations remain linked.
+     */
+    async updateLocalItem(localItemId, rawText) {
+        if (typeof localItemId !== 'string' || !localItemId.trim()) {
+            throw new Error('localItemId krävs.');
+        }
+        const normalized = normalizeQuickAddText(rawText);
+        if (!normalized) {
+            throw new Error('Varans namn får inte vara tomt.');
+        }
+
+        const now = new Date().toISOString();
+        const result = await withOfflineLock(OUTBOX_LOCK_NAME, async () => {
+            const db = await this._db.open();
+            try {
+                const tx = db.transaction(
+                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META],
+                    'readwrite'
+                );
+
+                const opsStore = tx.objectStore(OFFLINE_STORES.PENDING_OPS);
+                const metaStore = tx.objectStore(OFFLINE_STORES.SYNC_META);
+                const existingOps = await requestToPromise(opsStore.index('byModule').getAll(SHOPPING_MODULE));
+                const existingMeta = await requestToPromise(metaStore.get(SHOPPING_MODULE));
+
+                const targetOp = (existingOps || []).find(
+                    (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
+                );
+
+                if (!targetOp || targetOp.everSubmitted !== false) {
+                    await transactionDone(tx);
+                    return { updated: false, reason: 'already_submitted', op: null };
+                }
+
+                const rotatedOp = Object.assign({}, targetOp, {
+                    opId: createUniqueId('op'),
+                    rawText: normalized,
+                    itemLabel: normalized,
+                    everSubmitted: false
+                });
+
+                opsStore.delete(targetOp.opId);
+                opsStore.put(rotatedOp);
+
+                for (const op of existingOps || []) {
+                    if (
+                        op &&
+                        op.type === OP_TYPES.SET_CHECKED &&
+                        op.targetLocalItemId === localItemId &&
+                        op.everSubmitted === false
+                    ) {
+                        opsStore.put(Object.assign({}, op, { itemLabel: normalized }));
+                    }
+                }
+
+                if (existingMeta) {
+                    metaStore.put(Object.assign({}, existingMeta, { lastLocalWriteAt: now }));
+                }
+
+                await transactionDone(tx);
+                return { updated: true, reason: null, op: rotatedOp };
+            } catch (err) {
+                throw toStorageError(err, 'Kunde inte uppdatera den lokala varan.');
+            }
+        }, this._navigator);
+
+        if (result.updated) {
+            this._notifyChange('outbox');
+        }
+        return result;
+    }
+
+    /**
+     * Deletes a locally created, provably unsent (everSubmitted === false) shopping item,
+     * removes any dependent set_checked operations, and contiguously compacts all remaining
+     * unsent operation sequence numbers in a single transaction to prevent sequence gaps.
+     */
+    async deleteLocalItem(localItemId) {
+        if (typeof localItemId !== 'string' || !localItemId.trim()) {
+            throw new Error('localItemId krävs.');
+        }
+
+        const now = new Date().toISOString();
+        const result = await withOfflineLock(OUTBOX_LOCK_NAME, async () => {
+            const db = await this._db.open();
+            try {
+                const tx = db.transaction(
+                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META],
+                    'readwrite'
+                );
+
+                const opsStore = tx.objectStore(OFFLINE_STORES.PENDING_OPS);
+                const metaStore = tx.objectStore(OFFLINE_STORES.SYNC_META);
+                const existingOps = await requestToPromise(opsStore.index('byModule').getAll(SHOPPING_MODULE));
+                const existingMeta = await requestToPromise(metaStore.get(SHOPPING_MODULE));
+
+                const sortedOps = (existingOps || []).slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
+                const targetOp = sortedOps.find(
+                    (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
+                );
+
+                if (!targetOp || targetOp.everSubmitted !== false) {
+                    await transactionDone(tx);
+                    return { deleted: false, reason: 'already_submitted', rawText: null, wasChecked: false };
+                }
+
+                // Defensive invariant check: all ops at or after targetOp.seq and all dependent ops must be unsent
+                for (const op of sortedOps) {
+                    if (!op) continue;
+                    const isDependent = op.type === OP_TYPES.SET_CHECKED && op.targetLocalItemId === localItemId;
+                    if ((op.seq >= targetOp.seq || isDependent) && op.everSubmitted !== false) {
+                        await transactionDone(tx);
+                        return { deleted: false, reason: 'already_submitted', rawText: null, wasChecked: false };
+                    }
+                }
+
+                let wasChecked = false;
+                const removedOps = [];
+                const submittedPrefix = [];
+                const unsentRemaining = [];
+
+                for (const op of sortedOps) {
+                    if (!op) continue;
+                    const isTarget = op.opId === targetOp.opId;
+                    const isDependent = op.type === OP_TYPES.SET_CHECKED && op.targetLocalItemId === localItemId;
+                    if (isTarget || isDependent) {
+                        removedOps.push(op);
+                        if (isDependent) {
+                            wasChecked = Boolean(op.desiredChecked);
+                        }
+                    } else if (op.everSubmitted !== false) {
+                        submittedPrefix.push(op);
+                    } else {
+                        unsentRemaining.push(op);
+                    }
+                }
+
+                let baseSeq = existingMeta?.lastAcceptedClientSeq || 0;
+                for (const op of submittedPrefix) {
+                    if (Number.isInteger(op.seq) && op.seq > baseSeq) {
+                        baseSeq = op.seq;
+                    }
+                }
+
+                // Delete removed ops and any unsent ops whose seq will shift (avoids unique byModuleSeq collisions)
+                for (const op of removedOps) {
+                    opsStore.delete(op.opId);
+                }
+                const opsToReinsert = [];
+                for (let i = 0; i < unsentRemaining.length; i++) {
+                    const op = unsentRemaining[i];
+                    const nextSeqValue = baseSeq + i + 1;
+                    if (op.seq !== nextSeqValue) {
+                        opsStore.delete(op.opId);
+                        opsToReinsert.push(Object.assign({}, op, { seq: nextSeqValue }));
+                    }
+                }
+                for (const op of opsToReinsert) {
+                    opsStore.put(op);
+                }
+
+                if (existingMeta) {
+                    const nextSeq = baseSeq + unsentRemaining.length + 1;
+                    metaStore.put(Object.assign({}, existingMeta, {
+                        nextSeq,
+                        lastLocalWriteAt: now
+                    }));
+                }
+
+                await transactionDone(tx);
+                return {
+                    deleted: true,
+                    reason: null,
+                    rawText: targetOp.rawText,
+                    wasChecked
+                };
+            } catch (err) {
+                throw toStorageError(err, 'Kunde inte ta bort den lokala varan.');
+            }
+        }, this._navigator);
+
+        if (result.deleted) {
+            this._notifyChange('outbox');
+        }
         return result;
     }
 

@@ -876,6 +876,295 @@ public class WasmProductionComponentTests : TestContext
         CalendarEventFormValidator.RecurrenceDaysRequiredMessage.Should().Contain("återkommande");
     }
 
+    [Fact]
+    public void CalendarDayCard_ShowsEditAndDelete_OnlyForMutableLocalEventsOffline()
+    {
+        var date = new DateOnly(2026, 12, 8);
+        var mutableLocal = new CalendarOccurrenceDto
+        {
+            CalendarEventId = -1,
+            PendingOpId = "cal_op_mutable",
+            CanMutateLocally = true,
+            Title = "Lokal träning",
+            Date = date,
+            OriginalDate = date,
+            IsAllDay = true
+        };
+        var submittedLocal = new CalendarOccurrenceDto
+        {
+            CalendarEventId = -2,
+            PendingOpId = "cal_op_submitted",
+            CanMutateLocally = false,
+            Title = "Synkande träning",
+            Date = date,
+            OriginalDate = date,
+            IsAllDay = true
+        };
+
+        var expanded = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CalendarDisplayHelper.GetOccurrenceKey(mutableLocal),
+            CalendarDisplayHelper.GetOccurrenceKey(submittedLocal)
+        };
+
+        var cut = RenderComponent<CalendarDayCard>(p => p
+            .Add(c => c.Date, date)
+            .Add(c => c.DisableServerMutations, true)
+            .Add(c => c.Occurrences, [mutableLocal, submittedLocal])
+            .Add(c => c.ExpandedOccurrenceKeys, expanded));
+
+        // Only the mutable local event should render Edit and Delete buttons
+        cut.FindAll(".calendar-event-edit-btn").Count.Should().Be(1);
+        cut.FindAll(".calendar-event-delete-btn").Count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CalendarAndMenuClient_LocalEditDeleteAndFlushConcurrency_RespectsEverSubmittedInvariant()
+    {
+        var jsStore = new Dictionary<string, string>(StringComparer.Ordinal);
+        var jsStub = new InMemoryTier2JsRuntime(jsStore);
+        var connectivity = new ConnectivityService();
+
+        var firstPostStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFirstPostComplete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sentIdempotencyKeys = new List<string>();
+        var sentTitles = new List<string>();
+
+        var handler = new DelegateHttpMessageHandler(async req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/v1/calendar/events")
+            {
+                var key = req.Headers.TryGetValues("X-Idempotency-Key", out var vals) ? vals.FirstOrDefault() ?? "" : "";
+                sentIdempotencyKeys.Add(key);
+                var body = await req.Content!.ReadFromJsonAsync<CalendarEventInput>();
+                sentTitles.Add(body?.Title ?? "");
+
+                if (sentTitles.Count == 1)
+                {
+                    firstPostStarted.TrySetResult();
+                    await allowFirstPostComplete.Task;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = JsonContent.Create(new { id = sentTitles.Count })
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { }) };
+        });
+
+        var client = new CalendarAndMenuClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, jsStub, connectivity);
+
+        // 1. Queue two unsent local events offline
+        await client.QueueOfflineSingleEventAsync(new CalendarEventInput { Title = "Felstavat", StartDate = new DateOnly(2026, 12, 8), IsAllDay = true });
+        await client.QueueOfflineSingleEventAsync(new CalendarEventInput { Title = "Ta bort mig", StartDate = new DateOnly(2026, 12, 8), IsAllDay = true });
+
+        var pending = await client.GetPendingOccurrencesInRangeAsync(new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 13));
+        pending.Count.Should().Be(2);
+        pending.All(p => p.CanMutateLocally && !string.IsNullOrWhiteSpace(p.PendingOpId)).Should().BeTrue();
+
+        // 2. Edit first unsent event and delete second unsent event
+        var updated = await client.UpdatePendingSingleEventAsync(pending[0].PendingOpId!, new CalendarEventInput
+        {
+            Title = "Rättstavat",
+            StartDate = new DateOnly(2026, 12, 8),
+            IsAllDay = true
+        });
+        updated.Should().BeTrue();
+
+        var deleted = await client.DeletePendingSingleEventAsync(pending[1].PendingOpId!);
+        deleted.Should().BeTrue();
+
+        var afterLocalEdits = await client.GetPendingOccurrencesInRangeAsync(new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 13));
+        afterLocalEdits.Count.Should().Be(1);
+        afterLocalEdits[0].Title.Should().Be("Rättstavat");
+        var flushingOpId = afterLocalEdits[0].PendingOpId!;
+
+        // 3. Start flush: while first POST is in flight, verify item is immutable AND a concurrently queued event is NOT lost
+        var flushTask = client.FlushPendingSingleEventsAsync();
+        await firstPostStarted.Task;
+
+        // Mutating the in-flight event must fail
+        (await client.UpdatePendingSingleEventAsync(flushingOpId, new CalendarEventInput { Title = "För sent", StartDate = new DateOnly(2026, 12, 8), IsAllDay = true }))
+            .Should().BeFalse();
+        (await client.DeletePendingSingleEventAsync(flushingOpId)).Should().BeFalse();
+
+        // Concurrently queueing a brand-new event while flush is in-flight must survive flush completion
+        await client.QueueOfflineSingleEventAsync(new CalendarEventInput { Title = "Köad under flush", StartDate = new DateOnly(2026, 12, 9), IsAllDay = true });
+
+        allowFirstPostComplete.SetResult();
+        var flushedCount = await flushTask;
+        flushedCount.Should().Be(1);
+        sentTitles.Should().ContainSingle().Which.Should().Be("Rättstavat");
+        sentIdempotencyKeys.Should().ContainSingle().Which.Should().Be(flushingOpId);
+
+        // The concurrently queued event must still be present and mutable
+        var remaining = await client.GetPendingOccurrencesInRangeAsync(new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 13));
+        remaining.Should().ContainSingle();
+        remaining[0].Title.Should().Be("Köad under flush");
+        remaining[0].CanMutateLocally.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CalendarAndMenuClient_OnlineCreateFallback_ReusesSameOpIdAndMarksImmutable()
+    {
+        var jsStore = new Dictionary<string, string>(StringComparer.Ordinal);
+        var jsStub = new InMemoryTier2JsRuntime(jsStore);
+        var connectivity = new ConnectivityService();
+
+        var seenKeys = new List<string>();
+        var failFirst = true;
+        var handler = new DelegateHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/api/v1/calendar/events")
+            {
+                var key = req.Headers.TryGetValues("X-Idempotency-Key", out var vals) ? vals.FirstOrDefault() ?? "" : "";
+                seenKeys.Add(key);
+                if (failFirst)
+                {
+                    failFirst = false;
+                    throw new HttpRequestException("Simulated lost response");
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = JsonContent.Create(new { id = 99 })
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { }) });
+        });
+
+        var client = new CalendarAndMenuClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, jsStub, connectivity);
+        var input = new CalendarEventInput { Title = "Tandläkare", StartDate = new DateOnly(2026, 12, 10), IsAllDay = true };
+        var opId = CalendarAndMenuClient.CreateOperationId();
+
+        // Simulate online create failing after request dispatch -> fallback queues with same OpId and everSubmitted=true
+        var act = async () => await client.CreateEventAsync(input, opId);
+        await act.Should().ThrowAsync<HttpRequestException>();
+        await client.QueueOfflineSingleEventAsync(input, existingOpId: opId, everSubmitted: true);
+
+        var queued = await client.GetPendingOccurrencesInRangeAsync(new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 13));
+        queued.Should().ContainSingle();
+        queued[0].PendingOpId.Should().Be(opId);
+        queued[0].CanMutateLocally.Should().BeFalse("an event whose online POST may have reached the server must be immutable");
+
+        // Flush replays with the exact same X-Idempotency-Key
+        var flushed = await client.FlushPendingSingleEventsAsync();
+        flushed.Should().Be(1);
+        seenKeys.Should().Equal(opId, opId);
+    }
+
+    [Fact]
+    public void ShoppingListPage_OfflineLocalRowMenu_EnablesEditAndDeleteOnlyWhenCanMutateLocally()
+    {
+        var initialState = new ShoppingWasmStateDto
+        {
+            HasSnapshot = true,
+            BrowserOnline = false,
+            ServerReachable = false,
+            CheckedServerOnce = true,
+            PendingCount = 2,
+            UncheckedItems =
+            [
+                new ShoppingWasmItemDto
+                {
+                    Key = "loc:mutable-1",
+                    LocalItemId = "mutable-1",
+                    DisplayText = "2 dl mjlk",
+                    Name = "2 dl mjlk",
+                    IsLocalOnly = true,
+                    CanMutateLocally = true
+                },
+                new ShoppingWasmItemDto
+                {
+                    Key = "loc:submitted-2",
+                    LocalItemId = "submitted-2",
+                    DisplayText = "1 pkt kaffe",
+                    Name = "1 pkt kaffe",
+                    IsLocalOnly = true,
+                    CanMutateLocally = false
+                }
+            ]
+        };
+
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(initialState);
+
+        var cut = RenderComponent<ShoppingListPage>();
+        var menuButtons = cut.FindAll(".shopping-row-menu-btn");
+        menuButtons.Count.Should().Be(2);
+
+        // Open menu for mutable local item: Edit & Delete enabled; Move up & Move down disabled
+        menuButtons.ElementAt(0).Click();
+        cut.Find(".shopping-move-up-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-move-down-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-menu-edit-btn").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".shopping-menu-delete-btn").HasAttribute("disabled").Should().BeFalse();
+
+        // Open menu for already-submitted local item: all 4 actions disabled
+        cut.FindAll(".shopping-row-menu-btn").ElementAt(1).Click();
+        cut.Find(".shopping-move-up-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-move-down-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-menu-edit-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-menu-delete-btn").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void TodoPage_OfflineLocalRowMenu_ShowsEditAndDeleteWithoutMove_OnlyWhenCanMutateLocally()
+    {
+        var initialState = new TodoWasmStateDto
+        {
+            HasSnapshot = true,
+            BrowserOnline = false,
+            ServerReachable = false,
+            PendingCount = 2,
+            Lists =
+            [
+                new TodoListDto
+                {
+                    Id = 1,
+                    Name = "Hemma",
+                    Items =
+                    [
+                        new TodoItemDto
+                        {
+                            Id = -1,
+                            TodoListId = 1,
+                            Title = "Lokal uppgift",
+                            IsLocalOnly = true,
+                            LocalItemId = "todo_loc_1",
+                            CanMutateLocally = true,
+                            SortOrder = 1
+                        },
+                        new TodoItemDto
+                        {
+                            Id = -2,
+                            TodoListId = 1,
+                            Title = "Synkande uppgift",
+                            IsLocalOnly = true,
+                            LocalItemId = "todo_loc_2",
+                            CanMutateLocally = false,
+                            SortOrder = 2
+                        }
+                    ]
+                }
+            ]
+        };
+
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(initialState);
+
+        var cut = RenderComponent<TodoPage>();
+        // Only the mutable local item should render a row menu button offline
+        var menuButtons = cut.FindAll(".todo-task-menu-btn");
+        menuButtons.Count.Should().Be(1);
+
+        menuButtons.ElementAt(0).Click();
+        cut.FindAll(".todo-move-up-btn").Should().BeEmpty();
+        cut.FindAll(".todo-move-down-btn").Should().BeEmpty();
+        cut.FindAll(".todo-edit-task-btn").Count.Should().Be(1);
+        cut.FindAll(".todo-delete-task-btn").Count.Should().Be(1);
+    }
+
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);

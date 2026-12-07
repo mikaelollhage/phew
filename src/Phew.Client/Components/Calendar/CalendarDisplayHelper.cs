@@ -28,7 +28,9 @@ public static class CalendarDisplayHelper
     public static string GetShortSwedishDayName(int dayIndex) => ShortSwedishDayNames[dayIndex];
 
     public static string GetOccurrenceKey(CalendarOccurrenceDto occurrence) =>
-        $"{occurrence.CalendarEventId}:{occurrence.OriginalDate:yyyy-MM-dd}";
+        !string.IsNullOrWhiteSpace(occurrence.PendingOpId)
+            ? $"pending:{occurrence.PendingOpId}"
+            : $"{occurrence.CalendarEventId}:{occurrence.OriginalDate:yyyy-MM-dd}";
 
     public static string FormatDayHeadingSentenceCase(DateOnly date)
     {

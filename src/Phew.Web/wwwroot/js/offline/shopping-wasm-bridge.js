@@ -67,7 +67,8 @@ export function createShoppingWasmBridge(deps = {}) {
             isChecked: Boolean(item.isChecked),
             checkedOrder: item.checkedOrder ?? null,
             sortOrder: item.sortOrder ?? 0,
-            isLocalOnly: Boolean(item.isLocalOnly)
+            isLocalOnly: Boolean(item.isLocalOnly),
+            canMutateLocally: Boolean(item.canMutateLocally)
         };
     }
 
@@ -330,6 +331,51 @@ export function createShoppingWasmBridge(deps = {}) {
         return dto;
     }
 
+    async function updateLocalItem(localItemId, rawText) {
+        lastError = null;
+        const result = await store.updateLocalItem(localItemId, rawText);
+        const dto = await buildStateDto();
+        if (result.updated && isBrowserOnline()) {
+            void syncNow(false);
+        }
+        return {
+            success: Boolean(result.updated),
+            reason: result.reason || null,
+            rawText: result.op?.rawText || null,
+            wasChecked: false,
+            state: dto
+        };
+    }
+
+    async function deleteLocalItem(localItemId) {
+        lastError = null;
+        const result = await store.deleteLocalItem(localItemId);
+        const dto = await buildStateDto();
+        return {
+            success: Boolean(result.deleted),
+            reason: result.reason || null,
+            rawText: result.rawText || null,
+            wasChecked: Boolean(result.wasChecked),
+            state: dto
+        };
+    }
+
+    async function restoreLocalDeletedItem(rawText, wasChecked) {
+        lastError = null;
+        const addResult = await store.enqueueAddItem(rawText);
+        if (wasChecked && addResult?.op?.localItemId) {
+            await store.enqueueSetChecked({
+                key: `loc:${addResult.op.localItemId}`,
+                desiredChecked: true
+            });
+        }
+        const dto = await buildStateDto();
+        if (isBrowserOnline()) {
+            void syncNow(false);
+        }
+        return dto;
+    }
+
     async function acceptServerReset() {
         lastError = null;
         await syncEngine.refreshSnapshot({ allowIdentityReset: true });
@@ -347,6 +393,9 @@ export function createShoppingWasmBridge(deps = {}) {
         getState: buildStateDto,
         enqueueSetChecked,
         enqueueAddItem,
+        updateLocalItem,
+        deleteLocalItem,
+        restoreLocalDeletedItem,
         syncNow,
         acceptServerReset,
         dismissConflict

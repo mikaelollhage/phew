@@ -33,6 +33,16 @@ public sealed class ShoppingWasmItemDto
     public long? CheckedOrder { get; set; }
     public int SortOrder { get; set; }
     public bool IsLocalOnly { get; set; }
+    public bool CanMutateLocally { get; set; }
+}
+
+public sealed class ShoppingLocalMutationResultDto
+{
+    public bool Success { get; set; }
+    public string? Reason { get; set; }
+    public string? RawText { get; set; }
+    public bool WasChecked { get; set; }
+    public ShoppingWasmStateDto State { get; set; } = new();
 }
 
 public sealed class ShoppingWasmConflictDto

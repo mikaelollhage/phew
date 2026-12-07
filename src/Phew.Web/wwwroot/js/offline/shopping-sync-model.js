@@ -76,7 +76,8 @@ export function createSetCheckedOperation({
     itemLabel = '',
     seq,
     opId,
-    createdAt
+    createdAt,
+    everSubmitted = false
 }) {
     const hasServerId = Number.isInteger(targetServerItemId) && targetServerItemId > 0;
     const hasLocalId = typeof targetLocalItemId === 'string' && targetLocalItemId.trim().length > 0;
@@ -104,11 +105,12 @@ export function createSetCheckedOperation({
         desiredChecked,
         expectedState: hasServerId ? expectedState : null,
         itemLabel: String(itemLabel || '').trim(),
+        everSubmitted: everSubmitted === true ? true : false,
         createdAt: createdAt || new Date().toISOString()
     };
 }
 
-export function createAddItemOperation({ rawText, seq, opId, localItemId, createdAt }) {
+export function createAddItemOperation({ rawText, seq, opId, localItemId, createdAt, everSubmitted = false }) {
     const normalized = normalizeQuickAddText(rawText);
     if (!normalized) {
         throw new Error('rawText must be a non-empty string.');
@@ -124,6 +126,7 @@ export function createAddItemOperation({ rawText, seq, opId, localItemId, create
         localItemId: localItemId || createUniqueId('local'),
         rawText: normalized,
         itemLabel: normalized,
+        everSubmitted: everSubmitted === true ? true : false,
         createdAt: createdAt || new Date().toISOString()
     };
 }
@@ -277,7 +280,8 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
             category: rawItem.department ? String(rawItem.department) : '',
             isChecked: Boolean(rawItem.isChecked),
             checkedOrder,
-            isLocalOnly: false
+            isLocalOnly: false,
+            canMutateLocally: false
         };
         itemsByKey.set(key, item);
         serverKeyById.set(rawItem.id, key);
@@ -313,7 +317,8 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                 category: '',
                 isChecked: false,
                 checkedOrder: null,
-                isLocalOnly: true
+                isLocalOnly: true,
+                canMutateLocally: op.everSubmitted === false
             });
             orderedKeys.push(locKey);
         } else if (op.type === OP_TYPES.SET_CHECKED) {

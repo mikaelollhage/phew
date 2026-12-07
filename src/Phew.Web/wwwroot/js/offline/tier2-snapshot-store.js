@@ -13,7 +13,7 @@ export async function getTier2Snapshot(key) {
     }
 }
 
-export async function saveTier2Snapshot(key, data) {
+export async function saveTier2Snapshot(key, data, throwOnError = false) {
     try {
         const database = await db.open();
         const tx = database.transaction([STORE_NAMES.SNAPSHOTS], 'readwrite');
@@ -22,7 +22,10 @@ export async function saveTier2Snapshot(key, data) {
             data,
             updatedAt: new Date().toISOString()
         }));
-    } catch (_) {
+    } catch (err) {
+        if (throwOnError) {
+            throw err;
+        }
         // Non-fatal: cache write failure should not break online UI
     }
 }

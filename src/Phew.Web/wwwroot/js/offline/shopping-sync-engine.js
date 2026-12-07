@@ -257,7 +257,20 @@ export class ShoppingSyncEngine {
                         contextGeneration: state.meta.contextGeneration || 1
                     };
 
-                    const batchOps = state.pendingOps.slice(0, MAX_OPERATIONS_PER_BATCH);
+                    const claim = await this._store.claimBatchForSubmission(
+                        MAX_OPERATIONS_PER_BATCH,
+                        requestContext
+                    );
+                    if (!claim.claimed) {
+                        this._clearRetryTimer();
+                        this._emit({ type: SYNC_EVENTS.STALE_CONTEXT, serverReachable: true });
+                        return { status: 'stale_context', serverReachable: true };
+                    }
+                    const batchOps = claim.batchOps;
+                    if (!batchOps || batchOps.length === 0) {
+                        break;
+                    }
+
                     const payload = {
                         contractVersion: SYNC_CONTRACT_VERSION,
                         clientId: requestContext.clientId,

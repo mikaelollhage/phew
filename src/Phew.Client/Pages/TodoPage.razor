@@ -162,7 +162,7 @@
         </div>
     }
 
-    @if (openTaskMenuId.HasValue || openMenuListId.HasValue)
+    @if (!string.IsNullOrEmpty(openTaskMenuKey) || openMenuListId.HasValue)
     {
         <div class="ingredient-row-menu-backdrop @(openMenuListId.HasValue ? "todo-list-menu-backdrop" : "")"
              @onclick="CloseAllMenus"
@@ -566,7 +566,7 @@
     private readonly Dictionary<int, string> quickAddDraftsByListId = new();
 
     private int? openMenuListId;
-    private int? openTaskMenuId;
+    private string? openTaskMenuKey;
     private bool showCreateListForm;
     private string newListName = string.Empty;
     private string? listFormError;
@@ -578,6 +578,7 @@
     private string? renameError;
 
     private int? editingItemId;
+    private string? editingLocalItemId;
     private string editItemTitle = string.Empty;
     private string? editItemNotes;
     private bool showEditItemNotes;
@@ -597,7 +598,10 @@
 
     private readonly FeedbackState feedbackState = new();
     private DeletedTodoSnapshotDto? undoSnapshot;
-    private string? undoActionText => undoSnapshot != null ? "Ångra" : null;
+    private LocalDeletedTodoUndo? undoLocalDeletedItem;
+    private string? undoActionText => (undoSnapshot != null || undoLocalDeletedItem != null) ? "Ångra" : null;
+
+    private sealed record LocalDeletedTodoUndo(int TodoListId, string Title, string? Notes, bool WasCompleted);
 
     private bool CanRunServerActions => state.BrowserOnline && state.ServerReachable;
 
@@ -622,12 +626,16 @@
 
     private RenderFragment RenderTaskRow(TodoItemDto item, int groupIndex, int groupCount, bool isReadOnly) => __builder =>
     {
-        var isEditing = !isReadOnly && !item.IsLocalOnly && editingItemId == item.Id;
-        var canShowMenu = !isReadOnly && !isEditing && CanRunServerActions && !item.IsLocalOnly;
-        var isMenuOpen = canShowMenu && openTaskMenuId == item.Id;
+        var isLocalMutable = item.IsLocalOnly && item.CanMutateLocally && !string.IsNullOrWhiteSpace(item.LocalItemId);
+        var isServerMutable = !item.IsLocalOnly && CanRunServerActions;
+        var isEditing = !isReadOnly && (isLocalMutable
+            ? editingLocalItemId == item.LocalItemId
+            : (!item.IsLocalOnly && editingItemId == item.Id));
+        var canShowMenu = !isReadOnly && !isEditing && (isServerMutable || isLocalMutable);
+        var rowKey = item.LocalItemId ?? $"item-{item.Id}";
+        var isMenuOpen = canShowMenu && openTaskMenuKey == rowKey;
         var canMoveUp = groupIndex > 0;
         var canMoveDown = groupIndex < groupCount - 1;
-        var rowKey = item.LocalItemId ?? $"item-{item.Id}";
 
         <div @key="rowKey"
              class="todo-task-row @(item.IsCompleted ? "is-completed" : "") @(isEditing ? "is-editing" : "")"
@@ -735,7 +743,7 @@
                             aria-label="@($"Åtgärder för {item.Title}")"
                             aria-haspopup="menu"
                             aria-expanded="@(isMenuOpen ? "true" : "false")"
-                            @onclick="@(() => ToggleTaskMenu(item.Id))"
+                            @onclick="@(() => ToggleTaskMenu(rowKey))"
                             @onclick:stopPropagation="true">
                         <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
                     </button>
@@ -746,23 +754,26 @@
                              role="menu"
                              aria-label="@($"Åtgärder för {item.Title}")"
                              @onclick:stopPropagation="true">
-                            <button type="button"
-                                    role="menuitem"
-                                    class="ingredient-row-menu-item todo-move-up-btn"
-                                    disabled="@(!canMoveUp || isMutatingServer)"
-                                    @onclick="@(() => MoveItemAsync(item, groupIndex - 1))">
-                                <span class="ingredient-row-menu-icon" aria-hidden="true">↑</span>
-                                <span>Flytta upp</span>
-                            </button>
-                            <button type="button"
-                                    role="menuitem"
-                                    class="ingredient-row-menu-item todo-move-down-btn"
-                                    disabled="@(!canMoveDown || isMutatingServer)"
-                                    @onclick="@(() => MoveItemAsync(item, groupIndex + 1))">
-                                <span class="ingredient-row-menu-icon" aria-hidden="true">↓</span>
-                                <span>Flytta ned</span>
-                            </button>
-                            <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                            @if (isServerMutable)
+                            {
+                                <button type="button"
+                                        role="menuitem"
+                                        class="ingredient-row-menu-item todo-move-up-btn"
+                                        disabled="@(!canMoveUp || isMutatingServer)"
+                                        @onclick="@(() => MoveItemAsync(item, groupIndex - 1))">
+                                    <span class="ingredient-row-menu-icon" aria-hidden="true">↑</span>
+                                    <span>Flytta upp</span>
+                                </button>
+                                <button type="button"
+                                        role="menuitem"
+                                        class="ingredient-row-menu-item todo-move-down-btn"
+                                        disabled="@(!canMoveDown || isMutatingServer)"
+                                        @onclick="@(() => MoveItemAsync(item, groupIndex + 1))">
+                                    <span class="ingredient-row-menu-icon" aria-hidden="true">↓</span>
+                                    <span>Flytta ned</span>
+                                </button>
+                                <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                            }
                             <button type="button"
                                     role="menuitem"
                                     class="ingredient-row-menu-item todo-edit-task-btn"
@@ -831,10 +842,10 @@
     public Task CloseRowMenuFromJs()
     {
         if (isDisposed) return Task.CompletedTask;
-        if (openMenuListId.HasValue || openTaskMenuId.HasValue)
+        if (openMenuListId.HasValue || !string.IsNullOrEmpty(openTaskMenuKey))
         {
             openMenuListId = null;
-            openTaskMenuId = null;
+            openTaskMenuKey = null;
             StateHasChanged();
         }
         return Task.CompletedTask;
@@ -843,19 +854,19 @@
     private void CloseAllMenus()
     {
         openMenuListId = null;
-        openTaskMenuId = null;
+        openTaskMenuKey = null;
     }
 
     private void ToggleListMenu(int listId)
     {
-        openTaskMenuId = null;
+        openTaskMenuKey = null;
         openMenuListId = openMenuListId == listId ? null : listId;
     }
 
-    private void ToggleTaskMenu(int itemId)
+    private void ToggleTaskMenu(string rowKey)
     {
         openMenuListId = null;
-        openTaskMenuId = openTaskMenuId == itemId ? null : itemId;
+        openTaskMenuKey = openTaskMenuKey == rowKey ? null : rowKey;
     }
 
     private void HandleMenuKeyDown(KeyboardEventArgs e)
@@ -1042,7 +1053,7 @@
     }
 
     private bool HasUnsavedEditState() =>
-        renamingListId.HasValue || editingItemId.HasValue || showCreateListForm;
+        renamingListId.HasValue || editingItemId.HasValue || !string.IsNullOrWhiteSpace(editingLocalItemId) || showCreateListForm;
 
     private async Task RequestSelectListAsync(int listId, bool isArchived)
     {
@@ -1063,6 +1074,7 @@
         showSwitchListConfirm = false;
         renamingListId = null;
         editingItemId = null;
+        editingLocalItemId = null;
         showCreateListForm = false;
         if (pendingSwitchListId.HasValue)
         {
@@ -1322,7 +1334,17 @@
     private async Task BeginEditItemAsync(TodoItemDto item)
     {
         CloseAllMenus();
-        editingItemId = item.Id;
+        if (item.IsLocalOnly)
+        {
+            if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
+            editingItemId = null;
+            editingLocalItemId = item.LocalItemId;
+        }
+        else
+        {
+            editingItemId = item.Id;
+            editingLocalItemId = null;
+        }
         editItemTitle = item.Title;
         editItemNotes = item.Notes;
         showEditItemNotes = !string.IsNullOrWhiteSpace(item.Notes);
@@ -1341,19 +1363,38 @@
     private void CancelEditItem()
     {
         editingItemId = null;
+        editingLocalItemId = null;
         showEditItemNotes = false;
         editItemError = null;
     }
 
     private async Task SaveEditItemAsync()
     {
-        if (!editingItemId.HasValue || isMutatingServer || string.IsNullOrWhiteSpace(editItemTitle)) return;
+        if ((!editingItemId.HasValue && string.IsNullOrWhiteSpace(editingLocalItemId)) || isMutatingServer || string.IsNullOrWhiteSpace(editItemTitle)) return;
         isMutatingServer = true;
         editItemError = null;
         try
         {
+            if (!string.IsNullOrWhiteSpace(editingLocalItemId))
+            {
+                var targetLocalId = editingLocalItemId;
+                var result = await JSRuntime.InvokeAsync<TodoLocalMutationResultDto>(
+                    "phewTodoWasm.updateLocalItem",
+                    targetLocalId,
+                    editItemTitle.Trim(),
+                    string.IsNullOrWhiteSpace(editItemNotes) ? null : editItemNotes.Trim());
+                editingLocalItemId = null;
+                showEditItemNotes = false;
+                await ApplyStateAsync(result.State, isInitialLoad: false);
+                if (!result.Success)
+                {
+                    feedbackState.ShowWarning("Uppgiften håller på att synkas och kunde inte ändras lokalt.");
+                }
+                return;
+            }
+
             await TodoClient.UpdateItemAsync(
-                editingItemId.Value,
+                editingItemId!.Value,
                 editItemTitle.Trim(),
                 string.IsNullOrWhiteSpace(editItemNotes) ? null : editItemNotes.Trim(),
                 editOriginalTitle,
@@ -1405,12 +1446,50 @@
     {
         CloseAllMenus();
         if (isMutatingServer) return;
+
+        if (item.IsLocalOnly)
+        {
+            if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
+            isMutatingServer = true;
+            try
+            {
+                var result = await JSRuntime.InvokeAsync<TodoLocalMutationResultDto>(
+                    "phewTodoWasm.deleteLocalItem",
+                    item.LocalItemId);
+                await ApplyStateAsync(result.State, isInitialLoad: false);
+                if (result.Success)
+                {
+                    undoSnapshot = null;
+                    undoLocalDeletedItem = new LocalDeletedTodoUndo(
+                        result.TodoListId > 0 ? result.TodoListId : item.TodoListId,
+                        string.IsNullOrWhiteSpace(result.Title) ? item.Title : result.Title,
+                        result.Notes,
+                        result.WasCompleted);
+                    feedbackState.ShowSuccess($"Tog bort \"{item.Title}\".");
+                }
+                else
+                {
+                    feedbackState.ShowWarning("Uppgiften håller på att synkas och kunde inte tas bort lokalt.");
+                }
+            }
+            catch
+            {
+                feedbackState.ShowError("Kunde inte ta bort uppgiften.");
+            }
+            finally
+            {
+                isMutatingServer = false;
+            }
+            return;
+        }
+
         isMutatingServer = true;
         try
         {
             var resp = await TodoClient.DeleteItemWithSnapshotAsync(item.Id, state.RestoreGeneration);
             if (resp is { Deleted: true, Snapshot: not null })
             {
+                undoLocalDeletedItem = null;
                 undoSnapshot = resp.Snapshot;
                 feedbackState.ShowSuccess($"Tog bort \"{item.Title}\".");
             }
@@ -1432,6 +1511,36 @@
 
     private async Task HandleUndoDeleteAsync()
     {
+        if (undoLocalDeletedItem != null)
+        {
+            var localUndo = undoLocalDeletedItem;
+            undoLocalDeletedItem = null;
+            undoSnapshot = null;
+            if (isMutatingServer) return;
+            isMutatingServer = true;
+            try
+            {
+                var updated = await JSRuntime.InvokeAsync<TodoWasmStateDto>(
+                    "phewTodoWasm.restoreLocalDeletedItem",
+                    localUndo.TodoListId,
+                    localUndo.Title,
+                    localUndo.Notes,
+                    localUndo.WasCompleted,
+                    state.RestoreGeneration);
+                feedbackState.Clear();
+                await ApplyStateAsync(updated, isInitialLoad: false);
+            }
+            catch
+            {
+                feedbackState.ShowError("Kunde inte ångra borttagningen.");
+            }
+            finally
+            {
+                isMutatingServer = false;
+            }
+            return;
+        }
+
         var snap = undoSnapshot;
         undoSnapshot = null;
         if (snap == null || isMutatingServer) return;
@@ -1455,7 +1564,11 @@
         }
     }
 
-    private void ClearUndoSnapshot() => undoSnapshot = null;
+    private void ClearUndoSnapshot()
+    {
+        undoSnapshot = null;
+        undoLocalDeletedItem = null;
+    }
 
     private void PromptClearCompleted(List<int> ids)
     {

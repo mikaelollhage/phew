@@ -31,3 +31,14 @@ public sealed class TodoConflictReviewDto
     public int StatusCode { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+public sealed class TodoLocalMutationResultDto
+{
+    public bool Success { get; set; }
+    public string? Reason { get; set; }
+    public int TodoListId { get; set; }
+    public string? Title { get; set; }
+    public string? Notes { get; set; }
+    public bool WasCompleted { get; set; }
+    public TodoWasmStateDto State { get; set; } = new();
+}

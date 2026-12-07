@@ -41,7 +41,7 @@ internal static class Tier2SnapshotHelper
         }
     }
 
-    public static async Task SaveSnapshotAsync<T>(IJSRuntime? jsRuntime, string key, T data)
+    public static async Task SaveSnapshotAsync<T>(IJSRuntime? jsRuntime, string key, T data, bool throwOnError = false)
     {
         if (jsRuntime == null || string.IsNullOrWhiteSpace(key))
         {
@@ -50,21 +50,48 @@ internal static class Tier2SnapshotHelper
 
         try
         {
-            await jsRuntime.InvokeVoidAsync("phewTier2Store.saveSnapshot", key, data);
+            if (throwOnError)
+            {
+                await jsRuntime.InvokeVoidAsync("phewTier2Store.saveSnapshot", key, data, true);
+            }
+            else
+            {
+                await jsRuntime.InvokeVoidAsync("phewTier2Store.saveSnapshot", key, data);
+            }
         }
-        catch (JSException)
+        catch (JSException ex)
         {
+            if (throwOnError && !ex.Message.Contains("Could not find", StringComparison.OrdinalIgnoreCase))
+            {
+                throw;
+            }
+
             try
             {
                 await using var module = await jsRuntime.InvokeAsync<IJSObjectReference>("import", ModulePath);
-                await module.InvokeVoidAsync("saveTier2Snapshot", key, data);
+                if (throwOnError)
+                {
+                    await module.InvokeVoidAsync("saveTier2Snapshot", key, data, true);
+                }
+                else
+                {
+                    await module.InvokeVoidAsync("saveTier2Snapshot", key, data);
+                }
             }
             catch
             {
+                if (throwOnError)
+                {
+                    throw;
+                }
             }
         }
         catch
         {
+            if (throwOnError)
+            {
+                throw;
+            }
         }
     }
 }

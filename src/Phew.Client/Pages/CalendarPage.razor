@@ -141,6 +141,8 @@
                         EditScope="formEditScope"
                         OccurrenceToEdit="formOccurrenceToEdit"
                         SeriesEventToEdit="formSeriesEventToEdit"
+                        PendingOpIdToEdit="formPendingOpIdToEdit"
+                        PendingInputToEdit="formPendingInputToEdit"
                         AvailableFamilyMembers="availableFamilyMembers"
                         OnSaved="HandleEventSavedAsync"
                         OnCancel="CloseEventFormModal" />
@@ -185,6 +187,8 @@
     private CalendarEditScope formEditScope = CalendarEditScope.NewEvent;
     private CalendarOccurrenceDto? formOccurrenceToEdit;
     private CalendarEventDetailDto? formSeriesEventToEdit;
+    private string? formPendingOpIdToEdit;
+    private CalendarEventInput? formPendingInputToEdit;
 
     private bool showRecurringScopeDialog;
     private CalendarOccurrenceDto? pendingRecurringOccurrence;
@@ -448,11 +452,40 @@
         formEditScope = CalendarEditScope.NewEvent;
         formOccurrenceToEdit = null;
         formSeriesEventToEdit = null;
+        formPendingOpIdToEdit = null;
+        formPendingInputToEdit = null;
         showEventFormModal = true;
     }
 
     private async Task HandleEditEventRequestedAsync(CalendarOccurrenceDto occurrence)
     {
+        if (occurrence.CalendarEventId < 0)
+        {
+            if (string.IsNullOrWhiteSpace(occurrence.PendingOpId) || !occurrence.CanMutateLocally)
+            {
+                feedback.ShowWarning("Händelsen håller på att synkas och kan inte redigeras lokalt just nu.");
+                await LoadWeekAsync(currentWeek.WeekStartDate, preserveFeedback: true);
+                return;
+            }
+
+            var (pendingInput, canMutateLocally) = await ApiClient.GetPendingEventForEditAsync(occurrence.PendingOpId);
+            if (pendingInput == null || !canMutateLocally)
+            {
+                feedback.ShowWarning("Händelsen håller på att synkas och kan inte redigeras lokalt just nu.");
+                await LoadWeekAsync(currentWeek.WeekStartDate, preserveFeedback: true);
+                return;
+            }
+
+            formInitialDate = pendingInput.StartDate;
+            formEditScope = CalendarEditScope.NewEvent;
+            formOccurrenceToEdit = null;
+            formSeriesEventToEdit = null;
+            formPendingOpIdToEdit = occurrence.PendingOpId;
+            formPendingInputToEdit = pendingInput;
+            showEventFormModal = true;
+            return;
+        }
+
         if (!Connectivity.IsEffectivelyOnline)
         {
             feedback.ShowWarning("Redigering av kalenderhändelser kräver serveranslutning.");
@@ -472,6 +505,19 @@
 
     private void HandleDeleteEventRequested(CalendarOccurrenceDto occurrence)
     {
+        if (occurrence.CalendarEventId < 0)
+        {
+            if (string.IsNullOrWhiteSpace(occurrence.PendingOpId) || !occurrence.CanMutateLocally)
+            {
+                feedback.ShowWarning("Händelsen håller på att synkas och kan inte raderas lokalt just nu.");
+                return;
+            }
+
+            pendingOneTimeDeleteOccurrence = occurrence;
+            showDeleteOneTimeConfirm = true;
+            return;
+        }
+
         if (!Connectivity.IsEffectivelyOnline)
         {
             feedback.ShowWarning("Radering av kalenderhändelser kräver serveranslutning.");
@@ -556,6 +602,28 @@
         CloseDeleteOneTimeConfirm();
         if (occurrence == null) return;
 
+        if (occurrence.CalendarEventId < 0 && !string.IsNullOrWhiteSpace(occurrence.PendingOpId))
+        {
+            try
+            {
+                var deleted = await ApiClient.DeletePendingSingleEventAsync(occurrence.PendingOpId);
+                if (deleted)
+                {
+                    feedback.ShowSuccess($"\"{occurrence.Title}\" togs bort.");
+                }
+                else
+                {
+                    feedback.ShowWarning("Händelsen håller på att synkas och kunde inte tas bort lokalt.");
+                }
+                await LoadWeekAsync(currentWeek.WeekStartDate, preserveFeedback: true);
+            }
+            catch
+            {
+                feedback.ShowError("Kunde inte radera händelsen. Försök igen.");
+            }
+            return;
+        }
+
         await DeleteEntireSeriesAsync(occurrence.CalendarEventId, occurrence.Title);
     }
 
@@ -602,6 +670,8 @@
         showEventFormModal = false;
         formOccurrenceToEdit = null;
         formSeriesEventToEdit = null;
+        formPendingOpIdToEdit = null;
+        formPendingInputToEdit = null;
     }
 
     private void CloseRecurringScopeDialog()

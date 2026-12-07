@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const assert = require('assert').strict;
 const path = require('path');
@@ -792,4 +792,111 @@ test('deriveShoppingListState orders checked items by CheckedOrder DESC with zer
     const synced = modelMod.deriveShoppingListState(syncedSnapshot, [], [], []);
     assert.deepEqual(synced.uncheckedItems.map((i) => i.name), optimistic.uncheckedItems.map((i) => i.name));
     assert.deepEqual(synced.checkedItems.map((i) => i.name), optimistic.checkedItems.map((i) => i.name));
+});
+
+test('OFFLINE-FINAL-1B: unsent local shopping item supports edit, delete with seq compaction, and blocks mutation after submission', async () => {
+    const { dbMod, storeMod, modelMod, engineMod } = await loadModules();
+    const idb = createInMemoryIndexedDb();
+    const db = new dbMod.PhewOfflineDatabase(idb);
+    const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
+    await store.saveServerSnapshot(makeSnapshot());
+
+    // Queue 3 unsent ops: add A (seq 1), check A (seq 2), add B (seq 3)
+    const addA = await store.enqueueAddItem('2 dl mjlk');
+    await store.enqueueSetChecked({ key: `loc:${addA.op.localItemId}`, desiredChecked: true });
+    const addB = await store.enqueueAddItem('1 pkt kaffe');
+
+    // Edit unsent local item A: updates rawText & dependent set_checked itemLabel, rotates opId, preserves seq & localItemId
+    const editRes = await store.updateLocalItem(addA.op.localItemId, '3 dl mjölk');
+    assert.equal(editRes.updated, true);
+    assert.notEqual(editRes.op.opId, addA.op.opId, 'opId should rotate on local edit');
+    assert.equal(editRes.op.seq, 1, 'seq must stay contiguous');
+    assert.equal(editRes.op.localItemId, addA.op.localItemId);
+
+    const stateAfterEdit = await store.readState();
+    const depCheck = stateAfterEdit.pendingOps.find((o) => o.type === 'set_checked' && o.targetLocalItemId === addA.op.localItemId);
+    assert.equal(depCheck.itemLabel, '3 dl mjölk');
+
+    const derivedAfterEdit = modelMod.deriveShoppingListState(
+        stateAfterEdit.snapshot,
+        stateAfterEdit.pendingOps,
+        stateAfterEdit.mappings,
+        stateAfterEdit.conflicts
+    );
+    const checkedA = derivedAfterEdit.checkedItems.find((i) => i.localItemId === addA.op.localItemId);
+    assert.ok(checkedA);
+    assert.equal(checkedA.name, '3 dl mjölk');
+    assert.equal(checkedA.canMutateLocally, true);
+
+    // Delete unsent local item A: cascades dependent set_checked and compacts B from seq 3 -> seq 1
+    const delRes = await store.deleteLocalItem(addA.op.localItemId);
+    assert.equal(delRes.deleted, true);
+    assert.equal(delRes.rawText, '3 dl mjölk');
+    assert.equal(delRes.wasChecked, true);
+
+    const stateAfterDelete = await store.readState();
+    assert.equal(stateAfterDelete.pendingOps.length, 1);
+    assert.equal(stateAfterDelete.pendingOps[0].localItemId, addB.op.localItemId);
+    assert.equal(stateAfterDelete.pendingOps[0].seq, 1, 'remaining unsent op must compact to seq 1 with zero gaps');
+    assert.equal(stateAfterDelete.meta.nextSeq, 2);
+
+    // Claim batch for submission -> durably marks everSubmitted = true BEFORE fetch
+    const claim = await store.claimBatchForSubmission(50);
+    assert.equal(claim.claimed, true);
+    assert.equal(claim.batchOps.length, 1);
+    assert.equal(claim.batchOps[0].everSubmitted, true);
+
+    // Editing or deleting B after submission claim must be rejected
+    const editAfterSubmit = await store.updateLocalItem(addB.op.localItemId, '2 pkt kaffe');
+    assert.equal(editAfterSubmit.updated, false);
+    assert.equal(editAfterSubmit.reason, 'already_submitted');
+
+    const delAfterSubmit = await store.deleteLocalItem(addB.op.localItemId);
+    assert.equal(delAfterSubmit.deleted, false);
+    assert.equal(delAfterSubmit.reason, 'already_submitted');
+
+    const derivedAfterSubmit = modelMod.deriveShoppingListState(
+        (await store.readState()).snapshot,
+        (await store.readState()).pendingOps,
+        [],
+        []
+    );
+    assert.equal(derivedAfterSubmit.uncheckedItems.find((i) => i.localItemId === addB.op.localItemId).canMutateLocally, false);
+
+    // Legacy op (everSubmitted === undefined) must be treated conservatively as immutable
+    const legacyState = modelMod.deriveShoppingListState(
+        makeSnapshot(),
+        [{ opId: 'legacy-op', seq: 1, type: 'add_item', localItemId: 'legacy-loc', rawText: 'Legacy vara' }],
+        [],
+        []
+    );
+    assert.equal(legacyState.uncheckedItems.find((i) => i.localItemId === 'legacy-loc').canMutateLocally, false);
+
+    // Verify sync engine sends compacted seq 1 cleanly
+    const sentSeqs = [];
+    const engine = new engineMod.ShoppingSyncEngine(store, {
+        fetchFn: async (url, init) => {
+            if (url.includes('/sync/operations')) {
+                const body = JSON.parse(init.body);
+                sentSeqs.push(...body.operations.map((o) => o.seq));
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        datasetId: 'ds-1',
+                        syncEpoch: 'ep-1',
+                        lastAcceptedClientSeq: 1,
+                        results: [{ opId: body.operations[0].opId, seq: 1, outcome: 'applied', localItemId: addB.op.localItemId, serverItemId: 50 }],
+                        snapshot: makeSnapshot({ serverRevision: 2 })
+                    })
+                };
+            }
+            return { ok: true, status: 200, json: async () => makeSnapshot({ serverRevision: 2 }) };
+        },
+        navigatorObj: null,
+        documentObj: null
+    });
+    const syncRes = await engine.syncNow();
+    assert.equal(syncRes.status, 'synced');
+    assert.deepEqual(sentSeqs, [1]);
 });

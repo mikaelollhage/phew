@@ -151,7 +151,8 @@
                                 <p class="calendar-event-empty-details">Ingen övrig information.</p>
                             }
 
-                            @if (!DisableServerMutations && occurrence.CalendarEventId > 0)
+                            @if ((!DisableServerMutations && occurrence.CalendarEventId > 0)
+                                || (occurrence.CalendarEventId < 0 && occurrence.CanMutateLocally && !string.IsNullOrWhiteSpace(occurrence.PendingOpId)))
                             {
                                 <div class="calendar-event-details-actions">
                                     <button type="button"

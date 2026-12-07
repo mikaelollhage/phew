@@ -15,15 +15,26 @@ import {
 const MODULE = 'todo';
 const RECOVERY_PROBE_DELAYS_MS = [3000, 5000, 10000, 20000, 30000];
 
-export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflictReviews = []) {
+export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflictReviews = [], itemMappings = []) {
     const baseLists = (snapshot && Array.isArray(snapshot.lists)) ? snapshot.lists : [];
     const lists = baseLists.map((list) => ({
         ...list,
-        items: Array.isArray(list.items) ? list.items.map((item) => ({ ...item })) : []
+        items: Array.isArray(list.items)
+            ? list.items.map((item) => ({ ...item, canMutateLocally: false }))
+            : []
     }));
 
     const localIdToItem = new Map();
     const serverIdToItem = new Map();
+    const mapByLocalId = new Map();
+
+    if (Array.isArray(itemMappings)) {
+        for (const m of itemMappings) {
+            if (m && typeof m.localItemId === 'string' && Number.isInteger(m.serverItemId)) {
+                mapByLocalId.set(m.localItemId, m.serverItemId);
+            }
+        }
+    }
 
     for (const list of lists) {
         for (const item of list.items) {
@@ -38,6 +49,10 @@ export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflict
         if (op.type === 'add_item') {
             const targetList = lists.find((l) => l.id === op.todoListId);
             if (!targetList) continue;
+            const mappedServerId = op.localItemId ? mapByLocalId.get(op.localItemId) : null;
+            if (mappedServerId && serverIdToItem.has(mappedServerId)) {
+                continue;
+            }
             const maxSort = targetList.items.reduce((m, i) => Math.max(m, i.sortOrder || 0), 0);
             const syntheticItem = {
                 id: nextTempId--,
@@ -50,16 +65,23 @@ export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflict
                 createdAt: op.createdAt || new Date().toISOString(),
                 updatedAt: op.createdAt || new Date().toISOString(),
                 isLocalOnly: true,
-                localItemId: op.localItemId
+                localItemId: op.localItemId,
+                canMutateLocally: op.everSubmitted === false
             };
             targetList.items.push(syntheticItem);
             if (op.localItemId) {
                 localIdToItem.set(op.localItemId, syntheticItem);
             }
         } else if (op.type === 'set_completed') {
-            const item = op.localItemId
-                ? localIdToItem.get(op.localItemId)
-                : serverIdToItem.get(op.itemId);
+            let item = null;
+            if (op.localItemId) {
+                const mappedServerId = mapByLocalId.get(op.localItemId);
+                item = (mappedServerId && serverIdToItem.get(mappedServerId))
+                    || localIdToItem.get(op.localItemId)
+                    || null;
+            } else {
+                item = serverIdToItem.get(op.itemId) || null;
+            }
             if (item) {
                 item.isCompleted = Boolean(op.isCompleted);
                 item.completedAt = op.isCompleted ? (op.createdAt || new Date().toISOString()) : null;
@@ -119,7 +141,15 @@ export function createTodoWasmBridge(deps = {}) {
 
     async function readRawState() {
         const database = await db.open();
-        const tx = database.transaction([STORE_NAMES.SNAPSHOTS, STORE_NAMES.PENDING_OPS, STORE_NAMES.CONFLICT_REVIEWS], 'readonly');
+        const hasMappingsStore = Boolean(
+            database.objectStoreNames &&
+            typeof database.objectStoreNames.contains === 'function' &&
+            database.objectStoreNames.contains(STORE_NAMES.ITEM_MAPPINGS)
+        );
+        const stores = hasMappingsStore
+            ? [STORE_NAMES.SNAPSHOTS, STORE_NAMES.PENDING_OPS, STORE_NAMES.CONFLICT_REVIEWS, STORE_NAMES.ITEM_MAPPINGS]
+            : [STORE_NAMES.SNAPSHOTS, STORE_NAMES.PENDING_OPS, STORE_NAMES.CONFLICT_REVIEWS];
+        const tx = database.transaction(stores, 'readonly');
         const snapReq = tx.objectStore(STORE_NAMES.SNAPSHOTS).get(MODULE);
         const opsStore = tx.objectStore(STORE_NAMES.PENDING_OPS);
         let opsReq;
@@ -141,16 +171,28 @@ export function createTodoWasmBridge(deps = {}) {
         const conflictStore = tx.objectStore(STORE_NAMES.CONFLICT_REVIEWS);
         const conflictIndex = conflictStore.index('byModule');
         const conflictsReq = conflictIndex.getAll(MODULE);
-        const [snapshot, allOps, allConflicts] = await Promise.all([
+        const mappingsPromise = hasMappingsStore
+            ? idbRequest(tx.objectStore(STORE_NAMES.ITEM_MAPPINGS).index('byModule').getAll(MODULE))
+            : Promise.resolve([]);
+        const [snapshot, allOps, allConflicts, allMappings] = await Promise.all([
             idbRequest(snapReq),
             idbRequest(opsReq),
-            idbRequest(conflictsReq)
+            idbRequest(conflictsReq),
+            mappingsPromise
         ]);
         const pendingOps = (allOps || []).filter((op) => op && op.module === MODULE);
         const conflictReviews = (allConflicts || [])
             .filter((c) => c && c.module === MODULE)
             .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
-        return { snapshot: snapshot || null, pendingOps, conflictReviews };
+        const itemMappings = (allMappings || []).filter((m) => m && m.module === MODULE);
+        return { snapshot: snapshot || null, pendingOps, conflictReviews, itemMappings };
+    }
+
+    function broadcastStateUpdate() {
+        if (!channel) return;
+        try {
+            channel.postMessage({ module: MODULE, type: 'state_updated' });
+        } catch (_) {}
     }
 
     async function getState() {
@@ -162,7 +204,7 @@ export function createTodoWasmBridge(deps = {}) {
             hasConflict,
             conflictMessage,
             lastError
-        }, raw.conflictReviews);
+        }, raw.conflictReviews, raw.itemMappings);
     }
 
     async function notifyDotNet() {
@@ -195,6 +237,46 @@ export function createTodoWasmBridge(deps = {}) {
         }, delay);
     }
 
+    function newOpId() {
+        return `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function newLocalItemId() {
+        return `todo_loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function buildAddItemOp({ todoListId, title, notes, seq, expectedRestoreGeneration, localItemId = newLocalItemId(), createdAt = new Date().toISOString() }) {
+        return {
+            opId: newOpId(),
+            module: MODULE,
+            seq,
+            type: 'add_item',
+            todoListId,
+            localItemId,
+            title,
+            notes: notes || null,
+            expectedRestoreGeneration,
+            everSubmitted: false,
+            createdAt
+        };
+    }
+
+    function buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq, expectedRestoreGeneration, createdAt = new Date().toISOString() }) {
+        return {
+            opId: newOpId(),
+            module: MODULE,
+            seq,
+            type: 'set_completed',
+            todoListId,
+            itemId: localItemId ? null : itemId,
+            localItemId: localItemId || null,
+            isCompleted: Boolean(isCompleted),
+            expectedRestoreGeneration,
+            everSubmitted: false,
+            createdAt
+        };
+    }
+
     async function enqueueAddItem(todoListId, title, notes = null, expectedRestoreGeneration = null) {
         const trimmed = (title || '').trim();
         if (!trimmed) return await getState();
@@ -202,25 +284,14 @@ export function createTodoWasmBridge(deps = {}) {
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
             const maxSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
-            const localItemId = `todo_loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const op = {
-                opId: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-                module: MODULE,
-                seq: maxSeq + 1,
-                type: 'add_item',
-                todoListId,
-                localItemId,
-                title: trimmed,
-                notes: notes || null,
-                expectedRestoreGeneration,
-                createdAt: new Date().toISOString()
-            };
+            const op = buildAddItemOp({ todoListId, title: trimmed, notes, seq: maxSeq + 1, expectedRestoreGeneration });
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             await idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).add(op));
         });
 
         await notifyDotNet();
+        broadcastStateUpdate();
         if (isBrowserOnline()) {
             void syncNow(false);
         }
@@ -231,28 +302,221 @@ export function createTodoWasmBridge(deps = {}) {
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
             const maxSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
-            const op = {
-                opId: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-                module: MODULE,
-                seq: maxSeq + 1,
-                type: 'set_completed',
-                todoListId,
-                itemId: localItemId ? null : itemId,
-                localItemId: localItemId || null,
-                isCompleted: Boolean(isCompleted),
-                expectedRestoreGeneration,
-                createdAt: new Date().toISOString()
-            };
+            const op = buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq: maxSeq + 1, expectedRestoreGeneration });
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             await idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).add(op));
         });
 
         await notifyDotNet();
+        broadcastStateUpdate();
         if (isBrowserOnline()) {
             void syncNow(false);
         }
         return await getState();
+    }
+
+    async function updateLocalItem(localItemId, title, notes = null) {
+        const trimmedTitle = (title || '').trim();
+        const normalizedNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
+        if (!localItemId || !trimmedTitle) {
+            return { success: false, reason: 'invalid_input', state: await getState() };
+        }
+
+        let outcome = { success: false, reason: 'already_submitted' };
+
+        await withOfflineLock(MODULE, async () => {
+            const raw = await readRawState();
+            const targetOp = raw.pendingOps.find(
+                (o) => o && o.type === 'add_item' && o.localItemId === localItemId
+            );
+            if (!targetOp || targetOp.everSubmitted !== false) {
+                return;
+            }
+
+            const rotatedOp = {
+                ...targetOp,
+                opId: newOpId(),
+                title: trimmedTitle,
+                notes: normalizedNotes,
+                everSubmitted: false
+            };
+
+            const database = await db.open();
+            const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
+            const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
+            await Promise.all([
+                idbRequest(store.delete(targetOp.opId)),
+                idbRequest(store.put(rotatedOp))
+            ]);
+
+            outcome = { success: true, reason: null };
+        });
+
+        await notifyDotNet();
+        if (outcome.success) {
+            broadcastStateUpdate();
+            if (isBrowserOnline()) {
+                void syncNow(false);
+            }
+        }
+        return { ...outcome, state: await getState() };
+    }
+
+    async function deleteLocalItem(localItemId) {
+        if (!localItemId) {
+            return {
+                success: false,
+                reason: 'invalid_input',
+                todoListId: 0,
+                title: null,
+                notes: null,
+                wasCompleted: false,
+                state: await getState()
+            };
+        }
+
+        let outcome = {
+            success: false,
+            reason: 'already_submitted',
+            todoListId: 0,
+            title: null,
+            notes: null,
+            wasCompleted: false
+        };
+
+        await withOfflineLock(MODULE, async () => {
+            const raw = await readRawState();
+            const sortedOps = [...raw.pendingOps].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+            const targetOp = sortedOps.find(
+                (o) => o && o.type === 'add_item' && o.localItemId === localItemId
+            );
+            if (!targetOp || targetOp.everSubmitted !== false) {
+                return;
+            }
+
+            const dependentOps = sortedOps.filter(
+                (o) => o && o.type === 'set_completed' && o.localItemId === localItemId
+            );
+            if (dependentOps.some((o) => o.everSubmitted !== false)) {
+                return;
+            }
+
+            let wasCompleted = false;
+            for (const dep of dependentOps) {
+                wasCompleted = Boolean(dep.isCompleted);
+            }
+
+            const database = await db.open();
+            const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
+            const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
+            const deletes = [idbRequest(store.delete(targetOp.opId))];
+            for (const dep of dependentOps) {
+                deletes.push(idbRequest(store.delete(dep.opId)));
+            }
+            await Promise.all(deletes);
+
+            outcome = {
+                success: true,
+                reason: null,
+                todoListId: targetOp.todoListId,
+                title: targetOp.title,
+                notes: targetOp.notes || null,
+                wasCompleted
+            };
+        });
+
+        await notifyDotNet();
+        if (outcome.success) {
+            broadcastStateUpdate();
+        }
+        return {
+            ...outcome,
+            state: await getState()
+        };
+    }
+
+    async function restoreLocalDeletedItem(todoListId, title, notes = null, wasCompleted = false, expectedRestoreGeneration = null) {
+        const trimmed = (title || '').trim();
+        if (!trimmed) return await getState();
+        const normalizedNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
+
+        // Keep add_item + optional set_completed in a single atomic IndexedDB transaction
+        // so Undo can never partially restore a completed task as open.
+        await withOfflineLock(MODULE, async () => {
+            const raw = await readRawState();
+            let nextSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0) + 1;
+            const localItemId = newLocalItemId();
+            const now = new Date().toISOString();
+
+            const addOp = buildAddItemOp({
+                todoListId,
+                title: trimmed,
+                notes: normalizedNotes,
+                seq: nextSeq++,
+                expectedRestoreGeneration,
+                localItemId,
+                createdAt: now
+            });
+
+            const database = await db.open();
+            const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
+            const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
+            const opsToPut = [idbRequest(store.add(addOp))];
+
+            if (wasCompleted) {
+                const completeOp = buildSetCompletedOp({
+                    todoListId,
+                    itemId: null,
+                    localItemId,
+                    isCompleted: true,
+                    seq: nextSeq++,
+                    expectedRestoreGeneration,
+                    createdAt: now
+                });
+                opsToPut.push(idbRequest(store.add(completeOp)));
+            }
+
+            await Promise.all(opsToPut);
+        });
+
+        await notifyDotNet();
+        broadcastStateUpdate();
+        if (isBrowserOnline()) {
+            void syncNow(false);
+        }
+        return await getState();
+    }
+
+    async function markPendingOpSubmitted(op) {
+        if (!op || op.everSubmitted === true) return;
+        const database = await db.open();
+        const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
+        await idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).put({ ...op, everSubmitted: true }));
+    }
+
+    async function completeAddOpWithMapping(opId, localItemId, serverItemId) {
+        const database = await db.open();
+        const hasMappingsStore = Boolean(
+            database.objectStoreNames &&
+            typeof database.objectStoreNames.contains === 'function' &&
+            database.objectStoreNames.contains(STORE_NAMES.ITEM_MAPPINGS)
+        );
+        if (hasMappingsStore && localItemId && Number.isInteger(serverItemId)) {
+            const tx = database.transaction([STORE_NAMES.PENDING_OPS, STORE_NAMES.ITEM_MAPPINGS], 'readwrite');
+            await Promise.all([
+                idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).delete(opId)),
+                idbRequest(tx.objectStore(STORE_NAMES.ITEM_MAPPINGS).put({
+                    key: `${MODULE}:${localItemId}`,
+                    module: MODULE,
+                    localItemId,
+                    serverItemId,
+                    createdAt: new Date().toISOString()
+                }))
+            ]);
+            return;
+        }
+        await removePendingOp(opId);
     }
 
     async function removePendingOp(opId) {
@@ -348,6 +612,7 @@ export function createTodoWasmBridge(deps = {}) {
                     title: review.title || '',
                     notes: review.notes || null,
                     expectedRestoreGeneration: currentRestoreGen,
+                    everSubmitted: false,
                     createdAt: new Date().toISOString()
                 }
                 : {
@@ -360,6 +625,7 @@ export function createTodoWasmBridge(deps = {}) {
                     localItemId: null,
                     isCompleted: Boolean(review.isCompleted),
                     expectedRestoreGeneration: currentRestoreGen,
+                    everSubmitted: false,
                     createdAt: new Date().toISOString()
                 };
 
@@ -415,9 +681,15 @@ export function createTodoWasmBridge(deps = {}) {
                         const raw = await readRawState();
                         const ops = [...raw.pendingOps].sort((a, b) => (a.seq || 0) - (b.seq || 0));
                         const localToServerId = new Map();
+                        for (const m of raw.itemMappings || []) {
+                            if (m && typeof m.localItemId === 'string' && Number.isInteger(m.serverItemId)) {
+                                localToServerId.set(m.localItemId, m.serverItemId);
+                            }
+                        }
 
                         for (const op of ops) {
                             if (op.type === 'add_item') {
+                                await markPendingOpSubmitted(op);
                                 const resp = await fetchFn('/api/v1/todo/items', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
@@ -434,7 +706,7 @@ export function createTodoWasmBridge(deps = {}) {
                                     if (op.localItemId && created && created.id) {
                                         localToServerId.set(op.localItemId, created.id);
                                     }
-                                    await removePendingOp(op.opId);
+                                    await completeAddOpWithMapping(op.opId, op.localItemId, created?.id ?? null);
                                 } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
                                     const reason = await extractErrorMessage(
                                         resp,
@@ -457,6 +729,7 @@ export function createTodoWasmBridge(deps = {}) {
                                     );
                                     continue;
                                 }
+                                await markPendingOpSubmitted(op);
                                 const resp = await fetchFn(`/api/v1/todo/items/${targetId}/completed`, {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
@@ -558,6 +831,13 @@ export function createTodoWasmBridge(deps = {}) {
         }
     }
 
+    function handleChannelMessage(event) {
+        const data = event && event.data ? event.data : event;
+        if (data && data.module === MODULE && data.type === 'state_updated') {
+            void notifyDotNet();
+        }
+    }
+
     async function init(ref) {
         dotNetRef = ref || null;
         if (!isInitialized) {
@@ -568,6 +848,13 @@ export function createTodoWasmBridge(deps = {}) {
             }
             if (typeof document !== 'undefined') {
                 document.addEventListener('visibilitychange', handleVisibilityChange);
+            }
+            if (channel) {
+                if (typeof channel.addEventListener === 'function') {
+                    channel.addEventListener('message', handleChannelMessage);
+                } else {
+                    channel.onmessage = handleChannelMessage;
+                }
             }
         }
         const initial = await getState();
@@ -591,6 +878,13 @@ export function createTodoWasmBridge(deps = {}) {
         if (typeof document !== 'undefined') {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         }
+        if (channel) {
+            if (typeof channel.removeEventListener === 'function') {
+                channel.removeEventListener('message', handleChannelMessage);
+            } else if (channel.onmessage === handleChannelMessage) {
+                channel.onmessage = null;
+            }
+        }
     }
 
     return {
@@ -599,6 +893,9 @@ export function createTodoWasmBridge(deps = {}) {
         getState,
         enqueueAddItem,
         enqueueSetCompleted,
+        updateLocalItem,
+        deleteLocalItem,
+        restoreLocalDeletedItem,
         syncNow,
         acceptServerReset,
         dismissConflict,

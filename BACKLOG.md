@@ -48,7 +48,7 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 - [ ] **Att göra — visuell CSS-paritet på fysisk Android (`P2`):** Ursprunglig `.todo-*`-markup och CSS återställd i `TodoPage.razor`. *Verifiera fysiskt:* kontrollera layout på Android efter PWA-uppdatering.
 - [ ] **Inköpslistans `Lokal`-markering (`P2`):** Tydlig `Lokal`-pill och kursiv stil (`.is-local-only`) i `ShoppingListPage.razor`. *Verifiera fysiskt.*
 - [ ] **Start-/laddningsindikator (`P2`):** Laddningskortet i `app.html` ersattes med diskret 2 px indikator efter `500 ms`. *Ägarbeslut efter fysisk kontroll:* acceptabel eller ta bort helt?
-- [ ] **Kalender — redigering/radering offline (`P2`):** Medvetet online-exklusivt (offline stöder läsning + snabbtillägg av enstaka händelser). *Verifiera/bekräfta* med ägaren att avsaknad av redigerings-/raderingsknappar offline uppfattas som tydlig avgränsning med lugn feedback.
+- [ ] **`OFFLINE-FINAL-1B` — Lokal redigering, radering och `"Ångra"` för osända lokala objekt (`P2`, `Implementerad lokalt (inväntar ägarverifiering)`):** Implementerad med beständig `everSubmitted`-invariant över Inköpslista (redigera mängd/enhet/namn, ta bort obockad/avbockad med `seq`-kompaktering, `"Ångra"`), Att göra (redigera titel/anteckning, ta bort med `set_completed`-kaskad, `"Ångra"`, persisterad `itemMappings` och `BroadcastChannel`) samt Kalender (redigera/radera lokala engångshändelser via `PendingOpId`, delad låsning, per-post flush-uppdatering och `X-Idempotency-Key` vid online-fallback). Omordning, serverbackade objekt och återkommande kalenderhändelser förblir online-exklusiva. *Fysisk Android-verifiering återstår* (flygplansläge: skapa → redigera → radera → `"Ångra"` → omladdning offline → återanslutning utan dubbletter/konflikter).
 
 ### B. Tidigare implementerade funktioner som saknar fysisk/formell ägarstängning
 - [ ] **`TODO-1B.2C` (Att göra — interaktion, `localStorage`-listval, `Escape`-fokus, livscykel):** Implementerad lokalt (portad till `Phew.Client/Pages/TodoPage.razor`). *Fysisk/webbläsarverifiering återstår — blockerar `TODO-1C`.*
@@ -81,6 +81,7 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 2. **`CAL-UX-1.4` — Bevara aktivitetens längd vid ändrad starttid (`Produktbeslut återstår`):** Besluta automatisk justering vs explicit förslag, hantering av manuell sluttid, heldag och midnattspassage.
 3. **`CAL-UX-1.5` — Visuell hierarki och familjefärger i kalendern (`Planerad / Ej påbörjad`):** Ägaren har valt **Alternativ B — Family Colors** (mjukt gröna dagrubriker, neutrala aktivitetskort, individuell färgaccent vid 1 deltagare, PHEW!-grön accent vid gemensamma/flera deltagare, färgprickar intill deltagarnamn). Inväntar separat implementationsuppdrag.
 4. **`UX-2` — Kompaktare notiser (`Produktbeslut återstår`):** Se över notispresentation så att den tar mindre plats.
+5. **Kalender — `"Redigera & försök igen"` för avvisade offline-händelser (`Planerad / Ej påbörjad`):** Uppskjuten från `OFFLINE-FINAL-1B`. Låt användaren öppna `CalendarEventFormModal` förifylld från `RejectedOfflineCalendarEvent.Input` direkt från `#calendar-rejected-offline-banner` för att korrigera valideringsfel (t.ex. borttagen deltagare eller ogiltig tid) innan omförsök.
 
 ---
 

@@ -14,6 +14,9 @@ public sealed class CalendarAndMenuClient
     private readonly IJSRuntime _jsRuntime;
     private readonly ConnectivityService? _connectivity;
     private readonly SemaphoreSlim _flushLock = new(1, 1);
+    private readonly SemaphoreSlim _pendingStoreLock = new(1, 1);
+
+    public static string CreateOperationId() => $"cal_op_{Guid.NewGuid():N}";
 
     public CalendarAndMenuClient(HttpClient http, IJSRuntime jsRuntime, ConnectivityService? connectivity = null)
     {
@@ -169,7 +172,9 @@ public sealed class CalendarAndMenuClient
                 ParticipantMemberIds = participantIds,
                 ReminderMinutesBefore = entry.Input.ReminderMinutesBefore,
                 IsRecurring = false,
-                IsException = false
+                IsException = false,
+                PendingOpId = entry.OpId,
+                CanMutateLocally = entry.EverSubmitted == false
             });
         }
 
@@ -245,6 +250,7 @@ public sealed class CalendarAndMenuClient
     {
         public string OpId { get; set; } = string.Empty;
         public CalendarEventInput Input { get; set; } = new();
+        public bool? EverSubmitted { get; set; }
     }
 
     public async Task<List<RejectedOfflineCalendarEvent>> GetRejectedSingleEventsAsync()
@@ -252,53 +258,107 @@ public sealed class CalendarAndMenuClient
         return await GetCachedAsync<List<RejectedOfflineCalendarEvent>>(RejectedEventsCacheKey) ?? new();
     }
 
-    public async Task DismissRejectedSingleEventAsync(string opId)
-    {
-        var rejected = await GetRejectedSingleEventsAsync();
-        rejected.RemoveAll(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
-        await SaveCachedAsync(RejectedEventsCacheKey, rejected);
-    }
+    public Task DismissRejectedSingleEventAsync(string opId) =>
+        WithPendingLockAsync(async () =>
+        {
+            var rejected = await GetRejectedSingleEventsAsync();
+            rejected.RemoveAll(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
+            await SaveCachedStrictAsync(RejectedEventsCacheKey, rejected);
+        });
 
     public async Task<int> RetryRejectedSingleEventAsync(string opId, CancellationToken ct = default)
     {
-        var rejected = await GetRejectedSingleEventsAsync();
-        var target = rejected.FirstOrDefault(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
-        if (target == null) return 0;
-
-        rejected.RemoveAll(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
-        await SaveCachedAsync(RejectedEventsCacheKey, rejected);
-
-        var pending = await GetPendingEnvelopeAsync();
-        pending.Add(new PendingOfflineCalendarEvent
+        var moved = await WithPendingLockAsync(async () =>
         {
-            OpId = $"cal_op_{Guid.NewGuid():N}",
-            Input = target.Input
-        });
-        await SaveCachedAsync(PendingEventsCacheKey, pending);
+            var rejected = await GetRejectedSingleEventsAsync();
+            var target = rejected.FirstOrDefault(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
+            if (target == null) return false;
 
-        return await FlushPendingSingleEventsAsync(ct);
+            rejected.RemoveAll(r => string.Equals(r.OpId, opId, StringComparison.Ordinal));
+            await SaveCachedStrictAsync(RejectedEventsCacheKey, rejected);
+
+            var pending = await GetPendingEnvelopeUnlockedAsync();
+            pending.Add(new PendingOfflineCalendarEvent
+            {
+                OpId = CreateOperationId(),
+                Input = target.Input,
+                EverSubmitted = false
+            });
+            await SaveCachedStrictAsync(PendingEventsCacheKey, pending);
+            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: pending.Count);
+            return true;
+        }, ct);
+
+        return moved ? await FlushPendingSingleEventsAsync(ct) : 0;
     }
 
     public async Task<List<CalendarEventInput>> GetPendingSingleEventsAsync()
     {
-        var envelope = await GetCachedAsync<List<PendingOfflineCalendarEvent>>(PendingEventsCacheKey);
-        if (envelope != null && envelope.Any(e => e.Input != null && !string.IsNullOrWhiteSpace(e.OpId)))
-        {
-            return envelope.Select(e => e.Input).ToList();
-        }
-        return await GetCachedAsync<List<CalendarEventInput>>(PendingEventsCacheKey) ?? new();
+        var envelope = await GetPendingEnvelopeAsync();
+        return envelope.Select(e => e.Input).ToList();
     }
 
-    public async Task QueueOfflineSingleEventAsync(CalendarEventInput input)
+    public Task<(CalendarEventInput? Input, bool CanMutateLocally)> GetPendingEventForEditAsync(string opId)
     {
-        var list = await GetPendingEnvelopeAsync();
-        list.Add(new PendingOfflineCalendarEvent
+        if (string.IsNullOrWhiteSpace(opId))
+            return Task.FromResult<(CalendarEventInput?, bool)>((null, false));
+
+        return WithPendingLockAsync(async () =>
         {
-            OpId = $"cal_op_{Guid.NewGuid():N}",
-            Input = input
+            var list = await GetPendingEnvelopeUnlockedAsync();
+            var entry = list.FirstOrDefault(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+            return entry?.Input == null
+                ? ((CalendarEventInput?)null, false)
+                : (entry.Input, entry.EverSubmitted == false);
         });
-        await SaveCachedAsync(PendingEventsCacheKey, list);
-        _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: list.Count);
+    }
+
+    public Task QueueOfflineSingleEventAsync(CalendarEventInput input, string? existingOpId = null, bool everSubmitted = false) =>
+        WithPendingLockAsync(async () =>
+        {
+            var list = await GetPendingEnvelopeUnlockedAsync();
+            list.Add(new PendingOfflineCalendarEvent
+            {
+                OpId = string.IsNullOrWhiteSpace(existingOpId) ? CreateOperationId() : existingOpId.Trim(),
+                Input = input,
+                EverSubmitted = everSubmitted
+            });
+            await SaveCachedStrictAsync(PendingEventsCacheKey, list);
+            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: list.Count);
+        });
+
+    public Task<bool> UpdatePendingSingleEventAsync(string opId, CalendarEventInput updatedInput)
+    {
+        if (string.IsNullOrWhiteSpace(opId)) return Task.FromResult(false);
+        return WithPendingLockAsync(async () =>
+        {
+            var list = await GetPendingEnvelopeUnlockedAsync();
+            var entry = list.FirstOrDefault(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+            if (entry == null || entry.EverSubmitted != false) return false;
+
+            entry.OpId = CreateOperationId();
+            entry.Input = updatedInput;
+            entry.EverSubmitted = false;
+            await SaveCachedStrictAsync(PendingEventsCacheKey, list);
+            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: list.Count);
+            return true;
+        });
+    }
+
+    public Task<bool> DeletePendingSingleEventAsync(string opId)
+    {
+        if (string.IsNullOrWhiteSpace(opId)) return Task.FromResult(false);
+        return WithPendingLockAsync(async () =>
+        {
+            var list = await GetPendingEnvelopeUnlockedAsync();
+            var entry = list.FirstOrDefault(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+            if (entry == null || entry.EverSubmitted != false) return false;
+
+            list.Remove(entry);
+            await SaveCachedStrictAsync(PendingEventsCacheKey, list);
+            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: list.Count);
+            return true;
+        });
     }
 
     public async Task<int> FlushPendingSingleEventsAsync(CancellationToken ct = default)
@@ -306,77 +366,105 @@ public sealed class CalendarAndMenuClient
         await _flushLock.WaitAsync(ct);
         try
         {
-            var list = await GetPendingEnvelopeAsync();
-            if (list.Count == 0)
+            var opIdsToFlush = await WithPendingLockAsync(async () =>
             {
-                _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: 0);
-                return 0;
-            }
+                var initialList = await GetPendingEnvelopeUnlockedAsync();
+                if (initialList.Count == 0)
+                {
+                    _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: 0);
+                    return new List<string>();
+                }
+                _connectivity?.UpdateModuleSyncState("calendar", isSyncing: true, pendingCount: initialList.Count);
+                return initialList.Select(e => e.OpId).ToList();
+            }, ct);
 
-            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: true, pendingCount: list.Count);
+            if (opIdsToFlush.Count == 0) return 0;
 
-            var remaining = new List<PendingOfflineCalendarEvent>();
-            var newlyRejected = new List<RejectedOfflineCalendarEvent>();
             int flushed = 0;
-            for (int i = 0; i < list.Count; i++)
+            foreach (var opId in opIdsToFlush)
             {
-                var entry = list[i];
+                // 1. Durably mark EverSubmitted = true BEFORE dispatching HTTP POST
+                var inputToSend = await WithPendingLockAsync(async () =>
+                {
+                    var currentList = await GetPendingEnvelopeUnlockedAsync();
+                    var entry = currentList.FirstOrDefault(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+                    if (entry == null) return null;
+                    if (entry.EverSubmitted != true)
+                    {
+                        entry.EverSubmitted = true;
+                        await SaveCachedStrictAsync(PendingEventsCacheKey, currentList);
+                    }
+                    return entry.Input;
+                }, ct);
+
+                if (inputToSend == null) continue;
+
+                // 2. Dispatch HTTP POST outside _pendingStoreLock so local adds/edits/deletes are not blocked
                 try
                 {
-                    using var resp = await SendCreateEventAsync(entry.Input, entry.OpId, ct);
+                    using var resp = await SendCreateEventAsync(inputToSend, opId, ct);
                     if (resp.IsSuccessStatusCode)
                     {
                         _connectivity?.UpdateServerReachable(true);
                         _connectivity?.RecordSuccessfulSync();
                         flushed++;
+
+                        await WithPendingLockAsync(async () =>
+                        {
+                            var currentList = await GetPendingEnvelopeUnlockedAsync();
+                            currentList.RemoveAll(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+                            await SaveCachedStrictAsync(PendingEventsCacheKey, currentList);
+                        }, ct);
                     }
                     else if ((int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500 && (int)resp.StatusCode != 429)
                     {
                         // Preserve rejected payload for user recovery without blocking subsequent queued events
                         var reason = await ExtractErrorMessageAsync(resp, $"Händelsen avvisades av servern (HTTP {(int)resp.StatusCode}).", ct);
-                        newlyRejected.Add(new RejectedOfflineCalendarEvent
+                        var rejectedItem = new RejectedOfflineCalendarEvent
                         {
-                            OpId = entry.OpId,
-                            Input = entry.Input,
+                            OpId = opId,
+                            Input = inputToSend,
                             StatusCode = (int)resp.StatusCode,
                             Reason = reason,
                             RejectedAt = DateTimeOffset.UtcNow
-                        });
+                        };
+
+                        await WithPendingLockAsync(async () =>
+                        {
+                            var currentList = await GetPendingEnvelopeUnlockedAsync();
+                            currentList.RemoveAll(e => string.Equals(e.OpId, opId, StringComparison.Ordinal));
+                            await SaveCachedStrictAsync(PendingEventsCacheKey, currentList);
+
+                            var existingRejected = await GetRejectedSingleEventsAsync();
+                            if (!existingRejected.Any(e => string.Equals(e.OpId, rejectedItem.OpId, StringComparison.Ordinal)))
+                            {
+                                existingRejected.Add(rejectedItem);
+                                await SaveCachedStrictAsync(RejectedEventsCacheKey, existingRejected);
+                            }
+                        }, ct);
                     }
                     else
                     {
-                        remaining.AddRange(list.Skip(i));
                         break;
                     }
                 }
                 catch (HttpRequestException)
                 {
                     _connectivity?.UpdateServerReachable(false);
-                    remaining.AddRange(list.Skip(i));
                     break;
                 }
                 catch
                 {
-                    remaining.AddRange(list.Skip(i));
                     break;
                 }
             }
 
-            await SaveCachedAsync(PendingEventsCacheKey, remaining);
-            if (newlyRejected.Count > 0)
+            await WithPendingLockAsync(async () =>
             {
-                var existingRejected = await GetRejectedSingleEventsAsync();
-                foreach (var item in newlyRejected)
-                {
-                    if (!existingRejected.Any(e => string.Equals(e.OpId, item.OpId, StringComparison.Ordinal)))
-                    {
-                        existingRejected.Add(item);
-                    }
-                }
-                await SaveCachedAsync(RejectedEventsCacheKey, existingRejected);
-            }
+                var finalList = await GetPendingEnvelopeUnlockedAsync();
+                _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: finalList.Count);
+            }, ct);
 
-            _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: remaining.Count);
             return flushed;
         }
         finally
@@ -403,7 +491,36 @@ public sealed class CalendarAndMenuClient
         public string? Message { get; set; }
     }
 
-    private async Task<List<PendingOfflineCalendarEvent>> GetPendingEnvelopeAsync()
+    private async Task WithPendingLockAsync(Func<Task> action, CancellationToken ct = default)
+    {
+        await _pendingStoreLock.WaitAsync(ct);
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _pendingStoreLock.Release();
+        }
+    }
+
+    private async Task<T> WithPendingLockAsync<T>(Func<Task<T>> action, CancellationToken ct = default)
+    {
+        await _pendingStoreLock.WaitAsync(ct);
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            _pendingStoreLock.Release();
+        }
+    }
+
+    private Task<List<PendingOfflineCalendarEvent>> GetPendingEnvelopeAsync() =>
+        WithPendingLockAsync(GetPendingEnvelopeUnlockedAsync);
+
+    private async Task<List<PendingOfflineCalendarEvent>> GetPendingEnvelopeUnlockedAsync()
     {
         var envelope = await GetCachedAsync<List<PendingOfflineCalendarEvent>>(PendingEventsCacheKey);
         if (envelope != null && envelope.All(e => !string.IsNullOrWhiteSpace(e.OpId) && e.Input != null))
@@ -414,12 +531,19 @@ public sealed class CalendarAndMenuClient
         var legacy = await GetCachedAsync<List<CalendarEventInput>>(PendingEventsCacheKey);
         if (legacy == null || legacy.Count == 0) return new();
 
-        return legacy.Select(item => new PendingOfflineCalendarEvent
+        // Persist legacy migration immediately with EverSubmitted = true (conservatively immutable)
+        var migrated = legacy.Select(item => new PendingOfflineCalendarEvent
         {
-            OpId = $"cal_op_{Guid.NewGuid():N}",
-            Input = item
+            OpId = CreateOperationId(),
+            Input = item,
+            EverSubmitted = true
         }).ToList();
+        await SaveCachedStrictAsync(PendingEventsCacheKey, migrated);
+        return migrated;
     }
+
+    private Task SaveCachedStrictAsync<T>(string key, T data) =>
+        Tier2SnapshotHelper.SaveSnapshotAsync(_jsRuntime, key, data, throwOnError: true);
 
     public async Task<(WeeklyMenuDto? Data, bool FromCache)> GetWeeklyMenuAsync(DateOnly weekDate, CancellationToken ct = default)
     {

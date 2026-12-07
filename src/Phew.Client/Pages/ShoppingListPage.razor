@@ -457,7 +457,8 @@
                     <ul class="ingredient-list shopping-items-list shopping-checked-list" aria-label="Klart">
                         @foreach (var item in checkedItems)
                         {
-                            var canMutateChecked = CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly;
+                            var canMutateChecked = (CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly)
+                                || (item.IsLocalOnly && item.CanMutateLocally);
                             <li @key="item.Key"
                                 class="ingredient-item checked shopping-item-row"
                                 data-item-id="@(item.ServerItemId?.ToString() ?? string.Empty)">
@@ -523,6 +524,7 @@
 
     private string? editingItemKey;
     private int? editingServerItemId;
+    private string? editingLocalItemId;
     private string editQuantityText = string.Empty;
     private string? editUnit;
     private string editName = string.Empty;
@@ -536,6 +538,9 @@
 
     private string? undoCheckedItemKey;
     private ShoppingItemSnapshotDto? undoDeletedSnapshot;
+    private LocalDeletedShoppingUndo? undoLocalDeletedItem;
+
+    private sealed record LocalDeletedShoppingUndo(string RawText, bool WasChecked);
 
     private readonly FeedbackState manualAddFeedback = new();
     private readonly FeedbackState recipeAddFeedback = new();
@@ -696,6 +701,7 @@
     {
         var isMenuOpen = openMenuItemKey == item.Key;
         var itemLabel = string.IsNullOrWhiteSpace(item.Name) ? "vara" : item.Name;
+        var canEditOrDelete = canMutateServerItem || (item.IsLocalOnly && item.CanMutateLocally);
 
         <div class="ingredient-row-menu-anchor shopping-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
              @onkeydown="@(e => HandleMenuKeyDown(e))"
@@ -741,7 +747,7 @@
                         <button type="button"
                                 role="menuitem"
                                 class="ingredient-row-menu-item shopping-menu-edit-btn"
-                                disabled="@(!canMutateServerItem || isMutatingServer)"
+                                disabled="@(!canEditOrDelete || isMutatingServer)"
                                 @onclick="@(() => BeginEdit(item))">
                             <span class="ingredient-row-menu-icon" aria-hidden="true">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
@@ -751,7 +757,7 @@
                         <button type="button"
                                 role="menuitem"
                                 class="ingredient-row-menu-item shopping-menu-delete-btn is-danger"
-                                disabled="@(!canMutateServerItem || isMutatingServer)"
+                                disabled="@(!canEditOrDelete || isMutatingServer)"
                                 @onclick="@(() => DeleteItemAsync(item))">
                             <span class="ingredient-row-menu-icon" aria-hidden="true">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
@@ -883,6 +889,7 @@
             {
                 if (recipeAddFeedback.IsSuccess) recipeAddFeedback.Clear();
                 undoDeletedSnapshot = null;
+                undoLocalDeletedItem = null;
                 undoCheckedItemKey = item.Key;
                 undoCheckFeedback.ShowSuccess($"\"{item.Name}\" markerad som klar.");
             }
@@ -900,10 +907,34 @@
 
     private async Task UndoLastActionAsync()
     {
+        if (undoLocalDeletedItem != null)
+        {
+            var localUndo = undoLocalDeletedItem;
+            undoLocalDeletedItem = null;
+            undoDeletedSnapshot = null;
+            undoCheckedItemKey = null;
+            undoCheckFeedback.Clear();
+            listFeedback.Clear();
+            try
+            {
+                var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>(
+                    "phewShoppingWasm.restoreLocalDeletedItem",
+                    localUndo.RawText,
+                    localUndo.WasChecked);
+                ApplyState(updated);
+            }
+            catch (Exception)
+            {
+                listFeedback.ShowError("Kunde inte återställa varan. Försök igen.");
+            }
+            return;
+        }
+
         if (undoDeletedSnapshot != null)
         {
             var snapshot = undoDeletedSnapshot;
             undoDeletedSnapshot = null;
+            undoLocalDeletedItem = null;
             undoCheckedItemKey = null;
             undoCheckFeedback.Clear();
             listFeedback.Clear();
@@ -942,11 +973,42 @@
 
     private void BeginEdit(ShoppingWasmItemDto item)
     {
+        if (item.IsLocalOnly)
+        {
+            if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
+            openMenuItemKey = null;
+            listFeedback.Clear();
+            editingItemKey = item.Key;
+            editingServerItemId = null;
+            editingLocalItemId = item.LocalItemId;
+            editComment = null;
+
+            var parsed = new SwedishIngredientParser().Parse(item.Name);
+            if (!string.IsNullOrWhiteSpace(parsed.Name))
+            {
+                editQuantityText = parsed.Quantity.HasValue
+                    ? ServingCalculator.FormatQuantityRange(parsed.Quantity, parsed.QuantityMax)
+                    : string.Empty;
+                editUnit = parsed.Unit;
+                editName = string.IsNullOrWhiteSpace(parsed.Preparation)
+                    ? parsed.Name
+                    : $"{parsed.Name}, {parsed.Preparation}";
+            }
+            else
+            {
+                editQuantityText = string.Empty;
+                editUnit = null;
+                editName = item.Name;
+            }
+            return;
+        }
+
         if (!item.ServerItemId.HasValue) return;
         openMenuItemKey = null;
         listFeedback.Clear();
         editingItemKey = item.Key;
         editingServerItemId = item.ServerItemId;
+        editingLocalItemId = null;
         editQuantityText = item.Quantity.HasValue ? ServingCalculator.FormatQuantityRange(item.Quantity, item.QuantityMax) : string.Empty;
         editUnit = item.Unit;
         editName = item.Name;
@@ -958,13 +1020,29 @@
         openMenuItemKey = null;
         editingItemKey = null;
         editingServerItemId = null;
+        editingLocalItemId = null;
         listFeedback.Clear();
+    }
+
+    private string ComposeLocalRawText(decimal? quantity, decimal? quantityMax, string? unit, string name)
+    {
+        var parts = new List<string>(3);
+        if (quantity.HasValue)
+        {
+            parts.Add(ServingCalculator.FormatQuantityRange(quantity, quantityMax));
+        }
+        if (!string.IsNullOrWhiteSpace(unit))
+        {
+            parts.Add(unit.Trim());
+        }
+        parts.Add(name.Trim());
+        return string.Join(' ', parts);
     }
 
     private async Task SaveEditAsync()
     {
         openMenuItemKey = null;
-        if (!editingServerItemId.HasValue || isMutatingServer) return;
+        if ((!editingServerItemId.HasValue && string.IsNullOrWhiteSpace(editingLocalItemId)) || isMutatingServer) return;
         if (string.IsNullOrWhiteSpace(editName))
         {
             listFeedback.ShowError("Ange ett namn på varan.");
@@ -978,10 +1056,40 @@
         }
 
         listFeedback.Clear();
+
+        if (!string.IsNullOrWhiteSpace(editingLocalItemId))
+        {
+            var targetLocalId = editingLocalItemId;
+            var composedRawText = ComposeLocalRawText(parsedQty, parsedQtyMax, editUnit, editName);
+            isMutatingServer = true;
+            try
+            {
+                var result = await JSRuntime.InvokeAsync<ShoppingLocalMutationResultDto>(
+                    "phewShoppingWasm.updateLocalItem",
+                    targetLocalId,
+                    composedRawText);
+                CancelEdit();
+                ApplyState(result.State);
+                if (!result.Success)
+                {
+                    listFeedback.ShowWarning("Varan håller på att synkas och kunde inte ändras lokalt.");
+                }
+            }
+            catch (Exception)
+            {
+                listFeedback.ShowError("Kunde inte spara ändringen. Försök igen.");
+            }
+            finally
+            {
+                isMutatingServer = false;
+            }
+            return;
+        }
+
         isMutatingServer = true;
         try
         {
-            var ok = await ShoppingListClient.UpdateItemAsync(editingServerItemId.Value, new UpdateShoppingItemRequest
+            var ok = await ShoppingListClient.UpdateItemAsync(editingServerItemId!.Value, new UpdateShoppingItemRequest
             {
                 Quantity = parsedQty,
                 QuantityMax = parsedQtyMax,
@@ -1047,7 +1155,48 @@
 
     private async Task DeleteItemAsync(ShoppingWasmItemDto item)
     {
-        if (!item.ServerItemId.HasValue || isMutatingServer) return;
+        if (isMutatingServer) return;
+
+        if (item.IsLocalOnly)
+        {
+            if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
+            openMenuItemKey = null;
+            listFeedback.Clear();
+            isMutatingServer = true;
+            try
+            {
+                var result = await JSRuntime.InvokeAsync<ShoppingLocalMutationResultDto>(
+                    "phewShoppingWasm.deleteLocalItem",
+                    item.LocalItemId);
+                ApplyState(result.State);
+
+                if (result.Success)
+                {
+                    if (recipeAddFeedback.IsSuccess) recipeAddFeedback.Clear();
+                    undoCheckedItemKey = null;
+                    undoDeletedSnapshot = null;
+                    undoLocalDeletedItem = new LocalDeletedShoppingUndo(
+                        string.IsNullOrWhiteSpace(result.RawText) ? item.Name : result.RawText,
+                        result.WasChecked);
+                    undoCheckFeedback.ShowSuccess($"\"{item.Name}\" borttagen.");
+                }
+                else
+                {
+                    listFeedback.ShowWarning("Varan håller på att synkas och kunde inte tas bort lokalt.");
+                }
+            }
+            catch (Exception)
+            {
+                listFeedback.ShowError("Kunde inte ta bort varan. Försök igen.");
+            }
+            finally
+            {
+                isMutatingServer = false;
+            }
+            return;
+        }
+
+        if (!item.ServerItemId.HasValue) return;
         openMenuItemKey = null;
         listFeedback.Clear();
         isMutatingServer = true;
@@ -1060,6 +1209,7 @@
             {
                 if (recipeAddFeedback.IsSuccess) recipeAddFeedback.Clear();
                 undoCheckedItemKey = null;
+                undoLocalDeletedItem = null;
                 undoDeletedSnapshot = resp.Snapshot;
                 undoCheckFeedback.ShowSuccess($"\"{item.Name}\" borttagen.");
             }
