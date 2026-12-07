@@ -103,6 +103,7 @@
                                  State="filterState"
                                  FilteredCount="filteredOccurrencesCount"
                                  TotalCount="allWeekOccurrences.Count"
+                                 @bind-IsExpanded="isFilterExpanded"
                                  OnSelectAll="HandleSelectAllAsync"
                                  OnReset="HandleResetFilterAsync"
                                  OnToggleMember="HandleToggleMemberAsync"
@@ -125,6 +126,7 @@
                                  IsToday="@(date == localToday)"
                                  DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
                                  Occurrences="dayOccurrences"
+                                 FamilyMembers="availableFamilyMemberDtos"
                                  EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
                                  ExpandedOccurrenceKeys="expandedOccurrenceKeys"
                                  OnToggleEventExpanded="ToggleEventExpanded"
@@ -177,6 +179,7 @@
     private Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> occurrencesByDate = new();
     private int filteredOccurrencesCount;
     private CalendarMemberFilterState filterState = new();
+    private bool isFilterExpanded;
     private List<FamilyMemberSummaryDto> availableFamilyMemberDtos = [];
     private List<FamilyMember> availableFamilyMembers = [];
     private List<CalendarAndMenuClient.RejectedOfflineCalendarEvent> rejectedOfflineEvents = [];
@@ -198,6 +201,7 @@
     private CalendarOccurrenceDto? pendingOneTimeDeleteOccurrence;
     private readonly HashSet<string> expandedOccurrenceKeys = new(StringComparer.Ordinal);
     private DateOnly? _loadedWeekStartDate;
+    private bool _hasLoadedStoredFilter;
     private ElementReference calendarDaysListRef;
     private DotNetObjectReference<CalendarPage>? _swipeDotNetRef;
     private string? _swipeHandleId;
@@ -237,16 +241,21 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        if (!_hasLoadedStoredFilter && !isLoading && !_isDisposed)
         {
             var needsStateHasChanged = false;
+            var activeIds = GetActiveMemberIds();
 
             try
             {
                 var storedFilterJson = await JSRuntime.InvokeAsync<string?>("phew.getCalendarMemberFilter");
-                if (!string.IsNullOrWhiteSpace(storedFilterJson))
+                if (activeIds.Count > 0 || string.IsNullOrWhiteSpace(storedFilterJson))
                 {
-                    var activeIds = GetActiveMemberIds();
+                    _hasLoadedStoredFilter = true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(storedFilterJson) && activeIds.Count > 0)
+                {
                     var parsed = CalendarMemberFilter.ParsePreference(storedFilterJson, activeIds);
                     if (!Equals(parsed, filterState))
                     {
@@ -258,6 +267,7 @@
             }
             catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
             {
+                _hasLoadedStoredFilter = true;
             }
 
             if (needsStateHasChanged && !_isDisposed)

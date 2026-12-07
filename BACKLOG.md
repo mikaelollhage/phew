@@ -59,6 +59,8 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 - [ ] **`FIN-POC-1B` / `HouseholdFinancesPocPage` (Experimentell kvitto-OCR):** Implementerad på `/household-finances-poc` (`/hemekonomi-poc`). *Fysisk verifiering mot verkliga kvitton i Docker-miljön återstår.*
 - [ ] **`BRAND-1`, `BRAND-1F`, `BRAND-1.1`, `UX-ING-1`, `PWA-ICON`:** Implementerade. *Slutlig visuell ägargranskning återstår.*
 - [ ] **`CAL-UX-1.1`, `CAL-UX-1.2`, `CAL-UX-1.3`:** Godkända på fysisk Android; *fysisk iOS-verifiering ej bekräftad.*
+- [x] **`CAL-UX-1.5` / `CAL-UX-1.5.1` / `CAL-UX-1.5.2` — Visuell omdesign av kalendern och kompakt klickbar dagaxel (`P2`, `Godkänd på fysisk Android`):** Godkänd av ägaren på fysisk Android efter `CAL-UX-1.5.2`-kompakteringen av dagaxeln.
+- [ ] **`CAL-UX-1.6` — Kompakta kalenderkontroller / expanderbar filterrad (`P2`, `Implementerad lokalt (inväntar ägarverifiering)`):** Ersätter det ständigt öppna filterkortet med designalternativ D: en kompakt, kantlös och hopfälld-som-standard filterrad (`>= 44 px` klickyta) i `CalendarMemberFilterBar.razor`, `CalendarDisplayHelper.cs`, `CalendarPage.razor` och `app.css` med familjefärgprickar (fyllda för valda, konturerade för ej valda, `+{N}` vid större familjer), läsbar svensk sammanfattning (`Alla aktiviteter`, `2 av 4 medlemmar + gemensamma` m.fl.) samt inline-expanderande filterpanel (`#calendar-filter-panel`) med färgprickar på medlemsknapparna. Åtgärdade även omladdningsbugg där sparat filter lästes innan medlemmarna laddats (`_hasLoadedStoredFilter`). Verifierad med bUnit-, JS- och `.NET`-tester samt headless Edge (`320`–`430 px` + `1280×800`, ljust och mörkt tema, 8-medlemsfamilj). *Fysisk Android-verifiering av `CAL-UX-1.6` återstår.*
 
 ---
 
@@ -80,7 +82,7 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 1. **`TODO-1C` — Jarvis REST-API (`Blockerad`):** Blockerad tills `TODO-1B.2C` är ägarverifierad.
    - *Låsta beslut:* Återanvänd `TodoService` och `TodoNotifier` med dedikerade DTO:er; kräv autentiserad åtkomst även på LAN; tillåt initialt inte permanent radering av hela listor; undvik som standard att lägga till identisk redan öppen uppgift i samma lista; avvisa tvetydiga namnmatchningar vid legacy-dubbletter.
 2. **`CAL-UX-1.4` — Bevara aktivitetens längd vid ändrad starttid (`Produktbeslut återstår`):** Besluta automatisk justering vs explicit förslag, hantering av manuell sluttid, heldag och midnattspassage.
-3. **`CAL-UX-1.5` — Visuell hierarki och familjefärger i kalendern (`Planerad / Ej påbörjad`):** Ägaren har valt **Alternativ B — Family Colors** (mjukt gröna dagrubriker, neutrala aktivitetskort, individuell färgaccent vid 1 deltagare, PHEW!-grön accent vid gemensamma/flera deltagare, färgprickar intill deltagarnamn). Inväntar separat implementationsuppdrag.
+3. **`CAL-UX-1.6` — Kompakta kalenderkontroller / expanderbar filterrad (`Implementerad lokalt (inväntar ägarverifiering)`):** Se Prioritet 2B ovan; fysisk Android-verifiering återstår innan slutlig ägarstängning.
 4. **`UX-2` — Kompaktare notiser (`Produktbeslut återstår`):** Se över notispresentation så att den tar mindre plats.
 5. **Kalender — `"Redigera & försök igen"` för avvisade offline-händelser (`Planerad / Ej påbörjad`):** Uppskjuten från `OFFLINE-FINAL-1B`. Låt användaren öppna `CalendarEventFormModal` förifylld från `RejectedOfflineCalendarEvent.Input` direkt från `#calendar-rejected-offline-banner` för att korrigera valideringsfel (t.ex. borttagen deltagare eller ogiltig tid) innan omförsök.
 

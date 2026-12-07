@@ -919,6 +919,241 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void CalendarDayCard_RendersFamilyColorRailSegments_AndInlineExpandedParticipantDots()
+    {
+        var date = new DateOnly(2026, 12, 8);
+        var members = new List<FamilyMemberSummaryDto>
+        {
+            new() { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+            new() { Id = 2, Name = "Mamma", ColorKey = "rose", IsActive = true, SortOrder = 2 },
+            new() { Id = 3, Name = "Ebba", ColorKey = "ochre", IsActive = true, SortOrder = 3 },
+            new() { Id = 4, Name = "Saga", ColorKey = "lavender", IsActive = true, SortOrder = 4 }
+        };
+
+        var singleMemberEvent = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 101,
+            Title = "Fotbollsträning",
+            Date = date,
+            OriginalDate = date,
+            StartTime = new TimeOnly(17, 0),
+            EndTime = new TimeOnly(18, 0),
+            ParticipantMemberIds = [3],
+            FamilyMembers = ["Ebba"]
+        };
+
+        var multiMemberEvent = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 102,
+            Title = "Familjemiddag",
+            Date = date,
+            OriginalDate = date,
+            StartTime = new TimeOnly(18, 30),
+            EndTime = new TimeOnly(20, 0),
+            ParticipantMemberIds = [1, 2, 3, 4],
+            FamilyMembers = ["Pappa", "Mamma", "Ebba", "Saga"]
+        };
+
+        var sharedEvent = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 103,
+            Title = "Storstädning",
+            Date = date,
+            OriginalDate = date,
+            IsAllDay = true,
+            IsRecurring = true,
+            RecurrenceIntervalWeeks = 1,
+            RecurrenceDaysOfWeekMask = IsoWeekdayMask.Tuesday,
+            ReminderMinutesBefore = CalendarReminderOptions.AllDaySameDay0900
+        };
+
+        var expanded = new HashSet<string>(StringComparer.Ordinal)
+        {
+            CalendarDisplayHelper.GetOccurrenceKey(multiMemberEvent)
+        };
+
+        var cut = RenderComponent<CalendarDayCard>(p => p
+            .Add(c => c.Date, date)
+            .Add(c => c.IsToday, true)
+            .Add(c => c.FamilyMembers, members)
+            .Add(c => c.Occurrences, [singleMemberEvent, multiMemberEvent, sharedEvent])
+            .Add(c => c.ExpandedOccurrenceKeys, expanded));
+
+        // Day axis is one accessible button containing weekday/date/today and decorative "+" icon
+        var axisBtn = cut.Find(".calendar-day-axis-btn.calendar-day-add-btn");
+        axisBtn.GetAttribute("aria-label").Should().Contain("tisdag 8 december");
+        axisBtn.QuerySelector(".calendar-day-add-icon")!.GetAttribute("aria-hidden").Should().Be("true");
+        cut.FindAll(".calendar-day-header button").Should().HaveCount(1);
+        cut.Find(".calendar-day-today-indicator").TextContent.Trim().Should().Be("Idag");
+        cut.Find(".calendar-day-weekday").TextContent.Trim().Should().Be("Tis");
+        cut.Find(".calendar-day-date").TextContent.Trim().Should().Be("8 dec");
+        CalendarDisplayHelper.FormatShortDateSwedish(new DateOnly(2026, 1, 5)).Should().Be("5 jan");
+        CalendarDisplayHelper.FormatShortDateSwedish(new DateOnly(2026, 5, 19)).Should().Be("19 maj");
+
+        // Shared event: 1 shared rail segment + secondary line ("Heldag · Gemensam")
+        var sharedItem = cut.Find("[data-event-id='103']");
+        sharedItem.QuerySelectorAll(".calendar-event-color-segment.is-shared").Should().HaveCount(1);
+        sharedItem.QuerySelector(".calendar-row-content .calendar-row-meta .calendar-row-time")!.TextContent.Trim().Should().Be("Heldag");
+        sharedItem.QuerySelector(".calendar-row-content .calendar-row-meta .calendar-meta-separator")!.TextContent.Trim().Should().Be("·");
+        sharedItem.QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("Gemensam");
+
+        // Single participant event: 1 rail segment using Ebba's ochre color
+        var singleItem = cut.Find("[data-event-id='101']");
+        var singleSegments = singleItem.QuerySelectorAll(".calendar-event-color-segment");
+        singleSegments.Should().HaveCount(1);
+        singleSegments[0].GetAttribute("data-color-key").Should().Be("ochre");
+        singleSegments[0].GetAttribute("style").Should().Contain("#C3AA65");
+
+        // Multiple participant event: 4 equal rail segments + inline expanded dots for all 4 names
+        var multiItem = cut.Find("[data-event-id='102']");
+        var multiSegments = multiItem.QuerySelectorAll(".calendar-event-color-segment");
+        multiSegments.Should().HaveCount(4);
+        multiSegments.Select(s => s.GetAttribute("data-color-key"))
+            .Should().Equal("dusty-blue", "rose", "ochre", "lavender");
+
+        // Collapsed summary preserves "4 deltagare" while expanded details display all actual names inline with colored dots
+        multiItem.QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("4 deltagare");
+        var expandedDetails = multiItem.QuerySelector(".calendar-event-details")!;
+        expandedDetails.TextContent.Should().NotContain("4 deltagare");
+        var dots = expandedDetails.QuerySelectorAll(".family-member-color-dot");
+        dots.Should().HaveCount(4);
+        dots.Select(d => d.GetAttribute("data-color-key"))
+            .Should().Equal("dusty-blue", "rose", "ochre", "lavender");
+        expandedDetails.QuerySelectorAll(".family-member-label-text").Select(l => l.TextContent.Trim())
+            .Should().Equal("Pappa", "Mamma", "Ebba", "Saga");
+        expandedDetails.QuerySelectorAll(".calendar-participant-separator").Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void CalendarPage_RendersSevenDayContainers_ColorRails_AndPreselectsDayOnAdd()
+    {
+        var week = CalendarWeek.FromDate(new DateOnly(2026, 12, 8));
+        var targetDate = week.WeekStartDate.AddDays(2); // Wednesday
+
+        _httpHandler.MapGet("/api/v1/calendar/week", () => new CalendarWeekResponseDto
+        {
+            WeekStartDate = week.WeekStartDate,
+            WeekEndDate = week.WeekEndDate,
+            FamilyMembers =
+            [
+                new FamilyMemberSummaryDto { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+                new FamilyMemberSummaryDto { Id = 2, Name = "Mamma", ColorKey = "terracotta", IsActive = true, SortOrder = 2 }
+            ],
+            Occurrences =
+            [
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 10,
+                    Title = "Tandläkare",
+                    Date = targetDate,
+                    OriginalDate = targetDate,
+                    StartTime = new TimeOnly(9, 30),
+                    EndTime = new TimeOnly(10, 15),
+                    ParticipantMemberIds = [1, 2],
+                    FamilyMembers = ["Pappa", "Mamma"]
+                }
+            ]
+        });
+
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo("http://localhost/calendar?datum=2026-12-08");
+
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-day-section").Should().HaveCount(7);
+            var eventEl = cut.Find("[data-event-id='10']");
+            eventEl.QuerySelectorAll(".calendar-event-color-segment").Should().HaveCount(2);
+        });
+
+        // Clicking day "+" button preselects that specific day in the existing form modal
+        var wednesdayCard = cut.Find($"[data-date='{targetDate:yyyy-MM-dd}']");
+        wednesdayCard.QuerySelector(".calendar-day-add-btn")!.Click();
+        cut.Find("#calendar-event-date").GetAttribute("value").Should().Be(targetDate.ToString("yyyy-MM-dd"));
+    }
+
+    [Fact]
+    public void CalendarMemberFilterBar_DefaultsCollapsed_RendersSummariesDotsAndInlineExpansion()
+    {
+        var members = new List<FamilyMemberSummaryDto>
+        {
+            new() { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+            new() { Id = 2, Name = "Mamma", ColorKey = "rose", IsActive = true, SortOrder = 2 },
+            new() { Id = 3, Name = "Ebba", ColorKey = "ochre", IsActive = true, SortOrder = 3 },
+            new() { Id = 4, Name = "Saga", ColorKey = "lavender", IsActive = true, SortOrder = 4 }
+        };
+
+        // Summary formatting coverage across all selection states
+        CalendarDisplayHelper.FormatFilterSummary(members, CalendarMemberFilterState.CreateDefault([1, 2, 3, 4]))
+            .Should().Be("Alla aktiviteter");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>([3]), ShowShared = true })
+            .Should().Be("Ebba + gemensamma");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>([3]), ShowShared = false })
+            .Should().Be("Ebba");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>([1, 3]), ShowShared = true })
+            .Should().Be("2 av 4 medlemmar + gemensamma");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>([1, 3]), ShowShared = false })
+            .Should().Be("2 av 4 medlemmar");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>([1, 2, 3, 4]), ShowShared = false })
+            .Should().Be("Alla medlemmar");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>(), ShowShared = true })
+            .Should().Be("Gemensamma");
+        CalendarDisplayHelper.FormatFilterSummary(members, new CalendarMemberFilterState { IsAllMode = false, SelectedMemberIds = new HashSet<int>(), ShowShared = false })
+            .Should().Be("Inga valda");
+
+        var partialState = new CalendarMemberFilterState
+        {
+            IsAllMode = false,
+            SelectedMemberIds = new HashSet<int>([3]),
+            ShowShared = true
+        };
+
+        var cut = RenderComponent<CalendarMemberFilterBar>(p => p
+            .Add(c => c.Members, members)
+            .Add(c => c.State, partialState)
+            .Add(c => c.FilteredCount, 3)
+            .Add(c => c.TotalCount, 7));
+
+        // Collapsed by default
+        var toggleBtn = cut.Find(".calendar-filter-toggle-btn");
+        toggleBtn.GetAttribute("aria-expanded").Should().Be("false");
+        cut.FindAll("#calendar-filter-panel").Should().BeEmpty();
+        cut.Find(".calendar-filter-summary-text").TextContent.Trim().Should().Be("Ebba + gemensamma");
+
+        // Filled dot only for selected member (Ebba, id=3); outlined dots for unselected
+        var summaryDots = cut.FindAll(".calendar-filter-dot").ToList();
+        summaryDots.Should().HaveCount(4);
+        summaryDots[0].ClassList.Should().Contain("is-unselected");
+        summaryDots[1].ClassList.Should().Contain("is-unselected");
+        summaryDots[2].ClassList.Should().Contain("is-selected");
+        summaryDots[2].GetAttribute("data-color-key").Should().Be("ochre");
+        summaryDots[3].ClassList.Should().Contain("is-unselected");
+
+        // Expand inline panel
+        toggleBtn.Click();
+        cut.Find(".calendar-filter-toggle-btn").GetAttribute("aria-expanded").Should().Be("true");
+        var panel = cut.Find("#calendar-filter-panel");
+        panel.QuerySelector(".calendar-filter-heading")!.TextContent.Trim().Should().Be("Visa aktiviteter för");
+        panel.QuerySelector(".calendar-filter-count")!.TextContent.Trim().Should().Be("Visar 3 av 7");
+        panel.QuerySelectorAll(".calendar-filter-member-chip .calendar-filter-member-dot").Should().HaveCount(4);
+
+        // Collapse again preserves non-default summary without resetting
+        cut.Find(".calendar-filter-toggle-btn").Click();
+        cut.FindAll("#calendar-filter-panel").Should().BeEmpty();
+        cut.Find(".calendar-filter-summary-text").TextContent.Trim().Should().Be("Ebba + gemensamma");
+
+        // Larger family (> 6 members) renders capped summary dots with +N overflow indicator
+        var largeFamily = Enumerable.Range(1, 9)
+            .Select(i => new FamilyMemberSummaryDto { Id = i, Name = $"Medlem {i}", ColorKey = "sage", IsActive = true })
+            .ToList();
+        var largeCut = RenderComponent<CalendarMemberFilterBar>(p => p
+            .Add(c => c.Members, largeFamily)
+            .Add(c => c.State, CalendarMemberFilterState.CreateDefault(largeFamily.Select(m => m.Id).ToList())));
+        largeCut.FindAll(".calendar-filter-dot").Should().HaveCount(6);
+        largeCut.Find(".calendar-filter-dots-overflow").TextContent.Trim().Should().Be("+3");
+    }
+
+    [Fact]
     public async Task CalendarAndMenuClient_LocalEditDeleteAndFlushConcurrency_RespectsEverSubmittedInvariant()
     {
         var jsStore = new Dictionary<string, string>(StringComparer.Ordinal);

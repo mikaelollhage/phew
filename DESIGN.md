@@ -146,6 +146,25 @@ The following evolving design patterns were established by `CAL-UX-1` and `CAL-U
 - **Empty section and empty detail states:** Concise, calm secondary text distinguishing genuinely empty sections (`"Inga aktiviteter"`) from filtered-out sections (`"Inga aktiviteter för valda filter"`), and `"Ingen övrig information."` when expanded details have no extra metadata.
 - **Restrained semantic color usage:** Reserve green primarily for primary actions, selected filters, today indication and focus states, keeping Light and Dark themes equally balanced.
 
+#### Calendar Visual Redesign — CAL-UX-1.5, CAL-UX-1.5.1 & CAL-UX-1.5.2 (Compact Clickable Day Axis & Family Color Rail)
+
+Building on `CAL-UX-1.1`, the owner approved a visual redesign of the full-week calendar (`CalendarPage.razor`, `CalendarDayCard.razor`, `CalendarDisplayHelper.cs`, `app.css`) introducing distinct day containers, a compact clickable left-hand day axis across mobile and desktop, deliberate Light/Dark surface hierarchy, and family-color event rails:
+
+- **Day containers & clickable left-hand day axis (`CAL-UX-1.5.1` / `1.5.2`):** Each day renders inside a softly rounded container (`.calendar-day-section`) with clear inter-day separation, compact empty-day height (`59 px` on mobile), and a subtle vertical divider separating the day axis on the left from event cards on the right. The entire day axis (`.calendar-day-axis-btn` inside `h2.calendar-day-header`) is a single accessible button (`>= 44 × 44 px` touch target, Swedish `aria-label`, keyboard activation, and `:focus-visible` ring) that opens `CalendarEventFormModal` preselected to that date alongside the global `+ Ny händelse` button. Weekday, date, and optional `"Idag"` indicator are grouped vertically on the left while a small decorative `16 px` `+` icon (`aria-hidden="true"`) sits vertically centered to their right without adding vertical height. Mobile (`< 680 px`, `68 px` axis / `62 px` below `360 px`) shows abbreviated Swedish weekdays (`Mån`, `Tis`, `Ons`) and compact dates (`7 dec`, `9 dec`); tablet/desktop (`>= 680 px`, `208 px` axis) shows the full sentence-case heading (`Måndag 7 december`) and `"Idag"` pill.
+- **Continuous family-color rail:** Every event card displays a continuous `5 px` vertical color rail on its left edge spanning the full card height in both collapsed and expanded states, driven by actual relational participants (`ParticipantMemberIds` resolved against `FamilyMemberColorPalette`):
+  - **Single participant:** The full rail uses that member's configured color.
+  - **Multiple participants:** The rail is divided into equal-height vertical segments with `2 px` gaps matching the card background.
+  - **Shared / unlinked events:** The rail uses the PHEW! green shared accent (`--cal-event-shared-accent`).
+- **Two-line event card hierarchy & expanded details:** Collapsed cards show the event title as the primary line (`Lokal` badge where applicable) and time/all-day + `·` + participant summary (`Gemensam`, member name, or count) + recurrence/reminder indicators on the secondary line, paired with the right chevron. Expanded cards give location, inline participant names with `FamilyMemberLabel` colored dots (`● Pappa · ● Mamma · ● Ebba · ● Saga`), and notes the full available content width (wrapping naturally without truncation or vertical one-per-row lists), with `Redigera` and `Radera` actions positioned separately below the details and right-aligned.
+- **Light and Dark surface hierarchy:** Both themes establish three clear luminance layers — page base, day container, and event card — (`#faf9f5` → `#f2efe7`/`#e9f2eb` → `#ffffff` in Light mode; `#141416` → `#1c1d22`/`#1e2622` → `#262830` in Dark mode) so dark mode avoids flatness while maintaining WCAG AA text contrast and clear family-color separation.
+
+#### Compact Expandable Calendar Filter Bar — CAL-UX-1.6 (Approved Option D)
+
+To surface more calendar content above the fold without cramping touch targets, `CalendarMemberFilterBar.razor`, `CalendarDisplayHelper.cs`, `CalendarPage.razor`, and `app.css` replace the always-open filter card with a compact, borderless, expandable row beneath week navigation:
+
+- **Collapsed summary row (`.calendar-filter-toggle-btn`):** Defaults to collapsed when entering `/calendar` (and stays collapsed across reload/navigation while preserving stored filter state). Spans full width at `>= 44 px` height without an enclosing card, shadow, or horizontal dividers. Shows up to 6 family-color indicator dots on the left (filled for selected members, outlined for unselected members, plus a `+{N}` overflow badge for larger families) followed by a human-readable Swedish summary (`Alla aktiviteter`, `Ebba + gemensamma`, `2 av 4 medlemmar`, `2 av 4 medlemmar + gemensamma`, `Gemensamma`, `Inga valda`, `Ebba`, `Alla medlemmar`), and a filter icon + `"Filter"` + discreet chevron on the right.
+- **Inline expanded panel (`#calendar-filter-panel`):** Expands directly beneath the row with a subtle rounded surface in Light/Dark themes, retaining `"Visa aktiviteter för"`, `"Alla"`, individual member chips (now displaying family-color dots alongside existing non-color selection states), `"Återställ"`, and `"Visa gemensamma händelser"`. Filter updates apply immediately and persist via `phew.calendarMemberFilter`, keeping the panel open while adjusting filters and preserving selections when collapsed.
+
 ### Connection and recovery status — PWA-UX-1 & Unified WASM Connectivity Banner
 
 The owner approved a minimalist, non-intrusive connection and recovery status pattern (`PWA-UX-1`, originally implemented on Blazor Server and now carried forward in the unified Blazor WebAssembly `#wasm-connectivity-banner` in `MainLayout.razor`, `ConnectivityService.cs` and `app.css`):
@@ -199,7 +218,7 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 - [ ] Favorites
 - [ ] Weekly menu
 - [ ] Shopping list
-- [x] Calendar (`CAL-3`, `CAL-UX-1`, `CAL-UX-1.1` Hybrid and `CAL-UX-1.2` swipe navigation approved on physical Android; physical iOS verification unconfirmed; desktop optimization deferred to Phase 2)
+- [x] Calendar (`CAL-3`, `CAL-UX-1`, `CAL-UX-1.1` Hybrid and `CAL-UX-1.2` swipe navigation approved on physical Android; `CAL-UX-1.5` / `1.5.1` / `1.5.2` day containers, compact clickable mobile/desktop day axis, two-line card hierarchy & family color rail approved on physical Android; `CAL-UX-1.6` compact expandable filter bar implemented locally and verified in headless Edge at 320, 360, 390, 430 px and 1280×800 desktop in Light/Dark themes and with 8-member family; physical verification of `CAL-UX-1.6` pending)
 - [ ] To-do lists (`TODO-UX-1` — last among active mobile UI redesign projects)
 - [ ] Notifications
 - [ ] Settings

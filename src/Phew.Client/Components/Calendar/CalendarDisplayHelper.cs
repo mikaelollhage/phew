@@ -1,5 +1,6 @@
 using System.Globalization;
 using Phew.Core.Models;
+using Phew.Core.Services;
 
 namespace Phew.Client.Components.Calendar;
 
@@ -25,7 +26,19 @@ public static class CalendarDisplayHelper
         "Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"
     ];
 
+    private static readonly string[] ShortSwedishMonthNames =
+    [
+        "jan", "feb", "mar", "apr", "maj", "jun",
+        "jul", "aug", "sep", "okt", "nov", "dec"
+    ];
+
     public static string GetShortSwedishDayName(int dayIndex) => ShortSwedishDayNames[dayIndex];
+
+    public static string GetShortSwedishDayName(DateOnly date) =>
+        ShortSwedishDayNames[CalendarWeek.GetDayIndex(date)];
+
+    public static string FormatShortDateSwedish(DateOnly date) =>
+        $"{date.Day} {ShortSwedishMonthNames[date.Month - 1]}";
 
     public static string GetOccurrenceKey(CalendarOccurrenceDto occurrence) =>
         !string.IsNullOrWhiteSpace(occurrence.PendingOpId)
@@ -128,5 +141,45 @@ public static class CalendarDisplayHelper
         }
 
         return days.Count > 0 ? $"{intervalText} ({string.Join(", ", days)})" : intervalText;
+    }
+
+    public static string FormatFilterSummary(
+        IReadOnlyList<FamilyMemberSummaryDto> members,
+        CalendarMemberFilterState state)
+    {
+        ArgumentNullException.ThrowIfNull(members);
+        ArgumentNullException.ThrowIfNull(state);
+
+        if (members.Count == 0)
+        {
+            return state.ShowShared ? "Alla aktiviteter" : "Inga valda";
+        }
+
+        if (state.IsDefaultState(members.Select(m => m.Id).ToList()))
+        {
+            return "Alla aktiviteter";
+        }
+
+        var selectedMembers = members
+            .Where(m => state.IsAllMode || state.SelectedMemberIds.Contains(m.Id))
+            .ToList();
+
+        if (selectedMembers.Count == 0)
+        {
+            return state.ShowShared ? "Gemensamma" : "Inga valda";
+        }
+
+        if (selectedMembers.Count == members.Count)
+        {
+            return selectedMembers.Count == 1
+                ? selectedMembers[0].Name
+                : "Alla medlemmar";
+        }
+
+        var memberLabel = selectedMembers.Count == 1
+            ? selectedMembers[0].Name
+            : $"{selectedMembers.Count} av {members.Count} medlemmar";
+
+        return state.ShowShared ? $"{memberLabel} + gemensamma" : memberLabel;
     }
 }
