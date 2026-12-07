@@ -949,6 +949,177 @@ public class ShoppingListSyncServiceTests : IDisposable
         checkedAfterNoOp[1].CheckedOrder.Should().Be(2);
     }
 
+    [Fact]
+    public async Task ApplyBatchAsync_UpdateItemAndDeleteItem_ReconcileTargetLocalItemIdWithoutDuplicates()
+    {
+        var initial = await _syncService.GetSnapshotAsync();
+
+        var batch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-offline-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-add-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-1",
+                    RawText = "Mjölk"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-upd-2",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.UpdateItem,
+                    TargetLocalItemId = "loc-1",
+                    RawText = "2 l mjölk"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-add-3",
+                    Seq = 3,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-2",
+                    RawText = "Tillfällig vara"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "op-del-4",
+                    Seq = 4,
+                    Type = ShoppingListSyncOperationTypes.DeleteItem,
+                    TargetLocalItemId = "loc-2"
+                }
+            ]
+        };
+
+        var response = await _syncService.ApplyBatchAsync(batch);
+        response.Results.Select(r => r.Outcome).Should().AllBe(ShoppingListSyncOutcomes.Applied);
+        response.Snapshot!.Items.Should().HaveCount(1);
+        response.Snapshot.Items[0].Quantity.Should().Be(2m);
+        response.Snapshot.Items[0].Unit.Should().Be("l");
+        response.Snapshot.Items[0].Name.Should().Be("mjölk");
+
+        // Idempotent retry of delete_item returns Duplicate without error
+        var retryBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-offline-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations = [batch.Operations[3]]
+        };
+        var retryResp = await _syncService.ApplyBatchAsync(retryBatch);
+        retryResp.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Duplicate);
+        retryResp.Snapshot!.Items.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task ApplyBatchAsync_UpdateItemBeforeSetChecked_DoesNotProduceFalseConflict_SameAndSeparateBatches()
+    {
+        var initial = await _syncService.GetSnapshotAsync();
+
+        // Scenario 1: Create "Test" -> rename to "Testeli" -> complete in same batch
+        var sameBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-seq-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-test-1",
+                    RawText = "Test"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-2",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.UpdateItem,
+                    TargetLocalItemId = "loc-test-1",
+                    RawText = "Testeli"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-3",
+                    Seq = 3,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetLocalItemId = "loc-test-1",
+                    DesiredChecked = true
+                }
+            ]
+        };
+
+        var resp1 = await _syncService.ApplyBatchAsync(sameBatch);
+        resp1.Results.Select(r => r.Outcome).Should().AllBe(ShoppingListSyncOutcomes.Applied);
+        resp1.Snapshot!.Items.Should().ContainSingle(i => i.Name == "Testeli" && i.IsChecked);
+
+        // Scenario 2: Add "Mjölk" in batch A, update quantity/unit in batch B, then complete in batch C
+        var batchA = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-seq-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-4",
+                    Seq = 4,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-milk-2",
+                    RawText = "Mjölk"
+                }
+            ]
+        };
+        (await _syncService.ApplyBatchAsync(batchA)).Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+
+        var batchB = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-seq-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-5",
+                    Seq = 5,
+                    Type = ShoppingListSyncOperationTypes.UpdateItem,
+                    TargetLocalItemId = "loc-milk-2",
+                    RawText = "2 l mjölk"
+                }
+            ]
+        };
+        (await _syncService.ApplyBatchAsync(batchB)).Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+
+        var batchC = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "phone-seq-1",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "seq-6",
+                    Seq = 6,
+                    Type = ShoppingListSyncOperationTypes.SetChecked,
+                    TargetLocalItemId = "loc-milk-2",
+                    DesiredChecked = true
+                }
+            ]
+        };
+        var respC = await _syncService.ApplyBatchAsync(batchC);
+        respC.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+        respC.Snapshot!.Items.Should().ContainSingle(i => i.Name == "mjölk" && i.Quantity == 2m && i.Unit == "l" && i.IsChecked);
+    }
+
     public void Dispose()
     {
         _dbFactory.Dispose();

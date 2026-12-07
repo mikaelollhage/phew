@@ -320,7 +320,9 @@ test('install precaches calm-day SVG illustrations and serves them offline indep
             version: 'v-illu',
             assets: [
                 { url: 'images/illustrations/calm-day-light.svg', hash: 'sha256-light' },
-                { url: 'images/illustrations/calm-day-dark.svg', hash: 'sha256-dark' }
+                { url: 'images/illustrations/calm-day-dark.svg', hash: 'sha256-dark' },
+                { url: 'images/illustrations/shopping-empty.svg', hash: 'sha256-shop-empty' },
+                { url: 'images/illustrations/shopping-completed.svg', hash: 'sha256-shop-done' }
             ]
         },
         caches: sharedCaches,
@@ -345,10 +347,16 @@ test('install precaches calm-day SVG illustrations and serves them offline indep
 
     const lightResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/calm-day-light.svg'));
     const darkResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/calm-day-dark.svg'));
+    const shopEmptyResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/shopping-empty.svg'));
+    const shopDoneResp = await sw.runFetch(new FakeRequest('https://phew.ollhage.home/images/illustrations/shopping-completed.svg'));
     assert.equal(lightResp.status, 200);
     assert.equal(darkResp.status, 200);
+    assert.equal(shopEmptyResp.status, 200);
+    assert.equal(shopDoneResp.status, 200);
     assert.equal(await lightResp.text(), '<svg data-asset="/images/illustrations/calm-day-light.svg"></svg>');
     assert.equal(await darkResp.text(), '<svg data-asset="/images/illustrations/calm-day-dark.svg"></svg>');
+    assert.equal(await shopEmptyResp.text(), '<svg data-asset="/images/illustrations/shopping-empty.svg"></svg>');
+    assert.equal(await shopDoneResp.text(), '<svg data-asset="/images/illustrations/shopping-completed.svg"></svg>');
 });
 
 (async () => {

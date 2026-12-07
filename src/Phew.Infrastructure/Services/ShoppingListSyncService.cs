@@ -438,6 +438,113 @@ public partial class ShoppingListSyncService
             }, true, ShoppingListSyncOutcomes.Applied);
         }
 
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.UpdateItem, StringComparison.Ordinal))
+        {
+            var (targetItem, targetErr) = ResolveTargetItem(trackedItems, mappingsByLocalId, op, opId);
+            if (targetErr != null)
+            {
+                return (targetErr, false, targetErr.Outcome);
+            }
+
+            if (targetItem == null)
+            {
+                return (new ShoppingListSyncOperationResultDto
+                {
+                    OpId = opId,
+                    Seq = op.Seq,
+                    Outcome = ShoppingListSyncOutcomes.ConflictDeleted,
+                    ServerItemId = op.TargetServerItemId,
+                    LocalItemId = op.TargetLocalItemId?.Trim(),
+                    Message = "Target item no longer exists on the server."
+                }, false, ShoppingListSyncOutcomes.ConflictDeleted);
+            }
+
+            var normalizedText = NormalizeWhitespace(op.RawText!);
+            var parsed = _ingredientParser.Parse(normalizedText);
+            var updatedValues = _aggregator.CreateFromRecipeIngredient(parsed, baseServings: 1, targetServings: 1, recipeId: null);
+            if (string.IsNullOrWhiteSpace(updatedValues.Name))
+            {
+                return (new ShoppingListSyncOperationResultDto
+                {
+                    OpId = opId,
+                    Seq = op.Seq,
+                    Outcome = ShoppingListSyncOutcomes.RejectedInvalid,
+                    ServerItemId = targetItem.Id,
+                    LocalItemId = op.TargetLocalItemId?.Trim(),
+                    Message = "Item text could not be parsed into a valid shopping item."
+                }, false, ShoppingListSyncOutcomes.RejectedInvalid);
+            }
+
+            targetItem.Quantity = updatedValues.Quantity;
+            targetItem.QuantityMax = updatedValues.QuantityMax;
+            targetItem.Unit = updatedValues.Unit;
+            targetItem.Name = updatedValues.Name;
+
+            if (!string.IsNullOrWhiteSpace(op.TargetLocalItemId) &&
+                mappingsByLocalId.TryGetValue(op.TargetLocalItemId.Trim(), out var targetMapping))
+            {
+                targetMapping.InitialQuantity = targetItem.Quantity;
+                targetMapping.InitialQuantityMax = targetItem.QuantityMax;
+                targetMapping.InitialUnit = targetItem.Unit;
+                targetMapping.InitialName = targetItem.Name;
+            }
+
+            return (new ShoppingListSyncOperationResultDto
+            {
+                OpId = opId,
+                Seq = op.Seq,
+                Outcome = ShoppingListSyncOutcomes.Applied,
+                ServerItemId = targetItem.Id,
+                LocalItemId = op.TargetLocalItemId?.Trim()
+            }, true, ShoppingListSyncOutcomes.Applied);
+        }
+
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.DeleteItem, StringComparison.Ordinal))
+        {
+            var (targetItem, targetErr) = ResolveTargetItem(trackedItems, mappingsByLocalId, op, opId);
+            if (targetErr != null)
+            {
+                // If add_item never created a mapping (e.g. failed terminally), idempotently treat delete_item as applied
+                // so a deleted local item never blocks the queue or resurrects.
+                if (string.Equals(targetErr.Outcome, ShoppingListSyncOutcomes.ConflictMissingMapping, StringComparison.Ordinal))
+                {
+                    return (new ShoppingListSyncOperationResultDto
+                    {
+                        OpId = opId,
+                        Seq = op.Seq,
+                        Outcome = ShoppingListSyncOutcomes.Applied,
+                        LocalItemId = op.TargetLocalItemId?.Trim()
+                    }, false, ShoppingListSyncOutcomes.Applied);
+                }
+                return (targetErr, false, targetErr.Outcome);
+            }
+
+            if (targetItem == null)
+            {
+                return (new ShoppingListSyncOperationResultDto
+                {
+                    OpId = opId,
+                    Seq = op.Seq,
+                    Outcome = ShoppingListSyncOutcomes.Applied,
+                    ServerItemId = op.TargetServerItemId,
+                    LocalItemId = op.TargetLocalItemId?.Trim()
+                }, false, ShoppingListSyncOutcomes.Applied);
+            }
+
+            var removedId = targetItem.Id;
+            trackedItems.Remove(targetItem);
+            db.ShoppingListItems.Remove(targetItem);
+
+            return (new ShoppingListSyncOperationResultDto
+            {
+                OpId = opId,
+                Seq = op.Seq,
+                Outcome = ShoppingListSyncOutcomes.Applied,
+                ServerItemId = removedId,
+                LocalItemId = op.TargetLocalItemId?.Trim()
+            }, true, ShoppingListSyncOutcomes.Applied);
+        }
+
         // set_checked
         var desiredChecked = op.DesiredChecked!.Value;
         ShoppingListItem? serverItem;
@@ -724,8 +831,90 @@ public partial class ShoppingListSyncService
             return true;
         }
 
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.UpdateItem, StringComparison.Ordinal))
+        {
+            if (!TryValidateTargetIdentifier(op, out error))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(op.RawText))
+            {
+                error = "rawText is required for update_item.";
+                return false;
+            }
+
+            var normalized = NormalizeWhitespace(op.RawText);
+            if (normalized.Length > ShoppingListSyncProtocol.MaxRawTextLength)
+            {
+                error = $"rawText must not exceed {ShoppingListSyncProtocol.MaxRawTextLength} characters.";
+                return false;
+            }
+
+            error = null;
+            return true;
+        }
+
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.DeleteItem, StringComparison.Ordinal))
+        {
+            return TryValidateTargetIdentifier(op, out error);
+        }
+
         error = $"Unsupported operation type '{op.Type}'.";
         return false;
+    }
+
+    private static bool TryValidateTargetIdentifier(ShoppingListSyncOperationDto op, out string? error)
+    {
+        bool hasServerId = op.TargetServerItemId.HasValue;
+        bool hasLocalId = !string.IsNullOrWhiteSpace(op.TargetLocalItemId);
+        if (hasServerId == hasLocalId)
+        {
+            error = "Exactly one of targetServerItemId or targetLocalItemId must be provided.";
+            return false;
+        }
+
+        if (hasServerId && op.TargetServerItemId!.Value <= 0)
+        {
+            error = "targetServerItemId must be positive.";
+            return false;
+        }
+
+        if (hasLocalId && op.TargetLocalItemId!.Trim().Length > ShoppingListSyncProtocol.MaxLocalItemIdLength)
+        {
+            error = "targetLocalItemId must not exceed 100 characters.";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    private static (ShoppingListItem? Item, ShoppingListSyncOperationResultDto? Error) ResolveTargetItem(
+        List<ShoppingListItem> trackedItems,
+        Dictionary<string, ShoppingListSyncItemMapping> mappingsByLocalId,
+        ShoppingListSyncOperationDto op,
+        string opId)
+    {
+        if (!string.IsNullOrWhiteSpace(op.TargetLocalItemId))
+        {
+            var targetLocalId = op.TargetLocalItemId.Trim();
+            if (!mappingsByLocalId.TryGetValue(targetLocalId, out var resolvedMapping))
+            {
+                return (null, new ShoppingListSyncOperationResultDto
+                {
+                    OpId = opId,
+                    Seq = op.Seq,
+                    Outcome = ShoppingListSyncOutcomes.ConflictMissingMapping,
+                    LocalItemId = targetLocalId,
+                    Message = "No server mapping exists for the target local item."
+                });
+            }
+
+            return (trackedItems.FirstOrDefault(x => x.Id == resolvedMapping.ServerItemId), null);
+        }
+
+        return (trackedItems.FirstOrDefault(x => x.Id == op.TargetServerItemId!.Value), null);
     }
 
     private static string ComputePayloadHash(ShoppingListSyncOperationDto op)

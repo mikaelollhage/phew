@@ -278,6 +278,60 @@ test('shopping-wasm-bridge awaits initial server snapshot when local IndexedDB h
     assert.equal(afterDismiss.conflicts.length, 0);
 });
 
+test('SHOP-OFFLINE-1: Android lie-fi (navigator.onLine=true, serverReachable=false) preserves everSubmitted=false and local edit/delete', async () => {
+    const db = createFullMemoryDb();
+    const store = new storeModule.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
+    await store.saveServerSnapshot({
+        datasetId: 'ds-1',
+        syncEpoch: 'ep-1',
+        serverRevision: 1,
+        items: []
+    });
+
+    let fetchCount = 0;
+    const engine = new engineModule.ShoppingSyncEngine(store, {
+        fetchFn: async () => {
+            fetchCount++;
+            throw new TypeError('Failed to fetch');
+        },
+        navigatorObj: { onLine: true },
+        documentObj: null
+    });
+
+    const bridge = bridgeModule.createShoppingWasmBridge({
+        db,
+        store,
+        syncEngine: engine,
+        recoveryProbeDelaysMs: [60000],
+        windowObj: null,
+        documentObj: null,
+        navigatorObj: { onLine: true }
+    });
+
+    // Initial sync fails -> serverReachable becomes false
+    await bridge.init(null);
+    await new Promise((r) => setTimeout(r, 30));
+    const fetchCountBeforeAdd = fetchCount;
+
+    // Add item while navigator.onLine=true but serverReachable=false
+    const afterAdd = await bridge.enqueueAddItem('Mjölk');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(fetchCount, fetchCountBeforeAdd, 'must not dispatch sync when serverReachable is false');
+    assert.equal(afterAdd.uncheckedItems[0].canMutateLocally, true);
+
+    const rawAfterAdd = await store.readState();
+    assert.equal(rawAfterAdd.pendingOps[0].everSubmitted, false, 'everSubmitted must remain false offline');
+
+    const editRes = await bridge.updateLocalItem(afterAdd.uncheckedItems[0].localItemId, '2 l mjölk');
+    assert.equal(editRes.success, true);
+    assert.equal(editRes.state.uncheckedItems[0].name, '2 l mjölk');
+
+    const delRes = await bridge.deleteLocalItem(afterAdd.uncheckedItems[0].localItemId);
+    assert.equal(delRes.success, true);
+    assert.equal(delRes.state.uncheckedItems.length, 0);
+    bridge.dispose();
+});
+
 async function runAllTests() {
     const baseDir = path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline');
     bridgeModule = await import(pathToFileURL(path.join(baseDir, 'shopping-wasm-bridge.js')).href);

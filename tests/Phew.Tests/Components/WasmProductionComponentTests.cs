@@ -2774,6 +2774,15 @@ public class WasmProductionComponentTests : TestContext
                     DisplayText = "1 pkt kaffe",
                     Name = "1 pkt kaffe",
                     IsLocalOnly = true,
+                    CanMutateLocally = true
+                },
+                new ShoppingWasmItemDto
+                {
+                    Key = "srv:3",
+                    ServerItemId = 3,
+                    DisplayText = "Smör",
+                    Name = "Smör",
+                    IsLocalOnly = false,
                     CanMutateLocally = false
                 }
             ]
@@ -2784,7 +2793,10 @@ public class WasmProductionComponentTests : TestContext
 
         var cut = RenderComponent<ShoppingListPage>();
         var menuButtons = cut.FindAll(".shopping-row-menu-btn");
-        menuButtons.Count.Should().Be(2);
+        menuButtons.Count.Should().Be(3);
+
+        // Previously synchronized item offline has its overflow button disabled instead of presenting a menu of only disabled actions
+        menuButtons.ElementAt(2).HasAttribute("disabled").Should().BeTrue();
 
         // Open menu for mutable local item: Edit & Delete enabled; Move up & Move down disabled
         menuButtons.ElementAt(0).Click();
@@ -2793,12 +2805,12 @@ public class WasmProductionComponentTests : TestContext
         cut.Find(".shopping-menu-edit-btn").HasAttribute("disabled").Should().BeFalse();
         cut.Find(".shopping-menu-delete-btn").HasAttribute("disabled").Should().BeFalse();
 
-        // Open menu for already-submitted local item: all 4 actions disabled
+        // Open menu for submitted local item (in-flight/uncertain): Edit & Delete remain enabled via safe follow-up ops
         cut.FindAll(".shopping-row-menu-btn").ElementAt(1).Click();
         cut.Find(".shopping-move-up-btn").HasAttribute("disabled").Should().BeTrue();
         cut.Find(".shopping-move-down-btn").HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".shopping-menu-edit-btn").HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".shopping-menu-delete-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".shopping-menu-edit-btn").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".shopping-menu-delete-btn").HasAttribute("disabled").Should().BeFalse();
     }
 
     [Fact]
@@ -3152,5 +3164,184 @@ public class WasmProductionComponentTests : TestContext
 
             return ValueTask.FromResult(default(TValue)!);
         }
+    }
+
+    [Fact]
+    public void ShoppingListPage_EmptyAndAllCompletedStates_UseDistinctApprovedIllustrationsAndCopy()
+    {
+        // State A: Snapshot exists with 0 items
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true
+            });
+
+        var emptyCut = RenderComponent<ShoppingListPage>();
+        emptyCut.WaitForAssertion(() =>
+        {
+            emptyCut.Markup.Should().Contain("Vad behöver ni handla?");
+            emptyCut.Markup.Should().Contain("/images/illustrations/shopping-empty.svg");
+            emptyCut.Markup.Should().NotContain("Allt är handlat!");
+            emptyCut.FindAll("#shopping-header-more-btn").Should().BeEmpty();
+        });
+
+        // State B: Snapshot exists with only checked items
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                CheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:10",
+                        ServerItemId = 10,
+                        Name = "Mjölk",
+                        DisplayText = "1,5 l mjölk",
+                        IsChecked = true
+                    }
+                ]
+            });
+
+        var doneCut = RenderComponent<ShoppingListPage>();
+        doneCut.WaitForAssertion(() =>
+        {
+            doneCut.Markup.Should().Contain("Allt är handlat!");
+            doneCut.Markup.Should().Contain("Inget kvar på inköpslistan.");
+            doneCut.Markup.Should().Contain("/images/illustrations/shopping-completed.svg");
+            doneCut.Find(".shopping-checked-title").TextContent.Trim().Should().Be("Klart (1)");
+            doneCut.Find(".shopping-clear-checked-btn").TextContent.Trim().Should().Be("Rensa klara");
+        });
+    }
+
+    [Fact]
+    public void ShoppingListPage_HeaderOverflow_InlineEdit_AndShoppingMode_PreserveInteractionModel()
+    {
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                UncheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:1",
+                        ServerItemId = 1,
+                        Quantity = 1.5m,
+                        Unit = "l",
+                        Name = "mjölk",
+                        DisplayText = "1,5 l mjölk"
+                    }
+                ]
+            });
+
+        var cut = RenderComponent<ShoppingListPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#shopping-manual-input").GetAttribute("placeholder").Should().Be("T.ex. 1,5 l mjölk");
+            cut.Find("#shopping-add-manual-btn").GetAttribute("aria-label").Should().Be("Lägg till vara");
+            cut.FindAll("input[type='checkbox']").Should().BeEmpty();
+            cut.Find(".shopping-section-header").TextContent.Trim().Should().Be("Att handla");
+            cut.Find("#shopping-recipe-toggle-btn").TextContent.Should().Contain("Från recept");
+            cut.Find("#shopping-weekly-menu-btn").TextContent.Should().Contain("Från veckomeny");
+        });
+
+        // Header overflow menu exposes Töm hela listan
+        cut.Find("#shopping-header-more-btn").Click();
+        cut.Find("#shopping-clear-all-menu-btn").TextContent.Should().Contain("Töm hela listan");
+
+        // Inline edit renders persistent labels Vara, Mängd, Enhet without redundant placeholders on Mängd/Enhet
+        cut.Find(".shopping-row-menu-btn").Click();
+        cut.Find(".shopping-menu-edit-btn").Click();
+        cut.Find(".shopping-edit-panel").TextContent.Should().Contain("Vara");
+        cut.Find(".shopping-edit-panel").TextContent.Should().Contain("Mängd");
+        cut.Find(".shopping-edit-panel").TextContent.Should().Contain("Enhet");
+        cut.Find(".shopping-edit-qty").HasAttribute("placeholder").Should().BeFalse();
+        cut.Find(".shopping-edit-unit").HasAttribute("placeholder").Should().BeFalse();
+        cut.Find(".shopping-cancel-edit-btn").Click();
+
+        // Shopping mode hides Att handla, import buttons & header overflow, retains manual entry, drag handle & Avsluta exit action
+        cut.Find("#shopping-enter-mode-btn").Click();
+        cut.Find(".shopping-mode-topbar").TextContent.Should().Contain("1 kvar att handla");
+        cut.Find("#shopping-exit-mode-btn").TextContent.Trim().Should().Be("Avsluta");
+        cut.Find("#shopping-exit-mode-btn").GetAttribute("aria-label").Should().Be("Avsluta handlingsläge");
+        cut.FindAll(".shopping-section-header").Should().BeEmpty();
+        cut.FindAll("#shopping-recipe-toggle-btn").Should().BeEmpty();
+        cut.FindAll("#shopping-weekly-menu-btn").Should().BeEmpty();
+        cut.Find("#shopping-manual-input").Should().NotBeNull();
+        cut.Find(".shopping-drag-handle").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void ShoppingListPage_ConflictDisclosure_CollapsedByDefault_AndSupportsIndividualAndBulkAck()
+    {
+        var twoConflictsState = new ShoppingWasmStateDto
+        {
+            HasSnapshot = true,
+            BrowserOnline = true,
+            ServerReachable = true,
+            Conflicts =
+            [
+                new ShoppingWasmConflictDto
+                {
+                    ReviewId = "rev-1",
+                    Outcome = "conflict_merged_item",
+                    Message = "Varan \"Test\" slogs ihop med en befintlig vara på servern."
+                },
+                new ShoppingWasmConflictDto
+                {
+                    ReviewId = "rev-2",
+                    Outcome = "conflict_quantity_changed",
+                    Message = "Mängden eller namnet för \"Testeli\" ändrades på servern."
+                }
+            ]
+        };
+
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(twoConflictsState);
+
+        var cut = RenderComponent<ShoppingListPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var toggle = cut.Find("#shopping-conflict-toggle-btn");
+            toggle.GetAttribute("aria-expanded").Should().Be("false");
+            toggle.TextContent.Should().Contain("Offlineändringar att granska");
+            toggle.TextContent.Should().Contain("2 ändringar behöver granskas");
+            cut.FindAll("#shopping-conflict-details").Should().BeEmpty();
+        });
+
+        // Expand shows individual OK actions and bulk action
+        cut.Find("#shopping-conflict-toggle-btn").Click();
+        cut.Find("#shopping-conflict-toggle-btn").GetAttribute("aria-expanded").Should().Be("true");
+        cut.FindAll(".shopping-conflict-ack-btn").Count.Should().Be(2);
+        cut.FindAll(".shopping-conflict-ack-btn").Select(b => b.TextContent.Trim()).Should().AllBe("OK");
+        cut.Find("#shopping-conflict-ack-all-btn").TextContent.Trim().Should().Be("Markera alla som lästa");
+
+        // Collapse does not acknowledge
+        cut.Find("#shopping-conflict-toggle-btn").Click();
+        cut.Find("#shopping-conflict-toggle-btn").GetAttribute("aria-expanded").Should().Be("false");
+        cut.FindAll("#shopping-conflict-details").Should().BeEmpty();
+
+        // Re-expand and bulk acknowledge
+        cut.Find("#shopping-conflict-toggle-btn").Click();
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.dismissAllConflicts")
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                Conflicts = []
+            });
+        cut.Find("#shopping-conflict-ack-all-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("#shopping-conflict-banner").Should().BeEmpty();
+        });
     }
 }

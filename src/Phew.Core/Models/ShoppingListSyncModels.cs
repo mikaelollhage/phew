@@ -16,6 +16,8 @@ public static class ShoppingListSyncOperationTypes
 {
     public const string AddItem = "add_item";
     public const string SetChecked = "set_checked";
+    public const string UpdateItem = "update_item";
+    public const string DeleteItem = "delete_item";
 }
 
 public static class ShoppingListSyncBatchStatuses

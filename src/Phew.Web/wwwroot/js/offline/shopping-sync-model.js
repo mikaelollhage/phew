@@ -10,7 +10,9 @@ export const MAX_RAW_TEXT_LENGTH = 200;
 
 export const OP_TYPES = Object.freeze({
     SET_CHECKED: 'set_checked',
-    ADD_ITEM: 'add_item'
+    ADD_ITEM: 'add_item',
+    UPDATE_ITEM: 'update_item',
+    DELETE_ITEM: 'delete_item'
 });
 
 export const OUTCOMES = Object.freeze({
@@ -131,6 +133,72 @@ export function createAddItemOperation({ rawText, seq, opId, localItemId, create
     };
 }
 
+export function createUpdateItemOperation({
+    targetServerItemId = null,
+    targetLocalItemId = null,
+    rawText,
+    itemLabel = '',
+    seq,
+    opId,
+    createdAt,
+    everSubmitted = false
+}) {
+    const hasServerId = Number.isInteger(targetServerItemId) && targetServerItemId > 0;
+    const hasLocalId = typeof targetLocalItemId === 'string' && targetLocalItemId.trim().length > 0;
+    if (hasServerId === hasLocalId) {
+        throw new Error('Exactly one of targetServerItemId or targetLocalItemId is required.');
+    }
+    const normalized = normalizeQuickAddText(rawText);
+    if (!normalized) {
+        throw new Error('rawText must be a non-empty string.');
+    }
+    if (!Number.isInteger(seq) || seq < 1) {
+        throw new Error('seq must be a positive integer.');
+    }
+    return {
+        opId: opId || createUniqueId('op'),
+        module: SHOPPING_MODULE,
+        seq,
+        type: OP_TYPES.UPDATE_ITEM,
+        targetServerItemId: hasServerId ? targetServerItemId : null,
+        targetLocalItemId: hasLocalId ? targetLocalItemId.trim() : null,
+        rawText: normalized,
+        itemLabel: String(itemLabel || normalized).trim(),
+        everSubmitted: everSubmitted === true ? true : false,
+        createdAt: createdAt || new Date().toISOString()
+    };
+}
+
+export function createDeleteItemOperation({
+    targetServerItemId = null,
+    targetLocalItemId = null,
+    itemLabel = '',
+    seq,
+    opId,
+    createdAt,
+    everSubmitted = false
+}) {
+    const hasServerId = Number.isInteger(targetServerItemId) && targetServerItemId > 0;
+    const hasLocalId = typeof targetLocalItemId === 'string' && targetLocalItemId.trim().length > 0;
+    if (hasServerId === hasLocalId) {
+        throw new Error('Exactly one of targetServerItemId or targetLocalItemId is required.');
+    }
+    if (!Number.isInteger(seq) || seq < 1) {
+        throw new Error('seq must be a positive integer.');
+    }
+    return {
+        opId: opId || createUniqueId('op'),
+        module: SHOPPING_MODULE,
+        seq,
+        type: OP_TYPES.DELETE_ITEM,
+        targetServerItemId: hasServerId ? targetServerItemId : null,
+        targetLocalItemId: hasLocalId ? targetLocalItemId.trim() : null,
+        itemLabel: String(itemLabel || '').trim(),
+        everSubmitted: everSubmitted === true ? true : false,
+        createdAt: createdAt || new Date().toISOString()
+    };
+}
+
 export function toSyncBatchOperation(op) {
     if (op.type === OP_TYPES.ADD_ITEM) {
         return {
@@ -139,6 +207,25 @@ export function toSyncBatchOperation(op) {
             type: OP_TYPES.ADD_ITEM,
             localItemId: op.localItemId,
             rawText: op.rawText
+        };
+    }
+    if (op.type === OP_TYPES.UPDATE_ITEM) {
+        return {
+            opId: op.opId,
+            seq: op.seq,
+            type: OP_TYPES.UPDATE_ITEM,
+            targetServerItemId: op.targetServerItemId ?? null,
+            targetLocalItemId: op.targetLocalItemId ?? null,
+            rawText: op.rawText
+        };
+    }
+    if (op.type === OP_TYPES.DELETE_ITEM) {
+        return {
+            opId: op.opId,
+            seq: op.seq,
+            type: OP_TYPES.DELETE_ITEM,
+            targetServerItemId: op.targetServerItemId ?? null,
+            targetLocalItemId: op.targetLocalItemId ?? null
         };
     }
     return {
@@ -224,6 +311,20 @@ export function resolveEffectiveOutcome(result) {
 
 export function isTerminalOutcome(outcome) {
     return TERMINAL_CONFLICT_OUTCOMES.has(outcome);
+}
+
+function resolveOpTargetKey(op, mapByLocalId, serverKeyById) {
+    if (Number.isInteger(op.targetServerItemId)) {
+        return serverKeyById.get(op.targetServerItemId) || null;
+    }
+    if (typeof op.targetLocalItemId === 'string') {
+        const mappedId = mapByLocalId.get(op.targetLocalItemId);
+        if (mappedId && serverKeyById.has(mappedId)) {
+            return serverKeyById.get(mappedId);
+        }
+        return `loc:${op.targetLocalItemId}`;
+    }
+    return null;
 }
 
 export function deriveShoppingListState(snapshot, pendingOps = [], mappings = [], conflicts = []) {
@@ -318,21 +419,11 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                 isChecked: false,
                 checkedOrder: null,
                 isLocalOnly: true,
-                canMutateLocally: op.everSubmitted === false
+                canMutateLocally: true
             });
             orderedKeys.push(locKey);
         } else if (op.type === OP_TYPES.SET_CHECKED) {
-            let targetKey = null;
-            if (Number.isInteger(op.targetServerItemId)) {
-                targetKey = serverKeyById.get(op.targetServerItemId) || null;
-            } else if (typeof op.targetLocalItemId === 'string') {
-                const mappedId = mapByLocalId.get(op.targetLocalItemId);
-                if (mappedId && serverKeyById.has(mappedId)) {
-                    targetKey = serverKeyById.get(mappedId);
-                } else {
-                    targetKey = `loc:${op.targetLocalItemId}`;
-                }
-            }
+            const targetKey = resolveOpTargetKey(op, mapByLocalId, serverKeyById);
             if (targetKey && itemsByKey.has(targetKey)) {
                 const targetItem = itemsByKey.get(targetKey);
                 const desired = Boolean(op.desiredChecked);
@@ -340,6 +431,24 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                     targetItem.isChecked = desired;
                     targetItem.checkedOrder = desired ? ++maxLocalCheckedOrder : null;
                 }
+            }
+        } else if (op.type === OP_TYPES.UPDATE_ITEM) {
+            const targetKey = resolveOpTargetKey(op, mapByLocalId, serverKeyById);
+            const text = normalizeQuickAddText(op.rawText);
+            if (targetKey && text && itemsByKey.has(targetKey)) {
+                const targetItem = itemsByKey.get(targetKey);
+                targetItem.displayText = text;
+                targetItem.name = text;
+                targetItem.quantity = null;
+                targetItem.quantityMax = null;
+                targetItem.unit = null;
+                targetItem.isLocalOnly = true;
+                targetItem.canMutateLocally = true;
+            }
+        } else if (op.type === OP_TYPES.DELETE_ITEM) {
+            const targetKey = resolveOpTargetKey(op, mapByLocalId, serverKeyById);
+            if (targetKey && itemsByKey.has(targetKey)) {
+                itemsByKey.delete(targetKey);
             }
         }
     }

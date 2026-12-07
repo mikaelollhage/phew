@@ -2020,6 +2020,219 @@ window.phew = {
             console.debug('Kunde inte spara kalenderfilter i localStorage:', err);
         }
         return false;
+    },
+
+    _contextualMenuObserver: null,
+    _contextualMenuRepositionHandler: null,
+
+    computeContextualMenuPlacement: function (triggerRect, menuSize, viewportBounds, gap = 4) {
+        const spaceBelow = viewportBounds.bottom - (triggerRect.bottom + gap);
+        const spaceAbove = (triggerRect.top - gap) - viewportBounds.top;
+        const naturalHeight = Math.max(0, menuSize.height || 0);
+        const naturalWidth = Math.max(0, menuSize.width || 0);
+
+        let placement = 'bottom';
+        let top = triggerRect.bottom + gap;
+        let maxHeight = null;
+
+        if (spaceBelow >= naturalHeight) {
+            placement = 'bottom';
+            top = triggerRect.bottom + gap;
+        } else if (spaceAbove >= naturalHeight) {
+            placement = 'top';
+            top = triggerRect.top - gap - naturalHeight;
+        } else if (spaceAbove > spaceBelow) {
+            placement = 'top';
+            const available = Math.max(88, Math.floor(spaceAbove));
+            maxHeight = available;
+            top = Math.max(viewportBounds.top, triggerRect.top - gap - available);
+        } else {
+            placement = 'bottom';
+            const available = Math.max(88, Math.floor(spaceBelow));
+            maxHeight = available;
+            top = Math.min(triggerRect.bottom + gap, Math.max(viewportBounds.top, viewportBounds.bottom - available));
+        }
+
+        const maxWidth = Math.max(160, Math.floor(viewportBounds.right - viewportBounds.left));
+        const effectiveWidth = Math.min(naturalWidth, maxWidth);
+        let left = triggerRect.right - effectiveWidth;
+        left = Math.min(left, viewportBounds.right - effectiveWidth);
+        left = Math.max(viewportBounds.left, left);
+
+        return {
+            top: Math.round(top),
+            left: Math.round(left),
+            maxHeight,
+            maxWidth,
+            placement
+        };
+    },
+
+    _getContextualMenuViewportBounds: function (popover) {
+        const margin = 8;
+        const vv = window.visualViewport;
+        const vvLeft = vv ? vv.offsetLeft : 0;
+        const vvTop = vv ? vv.offsetTop : 0;
+        const vvWidth = vv ? vv.width : window.innerWidth;
+        const vvHeight = vv ? vv.height : window.innerHeight;
+
+        let top = vvTop + margin;
+        const isInDialog = Boolean(popover && popover.closest('.modal-dialog-custom, [role="dialog"]'));
+        if (!isInDialog) {
+            const topChrome = document.querySelector('.app-top-chrome');
+            if (topChrome) {
+                const r = topChrome.getBoundingClientRect();
+                if (r.height > 0 && r.bottom > 0 && r.top <= 4) {
+                    top = Math.max(top, r.bottom + margin);
+                }
+            }
+            const mobileHeader = document.querySelector('.app-mobile-header');
+            if (mobileHeader && getComputedStyle(mobileHeader).display !== 'none') {
+                const r = mobileHeader.getBoundingClientRect();
+                if (r.height > 0 && r.bottom > 0 && r.top <= 4) {
+                    top = Math.max(top, r.bottom + margin);
+                }
+            }
+        }
+
+        return {
+            left: vvLeft + margin,
+            top,
+            right: vvLeft + vvWidth - margin,
+            bottom: vvTop + vvHeight - margin
+        };
+    },
+
+    _resetContextualMenuStyles: function (popover) {
+        if (!popover) return;
+        popover.style.position = '';
+        popover.style.top = '';
+        popover.style.left = '';
+        popover.style.right = '';
+        popover.style.bottom = '';
+        popover.style.maxHeight = '';
+        popover.style.maxWidth = '';
+        popover.style.overflowY = '';
+        popover.style.zIndex = '';
+        popover.removeAttribute('data-popover-placement');
+    },
+
+    positionContextualMenu: function (popover) {
+        if (!popover || !popover.isConnected) return;
+        if (popover.classList.contains('weekly-more-actions-menu') && !popover.classList.contains('is-open')) {
+            this._resetContextualMenuStyles(popover);
+            return;
+        }
+
+        const anchor = popover.closest('.ingredient-row-menu-anchor, .shopping-header-more, .weekly-more-actions') || popover.parentElement;
+        const trigger = anchor
+            ? anchor.querySelector('button[aria-haspopup="menu"], .ingredient-row-menu-btn, .shopping-header-more-btn, .weekly-more-actions-toggle, .todo-list-menu-btn')
+            : popover.previousElementSibling;
+        if (!trigger || !trigger.isConnected) return;
+
+        popover.style.position = 'fixed';
+        popover.style.top = '0px';
+        popover.style.left = '0px';
+        popover.style.right = 'auto';
+        popover.style.bottom = 'auto';
+        popover.style.maxHeight = '';
+        popover.style.overflowY = '';
+        popover.style.zIndex = '1100';
+
+        const bounds = this._getContextualMenuViewportBounds(popover);
+        const maxWidth = Math.max(160, Math.floor(bounds.right - bounds.left));
+        popover.style.maxWidth = `${maxWidth}px`;
+
+        const triggerRect = trigger.getBoundingClientRect();
+        const menuSize = {
+            width: popover.offsetWidth,
+            height: popover.scrollHeight
+        };
+
+        const placement = this.computeContextualMenuPlacement(triggerRect, menuSize, bounds, 4);
+        popover.style.top = `${placement.top}px`;
+        popover.style.left = `${placement.left}px`;
+        popover.style.maxWidth = `${placement.maxWidth}px`;
+        if (placement.maxHeight !== null) {
+            popover.style.maxHeight = `${placement.maxHeight}px`;
+            popover.style.overflowY = 'auto';
+        } else {
+            popover.style.maxHeight = '';
+            popover.style.overflowY = '';
+        }
+        popover.setAttribute('data-popover-placement', placement.placement);
+    },
+
+    positionAllOpenContextualMenus: function () {
+        if (typeof document === 'undefined') return;
+        const menus = document.querySelectorAll('.ingredient-row-menu-popover, .weekly-more-actions-menu.is-open');
+        menus.forEach((menu) => this.positionContextualMenu(menu));
+    },
+
+    initContextualMenuPositioner: function () {
+        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || this._contextualMenuObserver) return;
+
+        const schedulePosition = (el) => {
+            this.positionContextualMenu(el);
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => this.positionContextualMenu(el));
+            }
+        };
+
+        this._contextualMenuObserver = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                if (m.type === 'childList') {
+                    for (const node of m.addedNodes) {
+                        if (node.nodeType !== 1) continue;
+                        if (node.matches && node.matches('.ingredient-row-menu-popover, .weekly-more-actions-menu.is-open')) {
+                            schedulePosition(node);
+                        } else if (node.querySelectorAll) {
+                            node.querySelectorAll('.ingredient-row-menu-popover, .weekly-more-actions-menu.is-open')
+                                .forEach(schedulePosition);
+                        }
+                    }
+                } else if (m.type === 'attributes' && m.target && m.target.classList) {
+                    if (m.target.classList.contains('weekly-more-actions-menu')) {
+                        if (m.target.classList.contains('is-open')) {
+                            schedulePosition(m.target);
+                        } else {
+                            this._resetContextualMenuStyles(m.target);
+                        }
+                    }
+                }
+            }
+        });
+
+        const startObserving = () => {
+            if (!document.body) return;
+            this._contextualMenuObserver.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class']
+            });
+            this.positionAllOpenContextualMenus();
+        };
+
+        if (document.body) {
+            startObserving();
+        } else {
+            document.addEventListener('DOMContentLoaded', startObserving, { once: true });
+        }
+
+        this._contextualMenuRepositionHandler = () => {
+            this.positionAllOpenContextualMenus();
+        };
+        window.addEventListener('resize', this._contextualMenuRepositionHandler, { passive: true });
+        window.addEventListener('scroll', this._contextualMenuRepositionHandler, { capture: true, passive: true });
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', this._contextualMenuRepositionHandler, { passive: true });
+            window.visualViewport.addEventListener('scroll', this._contextualMenuRepositionHandler, { passive: true });
+        }
     }
 };
+
+if (typeof document !== 'undefined' && window.phew && typeof window.phew.initContextualMenuPositioner === 'function') {
+    window.phew.initContextualMenuPositioner();
+}
 

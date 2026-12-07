@@ -19,8 +19,10 @@ import {
     buildExpectedItemState,
     canAcceptIncomingSnapshot,
     createAddItemOperation,
+    createDeleteItemOperation,
     createSetCheckedOperation,
     createUniqueId,
+    createUpdateItemOperation,
     isTerminalOutcome,
     normalizeQuickAddText,
     normalizeServerSnapshot,
@@ -28,6 +30,21 @@ import {
 } from './shopping-sync-model.js';
 
 const OUTBOX_LOCK_NAME = 'phew_shopping_outbox_lock';
+
+function allocateNextSeq(existingOps, existingMeta) {
+    let seq = Number.isInteger(existingMeta?.nextSeq) && existingMeta.nextSeq >= 1
+        ? existingMeta.nextSeq
+        : 1;
+
+    if (Array.isArray(existingOps)) {
+        for (const existing of existingOps) {
+            if (Number.isInteger(existing?.seq) && existing.seq >= seq) {
+                seq = existing.seq + 1;
+            }
+        }
+    }
+    return seq;
+}
 
 function matchesRequestContext(requestContext, currentSnapshot, existingMeta) {
     if (!requestContext || typeof requestContext !== 'object') {
@@ -322,10 +339,15 @@ export class ShoppingOfflineStore {
             }
 
             const localItemId = key.slice(4);
+            const matchingUpdateOp = (existingOps || [])
+                .slice()
+                .sort((a, b) => (a.seq || 0) - (b.seq || 0))
+                .reverse()
+                .find((o) => o && o.type === OP_TYPES.UPDATE_ITEM && o.targetLocalItemId === localItemId);
             const matchingAddOp = (existingOps || []).find(
                 (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
             );
-            const resolvedLabel = matchingAddOp?.rawText || matchingAddOp?.itemLabel || '';
+            const resolvedLabel = matchingUpdateOp?.rawText || matchingAddOp?.rawText || matchingAddOp?.itemLabel || '';
 
             return createSetCheckedOperation({
                 targetLocalItemId: localItemId,
@@ -394,9 +416,11 @@ export class ShoppingOfflineStore {
     }
 
     /**
-     * Edits a locally created, provably unsent (everSubmitted === false) shopping item.
-     * Rotates opId as defense-in-depth while preserving seq and localItemId so dependent
-     * set_checked operations remain linked.
+     * Edits a locally created shopping item.
+     * - If the pending add_item op is definitely undispatched (everSubmitted === false),
+     *   coalesces directly onto add_item (rotating opId while preserving seq & localItemId).
+     * - If add_item has already been claimed/submitted or mapped to a server item,
+     *   coalesces onto an unsent update_item op or enqueues a safe update_item op.
      */
     async updateLocalItem(localItemId, rawText) {
         if (typeof localItemId !== 'string' || !localItemId.trim()) {
@@ -412,51 +436,111 @@ export class ShoppingOfflineStore {
             const db = await this._db.open();
             try {
                 const tx = db.transaction(
-                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META],
+                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META, OFFLINE_STORES.ITEM_MAPPINGS],
                     'readwrite'
                 );
 
                 const opsStore = tx.objectStore(OFFLINE_STORES.PENDING_OPS);
                 const metaStore = tx.objectStore(OFFLINE_STORES.SYNC_META);
+                const mappingsStore = tx.objectStore(OFFLINE_STORES.ITEM_MAPPINGS);
                 const existingOps = await requestToPromise(opsStore.index('byModule').getAll(SHOPPING_MODULE));
                 const existingMeta = await requestToPromise(metaStore.get(SHOPPING_MODULE));
+                const existingMappings = await requestToPromise(mappingsStore.index('byModule').getAll(SHOPPING_MODULE));
 
-                const targetOp = (existingOps || []).find(
+                const sortedOps = (existingOps || []).slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
+                const targetOp = sortedOps.find(
                     (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
                 );
+                const mapping = (existingMappings || []).find(
+                    (m) => m && m.localItemId === localItemId && Number.isInteger(m.serverItemId)
+                );
 
-                if (!targetOp || targetOp.everSubmitted !== false) {
+                // Fast path: undispatched add_item -> coalesce directly onto add_item
+                if (targetOp && targetOp.everSubmitted === false) {
+                    const rotatedOp = Object.assign({}, targetOp, {
+                        opId: createUniqueId('op'),
+                        rawText: normalized,
+                        itemLabel: normalized,
+                        everSubmitted: false
+                    });
+
+                    opsStore.delete(targetOp.opId);
+                    opsStore.put(rotatedOp);
+
+                    for (const op of sortedOps) {
+                        if (
+                            op &&
+                            op.type === OP_TYPES.SET_CHECKED &&
+                            op.targetLocalItemId === localItemId &&
+                            op.everSubmitted === false
+                        ) {
+                            opsStore.put(Object.assign({}, op, { itemLabel: normalized }));
+                        }
+                    }
+
+                    if (existingMeta) {
+                        metaStore.put(Object.assign({}, existingMeta, { lastLocalWriteAt: now }));
+                    }
+
                     await transactionDone(tx);
-                    return { updated: false, reason: 'already_submitted', op: null };
+                    return { updated: true, reason: null, op: rotatedOp, queuedFollowUp: false };
                 }
 
-                const rotatedOp = Object.assign({}, targetOp, {
-                    opId: createUniqueId('op'),
+                if (!targetOp && !mapping) {
+                    await transactionDone(tx);
+                    return { updated: false, reason: 'not_found', op: null, queuedFollowUp: false };
+                }
+
+                // Coalesce onto an existing unsent update_item op if one is already pending at the tail
+                const unsentUpdateOp = sortedOps
+                    .slice()
+                    .reverse()
+                    .find((o) =>
+                        o &&
+                        o.type === OP_TYPES.UPDATE_ITEM &&
+                        o.everSubmitted === false &&
+                        ((targetOp && o.targetLocalItemId === localItemId) ||
+                         (mapping && o.targetServerItemId === mapping.serverItemId))
+                    );
+
+                if (unsentUpdateOp) {
+                    const rotatedUpdate = Object.assign({}, unsentUpdateOp, {
+                        opId: createUniqueId('op'),
+                        rawText: normalized,
+                        itemLabel: normalized,
+                        everSubmitted: false
+                    });
+                    opsStore.delete(unsentUpdateOp.opId);
+                    opsStore.put(rotatedUpdate);
+
+                    if (existingMeta) {
+                        metaStore.put(Object.assign({}, existingMeta, { lastLocalWriteAt: now }));
+                    }
+
+                    await transactionDone(tx);
+                    return { updated: true, reason: null, op: rotatedUpdate, queuedFollowUp: true };
+                }
+
+                // Enqueue a safe follow-up update_item op
+                const seq = allocateNextSeq(sortedOps, existingMeta);
+                const updateOp = createUpdateItemOperation({
+                    targetLocalItemId: targetOp ? localItemId : null,
+                    targetServerItemId: targetOp ? null : mapping.serverItemId,
                     rawText: normalized,
                     itemLabel: normalized,
+                    seq,
                     everSubmitted: false
                 });
-
-                opsStore.delete(targetOp.opId);
-                opsStore.put(rotatedOp);
-
-                for (const op of existingOps || []) {
-                    if (
-                        op &&
-                        op.type === OP_TYPES.SET_CHECKED &&
-                        op.targetLocalItemId === localItemId &&
-                        op.everSubmitted === false
-                    ) {
-                        opsStore.put(Object.assign({}, op, { itemLabel: normalized }));
-                    }
-                }
-
+                opsStore.put(updateOp);
                 if (existingMeta) {
-                    metaStore.put(Object.assign({}, existingMeta, { lastLocalWriteAt: now }));
+                    metaStore.put(Object.assign({}, existingMeta, {
+                        nextSeq: seq + 1,
+                        lastLocalWriteAt: now
+                    }));
                 }
 
                 await transactionDone(tx);
-                return { updated: true, reason: null, op: rotatedOp };
+                return { updated: true, reason: null, op: updateOp, queuedFollowUp: true };
             } catch (err) {
                 throw toStorageError(err, 'Kunde inte uppdatera den lokala varan.');
             }
@@ -469,9 +553,11 @@ export class ShoppingOfflineStore {
     }
 
     /**
-     * Deletes a locally created, provably unsent (everSubmitted === false) shopping item,
-     * removes any dependent set_checked operations, and contiguously compacts all remaining
-     * unsent operation sequence numbers in a single transaction to prevent sequence gaps.
+     * Deletes a locally created shopping item.
+     * - If add_item and all dependent/subsequent ops are definitely undispatched (everSubmitted === false),
+     *   cancels add_item + dependent ops and contiguously compacts remaining unsent seq numbers.
+     * - Otherwise (in-flight, uncertain, or already mapped to server), enqueues a safe compensating
+     *   delete_item operation so the item is removed immediately and never resurrects on sync.
      */
     async deleteLocalItem(localItemId) {
         if (typeof localItemId !== 'string' || !localItemId.trim()) {
@@ -483,84 +569,125 @@ export class ShoppingOfflineStore {
             const db = await this._db.open();
             try {
                 const tx = db.transaction(
-                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META],
+                    [OFFLINE_STORES.PENDING_OPS, OFFLINE_STORES.SYNC_META, OFFLINE_STORES.ITEM_MAPPINGS],
                     'readwrite'
                 );
 
                 const opsStore = tx.objectStore(OFFLINE_STORES.PENDING_OPS);
                 const metaStore = tx.objectStore(OFFLINE_STORES.SYNC_META);
+                const mappingsStore = tx.objectStore(OFFLINE_STORES.ITEM_MAPPINGS);
                 const existingOps = await requestToPromise(opsStore.index('byModule').getAll(SHOPPING_MODULE));
                 const existingMeta = await requestToPromise(metaStore.get(SHOPPING_MODULE));
+                const existingMappings = await requestToPromise(mappingsStore.index('byModule').getAll(SHOPPING_MODULE));
 
                 const sortedOps = (existingOps || []).slice().sort((a, b) => (a.seq || 0) - (b.seq || 0));
                 const targetOp = sortedOps.find(
                     (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
                 );
+                const mapping = (existingMappings || []).find(
+                    (m) => m && m.localItemId === localItemId && Number.isInteger(m.serverItemId)
+                );
 
-                if (!targetOp || targetOp.everSubmitted !== false) {
+                if (!targetOp && !mapping) {
                     await transactionDone(tx);
-                    return { deleted: false, reason: 'already_submitted', rawText: null, wasChecked: false };
+                    return { deleted: false, reason: 'not_found', rawText: null, wasChecked: false, queuedFollowUp: false };
                 }
 
-                // Defensive invariant check: all ops at or after targetOp.seq and all dependent ops must be unsent
-                for (const op of sortedOps) {
-                    if (!op) continue;
-                    const isDependent = op.type === OP_TYPES.SET_CHECKED && op.targetLocalItemId === localItemId;
-                    if ((op.seq >= targetOp.seq || isDependent) && op.everSubmitted !== false) {
-                        await transactionDone(tx);
-                        return { deleted: false, reason: 'already_submitted', rawText: null, wasChecked: false };
-                    }
-                }
+                const canCancelDirectly = Boolean(targetOp && targetOp.everSubmitted === false) &&
+                    !sortedOps.some((op) => {
+                        if (!op) return false;
+                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.UPDATE_ITEM) &&
+                            op.targetLocalItemId === localItemId;
+                        return (op.seq >= targetOp.seq || isDependent) && op.everSubmitted !== false;
+                    });
 
+                let latestRawText = targetOp ? targetOp.rawText : '';
                 let wasChecked = false;
-                const removedOps = [];
-                const submittedPrefix = [];
-                const unsentRemaining = [];
-
                 for (const op of sortedOps) {
                     if (!op) continue;
-                    const isTarget = op.opId === targetOp.opId;
-                    const isDependent = op.type === OP_TYPES.SET_CHECKED && op.targetLocalItemId === localItemId;
-                    if (isTarget || isDependent) {
-                        removedOps.push(op);
-                        if (isDependent) {
-                            wasChecked = Boolean(op.desiredChecked);
+                    const matchesLocal = op.targetLocalItemId === localItemId ||
+                        (mapping && op.targetServerItemId === mapping.serverItemId);
+                    if (matchesLocal && op.type === OP_TYPES.UPDATE_ITEM && op.rawText) {
+                        latestRawText = op.rawText;
+                    }
+                    if (matchesLocal && op.type === OP_TYPES.SET_CHECKED) {
+                        wasChecked = Boolean(op.desiredChecked);
+                    }
+                }
+
+                if (canCancelDirectly) {
+                    const removedOps = [];
+                    const submittedPrefix = [];
+                    const unsentRemaining = [];
+
+                    for (const op of sortedOps) {
+                        if (!op) continue;
+                        const isTarget = op.opId === targetOp.opId;
+                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.UPDATE_ITEM) &&
+                            op.targetLocalItemId === localItemId;
+                        if (isTarget || isDependent) {
+                            removedOps.push(op);
+                        } else if (op.everSubmitted !== false) {
+                            submittedPrefix.push(op);
+                        } else {
+                            unsentRemaining.push(op);
                         }
-                    } else if (op.everSubmitted !== false) {
-                        submittedPrefix.push(op);
-                    } else {
-                        unsentRemaining.push(op);
                     }
-                }
 
-                let baseSeq = existingMeta?.lastAcceptedClientSeq || 0;
-                for (const op of submittedPrefix) {
-                    if (Number.isInteger(op.seq) && op.seq > baseSeq) {
-                        baseSeq = op.seq;
+                    let baseSeq = existingMeta?.lastAcceptedClientSeq || 0;
+                    for (const op of submittedPrefix) {
+                        if (Number.isInteger(op.seq) && op.seq > baseSeq) {
+                            baseSeq = op.seq;
+                        }
                     }
-                }
 
-                // Delete removed ops and any unsent ops whose seq will shift (avoids unique byModuleSeq collisions)
-                for (const op of removedOps) {
-                    opsStore.delete(op.opId);
-                }
-                const opsToReinsert = [];
-                for (let i = 0; i < unsentRemaining.length; i++) {
-                    const op = unsentRemaining[i];
-                    const nextSeqValue = baseSeq + i + 1;
-                    if (op.seq !== nextSeqValue) {
+                    for (const op of removedOps) {
                         opsStore.delete(op.opId);
-                        opsToReinsert.push(Object.assign({}, op, { seq: nextSeqValue }));
                     }
-                }
-                for (const op of opsToReinsert) {
-                    opsStore.put(op);
+                    const opsToReinsert = [];
+                    for (let i = 0; i < unsentRemaining.length; i++) {
+                        const op = unsentRemaining[i];
+                        const nextSeqValue = baseSeq + i + 1;
+                        if (op.seq !== nextSeqValue) {
+                            opsStore.delete(op.opId);
+                            opsToReinsert.push(Object.assign({}, op, { seq: nextSeqValue }));
+                        }
+                    }
+                    for (const op of opsToReinsert) {
+                        opsStore.put(op);
+                    }
+
+                    if (existingMeta) {
+                        const nextSeq = baseSeq + unsentRemaining.length + 1;
+                        metaStore.put(Object.assign({}, existingMeta, {
+                            nextSeq,
+                            lastLocalWriteAt: now
+                        }));
+                    }
+
+                    await transactionDone(tx);
+                    return {
+                        deleted: true,
+                        reason: null,
+                        rawText: latestRawText,
+                        wasChecked,
+                        queuedFollowUp: false
+                    };
                 }
 
+                // Safe compensating delete_item op for in-flight/submitted/mapped local items
+                const seq = allocateNextSeq(sortedOps, existingMeta);
+                const deleteOp = createDeleteItemOperation({
+                    targetLocalItemId: targetOp ? localItemId : null,
+                    targetServerItemId: targetOp ? null : mapping.serverItemId,
+                    itemLabel: latestRawText,
+                    seq,
+                    everSubmitted: false
+                });
+                opsStore.put(deleteOp);
                 if (existingMeta) {
-                    const nextSeq = baseSeq + unsentRemaining.length + 1;
                     metaStore.put(Object.assign({}, existingMeta, {
-                        nextSeq,
+                        nextSeq: seq + 1,
                         lastLocalWriteAt: now
                     }));
                 }
@@ -569,8 +696,9 @@ export class ShoppingOfflineStore {
                 return {
                     deleted: true,
                     reason: null,
-                    rawText: targetOp.rawText,
-                    wasChecked
+                    rawText: latestRawText,
+                    wasChecked,
+                    queuedFollowUp: true
                 };
             } catch (err) {
                 throw toStorageError(err, 'Kunde inte ta bort den lokala varan.');

@@ -315,7 +315,7 @@ export function createShoppingWasmBridge(deps = {}) {
         lastError = null;
         await store.enqueueSetChecked({ key: targetKey, desiredChecked: Boolean(isChecked) });
         const dto = await buildStateDto();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return dto;
@@ -325,7 +325,7 @@ export function createShoppingWasmBridge(deps = {}) {
         lastError = null;
         await store.enqueueAddItem(rawText);
         const dto = await buildStateDto();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return dto;
@@ -335,7 +335,7 @@ export function createShoppingWasmBridge(deps = {}) {
         lastError = null;
         const result = await store.updateLocalItem(localItemId, rawText);
         const dto = await buildStateDto();
-        if (result.updated && isBrowserOnline()) {
+        if (result.updated && isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return {
@@ -351,6 +351,9 @@ export function createShoppingWasmBridge(deps = {}) {
         lastError = null;
         const result = await store.deleteLocalItem(localItemId);
         const dto = await buildStateDto();
+        if (result.deleted && result.queuedFollowUp && isBrowserOnline() && serverReachable) {
+            void syncNow(false);
+        }
         return {
             success: Boolean(result.deleted),
             reason: result.reason || null,
@@ -370,7 +373,7 @@ export function createShoppingWasmBridge(deps = {}) {
             });
         }
         const dto = await buildStateDto();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return dto;
@@ -387,6 +390,16 @@ export function createShoppingWasmBridge(deps = {}) {
         return await buildStateDto();
     }
 
+    async function dismissAllConflicts() {
+        const rawState = await store.readState();
+        for (const c of rawState.conflicts || []) {
+            if (c && c.reviewId) {
+                await store.dismissConflictReview(c.reviewId);
+            }
+        }
+        return await buildStateDto();
+    }
+
     return {
         init,
         dispose,
@@ -398,7 +411,8 @@ export function createShoppingWasmBridge(deps = {}) {
         restoreLocalDeletedItem,
         syncNow,
         acceptServerReset,
-        dismissConflict
+        dismissConflict,
+        dismissAllConflicts
     };
 }
 

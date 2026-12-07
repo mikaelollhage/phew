@@ -846,47 +846,59 @@ test('OFFLINE-FINAL-1B: unsent local shopping item supports edit, delete with se
     assert.equal(claim.batchOps.length, 1);
     assert.equal(claim.batchOps[0].everSubmitted, true);
 
-    // Editing or deleting B after submission claim must be rejected
+    // Editing or deleting B after submission claim (e.g. interrupted sync / uncertain outcome)
+    // must enqueue safe follow-up update_item / delete_item ops instead of locking out the user
     const editAfterSubmit = await store.updateLocalItem(addB.op.localItemId, '2 pkt kaffe');
-    assert.equal(editAfterSubmit.updated, false);
-    assert.equal(editAfterSubmit.reason, 'already_submitted');
+    assert.equal(editAfterSubmit.updated, true);
+    assert.equal(editAfterSubmit.queuedFollowUp, true);
+    assert.equal(editAfterSubmit.op.type, 'update_item');
+    assert.equal(editAfterSubmit.op.seq, 2);
 
-    const delAfterSubmit = await store.deleteLocalItem(addB.op.localItemId);
-    assert.equal(delAfterSubmit.deleted, false);
-    assert.equal(delAfterSubmit.reason, 'already_submitted');
+    // Consecutive edit coalesces onto the unsent update_item op
+    const editAfterSubmit2 = await store.updateLocalItem(addB.op.localItemId, '3 pkt kaffe');
+    assert.equal(editAfterSubmit2.updated, true);
+    assert.equal(editAfterSubmit2.queuedFollowUp, true);
+    assert.equal(editAfterSubmit2.op.seq, 2, 'consecutive edit must coalesce onto unsent update_item');
 
-    const derivedAfterSubmit = modelMod.deriveShoppingListState(
+    const derivedAfterFollowUpEdit = modelMod.deriveShoppingListState(
         (await store.readState()).snapshot,
         (await store.readState()).pendingOps,
         [],
         []
     );
-    assert.equal(derivedAfterSubmit.uncheckedItems.find((i) => i.localItemId === addB.op.localItemId).canMutateLocally, false);
+    const updatedB = derivedAfterFollowUpEdit.uncheckedItems.find((i) => i.localItemId === addB.op.localItemId);
+    assert.equal(updatedB.name, '3 pkt kaffe');
+    assert.equal(updatedB.canMutateLocally, true);
 
-    // Legacy op (everSubmitted === undefined) must be treated conservatively as immutable
+    // Legacy op (everSubmitted === undefined) still projects canMutateLocally=true and supports safe follow-up
     const legacyState = modelMod.deriveShoppingListState(
         makeSnapshot(),
         [{ opId: 'legacy-op', seq: 1, type: 'add_item', localItemId: 'legacy-loc', rawText: 'Legacy vara' }],
         [],
         []
     );
-    assert.equal(legacyState.uncheckedItems.find((i) => i.localItemId === 'legacy-loc').canMutateLocally, false);
+    assert.equal(legacyState.uncheckedItems.find((i) => i.localItemId === 'legacy-loc').canMutateLocally, true);
 
-    // Verify sync engine sends compacted seq 1 cleanly
+    // Verify sync engine sends compacted seq 1 + coalesced update_item seq 2 cleanly
     const sentSeqs = [];
+    const sentTypes = [];
     const engine = new engineMod.ShoppingSyncEngine(store, {
         fetchFn: async (url, init) => {
             if (url.includes('/sync/operations')) {
                 const body = JSON.parse(init.body);
                 sentSeqs.push(...body.operations.map((o) => o.seq));
+                sentTypes.push(...body.operations.map((o) => o.type));
                 return {
                     ok: true,
                     status: 200,
                     json: async () => ({
                         datasetId: 'ds-1',
                         syncEpoch: 'ep-1',
-                        lastAcceptedClientSeq: 1,
-                        results: [{ opId: body.operations[0].opId, seq: 1, outcome: 'applied', localItemId: addB.op.localItemId, serverItemId: 50 }],
+                        lastAcceptedClientSeq: 2,
+                        results: [
+                            { opId: body.operations[0].opId, seq: 1, outcome: 'applied', localItemId: addB.op.localItemId, serverItemId: 50 },
+                            { opId: body.operations[1].opId, seq: 2, outcome: 'applied', localItemId: addB.op.localItemId, serverItemId: 50 }
+                        ],
                         snapshot: makeSnapshot({ serverRevision: 2 })
                     })
                 };
@@ -898,5 +910,113 @@ test('OFFLINE-FINAL-1B: unsent local shopping item supports edit, delete with se
     });
     const syncRes = await engine.syncNow();
     assert.equal(syncRes.status, 'synced');
-    assert.deepEqual(sentSeqs, [1]);
+    assert.deepEqual(sentSeqs, [1, 2]);
+    assert.deepEqual(sentTypes, ['add_item', 'update_item']);
+});
+
+test('SHOP-OFFLINE-1: interrupted sync delete enqueues compensating delete_item and connectivity transition updates mapped server item', async () => {
+    const { dbMod, storeMod, modelMod, engineMod } = await loadModules();
+    const idb = createInMemoryIndexedDb();
+    const db = new dbMod.PhewOfflineDatabase(idb);
+    const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
+    await store.saveServerSnapshot(makeSnapshot());
+
+    // 1. Interrupted sync: add_item claimed (everSubmitted=true), then deleted before sync completes
+    const addA = await store.enqueueAddItem('Mjölk');
+    await store.claimBatchForSubmission(50);
+
+    const delA = await store.deleteLocalItem(addA.op.localItemId);
+    assert.equal(delA.deleted, true);
+    assert.equal(delA.queuedFollowUp, true);
+
+    const stateAfterDel = await store.readState();
+    const derivedAfterDel = modelMod.deriveShoppingListState(
+        stateAfterDel.snapshot,
+        stateAfterDel.pendingOps,
+        stateAfterDel.mappings,
+        stateAfterDel.conflicts
+    );
+    assert.equal(derivedAfterDel.uncheckedItems.some((i) => i.localItemId === addA.op.localItemId), false, 'deleted item must stay absent immediately and across reload');
+
+    // Sync sends add_item (seq 1) then delete_item (seq 2) so item never resurrects
+    const sentOps = [];
+    const engine = new engineMod.ShoppingSyncEngine(store, {
+        fetchFn: async (url, init) => {
+            if (url.includes('/sync/operations')) {
+                const body = JSON.parse(init.body);
+                sentOps.push(...body.operations);
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        datasetId: 'ds-1',
+                        syncEpoch: 'ep-1',
+                        lastAcceptedClientSeq: 2,
+                        results: body.operations.map((o) => ({ opId: o.opId, seq: o.seq, outcome: 'applied', localItemId: addA.op.localItemId, serverItemId: 77 })),
+                        snapshot: makeSnapshot({ serverRevision: 3 })
+                    })
+                };
+            }
+            return { ok: true, status: 200, json: async () => makeSnapshot({ serverRevision: 3 }) };
+        },
+        navigatorObj: null,
+        documentObj: null
+    });
+    const syncRes = await engine.syncNow();
+    assert.equal(syncRes.status, 'synced');
+    assert.deepEqual(sentOps.map((o) => o.type), ['add_item', 'delete_item']);
+    assert.equal(sentOps[1].targetLocalItemId, addA.op.localItemId);
+
+    // 2. Connectivity transition while editing: add_item already mapped to serverItemId=88
+    const addB = await store.enqueueAddItem('Bröd');
+    await store.applySyncBatchResponse(
+        [addB.op],
+        {
+            datasetId: 'ds-1',
+            syncEpoch: 'ep-1',
+            lastAcceptedClientSeq: 3,
+            results: [{ opId: addB.op.opId, seq: 3, outcome: 'applied', localItemId: addB.op.localItemId, serverItemId: 88 }],
+            snapshot: makeSnapshot({
+                serverRevision: 4,
+                items: [{ id: 88, name: 'Bröd', displayText: 'Bröd', isChecked: false, sortOrder: 1 }]
+            })
+        }
+    );
+
+    const editMapped = await store.updateLocalItem(addB.op.localItemId, '2 st surdegsbröd');
+    assert.equal(editMapped.updated, true);
+    assert.equal(editMapped.op.type, 'update_item');
+    assert.equal(editMapped.op.targetServerItemId, 88);
+    assert.equal(editMapped.op.rawText, '2 st surdegsbröd');
+});
+
+test('SHOP-OFFLINE-1.1: sequential rename, quantity edits, check, restore, and reload preserve itemLabel without false conflicts', async () => {
+    const { dbMod, storeMod, modelMod } = await loadModules();
+    const idb = createInMemoryIndexedDb();
+    const db = new dbMod.PhewOfflineDatabase(idb);
+    const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
+    await store.saveServerSnapshot(makeSnapshot());
+
+    // Create "Test", claim (everSubmitted=true), rename to "Testeli", then mark completed
+    const addOp = await store.enqueueAddItem('Test');
+    await store.claimBatchForSubmission(50);
+
+    const renameRes = await store.updateLocalItem(addOp.op.localItemId, 'Testeli');
+    assert.equal(renameRes.updated, true);
+
+    const checkRes = await store.enqueueSetChecked({ key: `loc:${addOp.op.localItemId}`, desiredChecked: true });
+    assert.equal(checkRes.op.itemLabel, 'Testeli', 'set_checked must use latest update_item label');
+
+    // Restore, edit multiple times, and mark completed again
+    await store.enqueueSetChecked({ key: `loc:${addOp.op.localItemId}`, desiredChecked: false });
+    await store.updateLocalItem(addOp.op.localItemId, '2 l testeli');
+    await store.updateLocalItem(addOp.op.localItemId, '3 dl testeli');
+    const finalCheck = await store.enqueueSetChecked({ key: `loc:${addOp.op.localItemId}`, desiredChecked: true });
+    assert.equal(finalCheck.op.itemLabel, '3 dl testeli');
+
+    const rawState = await store.readState();
+    const derived = modelMod.deriveShoppingListState(rawState.snapshot, rawState.pendingOps, rawState.mappings, rawState.conflicts);
+    assert.equal(derived.uncheckedItems.some((i) => i.localItemId === addOp.op.localItemId), false);
+    assert.equal(derived.checkedItems.some((i) => i.localItemId === addOp.op.localItemId && i.name === '3 dl testeli'), true);
+    assert.equal(rawState.conflicts.length, 0);
 });

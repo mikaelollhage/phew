@@ -21,33 +21,32 @@
     {
         <div class="shopping-mode-topbar" role="region" aria-label="Handlingsläge">
             <div class="shopping-mode-topbar-info">
-                <h1 class="shopping-mode-title">🛒 Inköpslista</h1>
+                <h1 class="shopping-mode-title">Inköpslista</h1>
                 <span class="shopping-mode-count" aria-live="polite">
                     <strong>@uncheckedItems.Count</strong> kvar att handla
                 </span>
             </div>
             <button type="button"
                     id="shopping-exit-mode-btn"
-                    class="btn-secondary-custom shopping-mode-exit-btn"
+                    class="shopping-contextual-action-btn shopping-mode-exit-btn"
+                    aria-label="Avsluta handlingsläge"
+                    title="Avsluta handlingsläge"
                     @onclick="ExitShoppingModeAsync">
-                ✕ Avsluta handlingsläge
+                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Avsluta</span>
             </button>
         </div>
     }
     else
     {
         <div class="page-header shopping-page-header">
-            <div>
-                <h1 class="page-title">🛒 Inköpslista</h1>
+            <div class="shopping-header-main">
+                <h1 class="page-title weekly-page-title">Inköpslista</h1>
                 @if (totalCount > 0)
                 {
                     <p class="shopping-header-counts" aria-live="polite">
                         <strong>@uncheckedItems.Count</strong> kvar att handla · <span>@checkedItems.Count klara</span>
                     </p>
-                }
-                else
-                {
-                    <p class="page-subtitle shopping-page-subtitle">Sammanställ råvaror från dina recept eller lägg till egna varor.</p>
                 }
             </div>
 
@@ -56,19 +55,50 @@
                         id="shopping-enter-mode-btn"
                         class="btn-primary-custom shopping-mode-enter-btn"
                         @onclick="EnterShoppingModeAsync">
-                    <span>🛒 Handla</span>
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Handla</span>
                 </button>
 
                 @if (totalCount > 0)
                 {
-                    <button type="button"
-                            class="btn-danger-custom shopping-clear-all-btn"
-                            disabled="@(!CanRunServerActions)"
-                            title="@(CanRunServerActions ? "Töm hela listan" : "Kräver serveranslutning")"
-                            @onclick="@(() => showClearAllConfirm = true)">
-                        <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Error" />
-                        <span>Töm hela listan</span>
-                    </button>
+                    <div class="shopping-header-more"
+                         @onkeydown="HandleHeaderMenuKeyDown"
+                         @onclick:stopPropagation="true">
+                        <button type="button"
+                                id="shopping-header-more-btn"
+                                class="btn-secondary-custom shopping-header-more-btn @(showHeaderMoreActions ? "is-active" : "")"
+                                aria-label="Fler åtgärder"
+                                title="Fler åtgärder"
+                                aria-haspopup="menu"
+                                aria-expanded="@(showHeaderMoreActions ? "true" : "false")"
+                                aria-controls="shopping-header-more-menu"
+                                @onclick="ToggleHeaderMoreActions"
+                                @onclick:stopPropagation="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                        </button>
+
+                        @if (showHeaderMoreActions)
+                        {
+                            <div id="shopping-header-more-menu"
+                                 class="ingredient-row-menu-popover shopping-header-more-menu"
+                                 role="menu"
+                                 aria-label="Fler åtgärder för inköpslistan"
+                                 @onclick:stopPropagation="true">
+                                <button type="button"
+                                        role="menuitem"
+                                        id="shopping-clear-all-menu-btn"
+                                        class="ingredient-row-menu-item shopping-clear-all-btn is-danger"
+                                        disabled="@(!CanRunServerActions)"
+                                        title="@(CanRunServerActions ? "Töm hela listan" : "Kräver serveranslutning")"
+                                        @onclick="RequestClearAllFromMenu">
+                                    <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                    <span>Töm hela listan</span>
+                                </button>
+                            </div>
+                        }
+                    </div>
                 }
             </div>
         </div>
@@ -130,31 +160,79 @@
 
     @if (state.Conflicts.Count > 0)
     {
-        <div id="shopping-conflict-banner" class="detail-card shopping-offline-notice" role="status" aria-live="polite">
-            <p class="shopping-offline-notice-title">Offlineändringar att granska</p>
-            <ul class="shopping-offline-conflict-list">
-                @foreach (var conflict in state.Conflicts)
-                {
-                    <li class="shopping-offline-conflict-item">
-                        <span>@conflict.Message</span>
-                        <button type="button"
-                                class="btn-secondary-custom shopping-offline-dismiss-btn"
-                                @onclick="@(() => DismissConflictAsync(conflict.ReviewId))">
-                            OK, stäng
-                        </button>
-                    </li>
-                }
-            </ul>
+        var conflictSummaryText = state.Conflicts.Count == 1
+            ? "1 ändring behöver granskas"
+            : $"{state.Conflicts.Count} ändringar behöver granskas";
+
+        <div id="shopping-conflict-banner"
+             class="shopping-conflict-disclosure @(isConflictPanelExpanded ? "is-expanded" : "")"
+             role="region"
+             aria-label="Offlineändringar att granska">
+            <button type="button"
+                    id="shopping-conflict-toggle-btn"
+                    class="shopping-conflict-toggle"
+                    aria-expanded="@(isConflictPanelExpanded ? "true" : "false")"
+                    aria-controls="shopping-conflict-details"
+                    @onclick="ToggleConflictPanel">
+                <span class="shopping-conflict-toggle-icon" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+                <span class="shopping-conflict-toggle-text">
+                    <span class="shopping-conflict-toggle-title">Offlineändringar att granska</span>
+                    <span class="shopping-conflict-toggle-count" aria-live="polite">@conflictSummaryText</span>
+                </span>
+                <span class="shopping-conflict-toggle-chevron" aria-hidden="true">
+                    @if (isConflictPanelExpanded)
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                    else
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                </span>
+            </button>
+
+            @if (isConflictPanelExpanded)
+            {
+                <div id="shopping-conflict-details" class="shopping-conflict-details">
+                    <ul class="shopping-conflict-list">
+                        @foreach (var conflict in state.Conflicts)
+                        {
+                            <li @key="conflict.ReviewId" class="shopping-conflict-row">
+                                <span class="shopping-conflict-message">@conflict.Message</span>
+                                <button type="button"
+                                        class="shopping-contextual-action-btn shopping-conflict-ack-btn"
+                                        aria-label="@($"Bekräfta: {conflict.Message}")"
+                                        @onclick="@(() => DismissConflictAsync(conflict.ReviewId))">
+                                    OK
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                    @if (state.Conflicts.Count > 1)
+                    {
+                        <div class="shopping-conflict-footer">
+                            <button type="button"
+                                    id="shopping-conflict-ack-all-btn"
+                                    class="shopping-contextual-action-btn shopping-conflict-ack-all-btn"
+                                    @onclick="DismissAllConflictsAsync">
+                                Markera alla som lästa
+                            </button>
+                        </div>
+                    }
+                </div>
+            }
         </div>
     }
 
-    <div class="detail-card shopping-quick-add-card">
+    <div class="shopping-quick-add-area">
         <div class="shopping-quick-add-row">
             <input id="shopping-manual-input"
                    @ref="manualInputElement"
                    type="text"
                    class="form-input-custom shopping-manual-input"
-                   placeholder="Lägg till vara, t.ex. 1,5 l mjölk..."
+                   placeholder="T.ex. 1,5 l mjölk"
                    enterkeyhint="done"
                    aria-label="Lägg till vara manuellt"
                    autocomplete="off"
@@ -164,8 +242,10 @@
             <button type="button"
                     id="shopping-add-manual-btn"
                     class="btn-primary-custom shopping-add-btn"
+                    aria-label="Lägg till vara"
+                    title="Lägg till vara"
                     @onclick="AddManualItemAsync">
-                + Lägg till
+                <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
         </div>
 
@@ -177,22 +257,24 @@
                 <div class="shopping-source-toggles-row">
                     <button type="button"
                             id="shopping-recipe-toggle-btn"
-                            class="btn-secondary-custom shopping-recipe-toggle"
+                            class="shopping-contextual-action-btn shopping-recipe-toggle"
                             aria-haspopup="dialog"
                             disabled="@(!CanRunServerActions || isLoadingPicker)"
                             title="@(CanRunServerActions ? "Lägg till från recept" : "Kräver serveranslutning")"
                             @onclick="OpenRecipePickerAsync">
-                        <span>📖 Lägg till från recept</span>
+                        <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Från recept</span>
                     </button>
 
                     <button type="button"
                             id="shopping-weekly-menu-btn"
-                            class="btn-secondary-custom shopping-weekly-menu-toggle"
+                            class="shopping-contextual-action-btn shopping-weekly-menu-toggle"
                             aria-haspopup="dialog"
                             disabled="@(!CanRunServerActions)"
                             title="@(CanRunServerActions ? "Lägg till från veckomeny" : "Kräver serveranslutning")"
                             @onclick="OpenWeeklyMenuPreview">
-                        <span>📅 Lägg till från veckomeny</span>
+                        <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Från veckomeny</span>
                     </button>
                 </div>
 
@@ -201,7 +283,8 @@
                     <div class="shopping-recipe-panel shopping-recipe-selected-panel" role="region" aria-label="Valt recept">
                         <div class="shopping-selected-recipe-header">
                             <span class="shopping-selected-recipe-title">
-                                🥘 <strong>@selectedRecipe.Title</strong>
+                                <FluentIcon Value="@(new Icons.Regular.Size20.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                                <strong>@selectedRecipe.Title</strong>
                             </span>
                             <button type="button"
                                     id="shopping-change-recipe-btn"
@@ -232,7 +315,8 @@
                                     class="btn-primary-custom shopping-add-recipe-submit"
                                     disabled="@showRecipePreview"
                                     @onclick="OpenRecipePreview">
-                                <span>🛒 Lägg till ingredienser…</span>
+                                <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Lägg till ingredienser…</span>
                             </button>
                             <button type="button"
                                     id="shopping-cancel-recipe-btn"
@@ -250,21 +334,11 @@
         }
     </div>
 
-    <div class="detail-card shopping-list-card">
-        <div class="detail-card-title shopping-section-header">
-            <span>Att handla (@uncheckedItems.Count)</span>
-            @if (totalCount > 0)
-            {
-                <span class="shopping-section-subcount">
-                    @checkedItems.Count av @totalCount klara
-                </span>
-            }
-        </div>
-
-        @if (!string.IsNullOrEmpty(openMenuItemKey))
+    <div class="shopping-list-section">
+        @if (!string.IsNullOrEmpty(openMenuItemKey) || showHeaderMoreActions)
         {
             <div class="ingredient-row-menu-backdrop shopping-row-menu-backdrop"
-                 @onclick="CloseRowMenu"
+                 @onclick="CloseAllMenus"
                  @onclick:stopPropagation="true"></div>
         }
 
@@ -284,7 +358,9 @@
         else if (!string.IsNullOrWhiteSpace(initErrorMessage))
         {
             <div id="shopping-init-error" class="shopping-empty-state" role="alert">
-                <div class="shopping-empty-icon" aria-hidden="true">⚠️</div>
+                <div class="shopping-empty-icon is-warning" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+                </div>
                 <p class="shopping-empty-title">Kunde inte läsa in inköpslistan</p>
                 <p class="shopping-empty-desc">@initErrorMessage</p>
                 <button type="button" class="btn-primary-custom" @onclick="RetryInitializeAsync">
@@ -295,7 +371,9 @@
         else if (!state.HasSnapshot)
         {
             <div class="shopping-empty-state">
-                <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
+                <div class="shopping-empty-icon" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                </div>
                 <p class="shopping-empty-title">Ingen inköpslista hämtad ännu</p>
                 <p class="shopping-empty-desc">
                     @(string.IsNullOrWhiteSpace(state.LastError)
@@ -310,32 +388,55 @@
         else if (totalCount == 0)
         {
             <div class="shopping-empty-state">
-                <div class="shopping-empty-icon" aria-hidden="true">🛍️</div>
-                <p class="shopping-empty-title">Inköpslistan är tom</p>
-                <p class="shopping-empty-desc">Skriv in en vara i fältet ovan eller lägg till ingredienser direkt från ett recept.</p>
+                <img src="/images/illustrations/shopping-empty.svg"
+                     alt=""
+                     width="160"
+                     height="125"
+                     class="shopping-empty-illustration"
+                     aria-hidden="true"
+                     decoding="async" />
+                <p class="shopping-empty-title">Vad behöver ni handla?</p>
+                <p class="shopping-empty-desc">
+                    @(isShoppingMode
+                        ? "Lägg till varor i fältet ovan."
+                        : "Lägg till varor eller hämta ingredienser från recept och veckomenyn.")
+                </p>
             </div>
         }
         else
         {
             @if (uncheckedItems.Count == 0)
             {
-                <div class="shopping-all-checked-banner" role="status">
-                    <span>🎉 Alla varor i listan är klara!</span>
+                <div class="shopping-empty-state shopping-all-completed-state" role="status">
+                    <img src="/images/illustrations/shopping-completed.svg"
+                         alt=""
+                         width="160"
+                         height="125"
+                         class="shopping-empty-illustration"
+                         aria-hidden="true"
+                         decoding="async" />
+                    <p class="shopping-empty-title">Allt är handlat!</p>
+                    <p class="shopping-empty-desc">Inget kvar på inköpslistan.</p>
                 </div>
             }
             else
             {
+                @if (!isShoppingMode)
+                {
+                    <h2 class="shopping-section-header">Att handla</h2>
+                }
                 <ul class="ingredient-list shopping-items-list shopping-unchecked-list" aria-label="Att handla">
                     @for (int idx = 0; idx < uncheckedItems.Count; idx++)
                     {
                         var itemIndex = idx;
                         var item = uncheckedItems[itemIndex];
                         var isEditing = !isShoppingMode && editingItemKey == item.Key;
+                        var isMenuOpen = openMenuItemKey == item.Key;
                         var canMutateServerItem = CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly;
                         var rowDragClass = GetRowDragCssClass(item, itemIndex, uncheckedItems);
 
                         <li @key="item.Key"
-                            class="ingredient-item shopping-item-row @(isEditing ? "is-editing" : "") @(item.IsLocalOnly ? "is-local-only" : "") @rowDragClass"
+                            class="ingredient-item shopping-item-row @(isEditing ? "is-editing" : "") @(isMenuOpen ? "has-open-menu" : "") @(item.IsLocalOnly ? "is-local-only" : "") @rowDragClass"
                             data-item-id="@(item.ServerItemId?.ToString() ?? string.Empty)"
                             @ondragover="@(() => HandleDragOverItem(item.ServerItemId))"
                             @ondragover:preventDefault="true"
@@ -344,30 +445,43 @@
                             @ondrop="@(() => HandleDropOnItemAsync(item.ServerItemId))">
                             @if (isEditing)
                             {
+                                var editNameId = $"shopping-edit-name-{itemIndex}";
+                                var editQtyId = $"shopping-edit-qty-{itemIndex}";
+                                var editUnitId = $"shopping-edit-unit-{itemIndex}";
                                 <div class="shopping-edit-panel">
                                     <div class="shopping-edit-fields">
-                                        <input type="text"
-                                               inputmode="decimal"
-                                               class="form-input-custom shopping-edit-qty"
-                                               placeholder="Mängd"
-                                               aria-label="Mängd"
-                                               @bind="editQuantityText"
-                                               @bind:event="oninput"
-                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
-                                        <input type="text"
-                                               class="form-input-custom shopping-edit-unit"
-                                               placeholder="Enhet"
-                                               aria-label="Enhet"
-                                               @bind="editUnit"
-                                               @bind:event="oninput"
-                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
-                                        <input type="text"
-                                               class="form-input-custom shopping-edit-name"
-                                               placeholder="Vara"
-                                               aria-label="Varans namn"
-                                               @bind="editName"
-                                               @bind:event="oninput"
-                                               @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        <div class="shopping-edit-field shopping-edit-field-name">
+                                            <label class="shopping-edit-label" for="@editNameId">Vara</label>
+                                            <input id="@editNameId"
+                                                   type="text"
+                                                   class="form-input-custom shopping-edit-name"
+                                                   placeholder="Vara"
+                                                   aria-label="Varans namn"
+                                                   @bind="editName"
+                                                   @bind:event="oninput"
+                                                   @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        </div>
+                                        <div class="shopping-edit-field shopping-edit-field-qty">
+                                            <label class="shopping-edit-label" for="@editQtyId">Mängd</label>
+                                            <input id="@editQtyId"
+                                                   type="text"
+                                                   inputmode="decimal"
+                                                   class="form-input-custom shopping-edit-qty"
+                                                   aria-label="Mängd"
+                                                   @bind="editQuantityText"
+                                                   @bind:event="oninput"
+                                                   @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        </div>
+                                        <div class="shopping-edit-field shopping-edit-field-unit">
+                                            <label class="shopping-edit-label" for="@editUnitId">Enhet</label>
+                                            <input id="@editUnitId"
+                                                   type="text"
+                                                   class="form-input-custom shopping-edit-unit"
+                                                   aria-label="Enhet"
+                                                   @bind="editUnit"
+                                                   @bind:event="oninput"
+                                                   @onkeydown="@(e => HandleEditKeyDown(e))" />
+                                        </div>
                                     </div>
                                     <div class="shopping-edit-actions">
                                         <button type="button"
@@ -377,7 +491,7 @@
                                             Spara
                                         </button>
                                         <button type="button"
-                                                class="btn-secondary-custom shopping-cancel-edit-btn"
+                                                class="shopping-contextual-action-btn shopping-cancel-edit-btn"
                                                 @onclick="CancelEdit">
                                             Avbryt
                                         </button>
@@ -397,7 +511,7 @@
                                                 @ondragstart="@(() => HandleDragStartItem(item.ServerItemId))"
                                                 @ondragend="HandleDragEndAsync"
                                                 @onclick:stopPropagation="true">
-                                            ⠿
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.ReOrderDotsVertical())" Color="Color.Custom" CustomColor="currentColor" />
                                         </button>
                                     </div>
                                     <div class="shopping-row-check-target"
@@ -445,12 +559,12 @@
                         @if (!isShoppingMode)
                         {
                             <button type="button"
-                                    class="btn-secondary-custom shopping-clear-checked-btn"
+                                    class="shopping-contextual-action-btn shopping-clear-checked-btn"
                                     disabled="@(!CanRunServerActions || isMutatingServer)"
-                                    title="@(CanRunServerActions ? "Rensa avbockade varor" : "Kräver serveranslutning")"
+                                    title="@(CanRunServerActions ? "Rensa klara varor" : "Kräver serveranslutning")"
                                     @onclick="ClearCheckedAsync">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Neutral" />
-                                <span>Rensa klara (@checkedItems.Count)</span>
+                                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Rensa klara</span>
                             </button>
                         }
                     </div>
@@ -459,8 +573,9 @@
                         {
                             var canMutateChecked = (CanRunServerActions && item.ServerItemId.HasValue && !item.IsLocalOnly)
                                 || (item.IsLocalOnly && item.CanMutateLocally);
+                            var isCheckedMenuOpen = openMenuItemKey == item.Key;
                             <li @key="item.Key"
-                                class="ingredient-item checked shopping-item-row"
+                                class="ingredient-item checked shopping-item-row @(isCheckedMenuOpen ? "has-open-menu" : "")"
                                 data-item-id="@(item.ServerItemId?.ToString() ?? string.Empty)">
                                 <div class="shopping-row-check-target"
                                      role="checkbox"
@@ -531,6 +646,8 @@
     private string? editComment;
 
     private string? openMenuItemKey;
+    private bool showHeaderMoreActions;
+    private bool isConflictPanelExpanded;
     private bool _isDragging;
     private bool _hasPendingBridgeUpdate;
     private int? draggedItemId;
@@ -622,9 +739,10 @@
     public Task CloseRowMenuFromJs()
     {
         if (isDisposed) return Task.CompletedTask;
-        if (!string.IsNullOrEmpty(openMenuItemKey))
+        if (!string.IsNullOrEmpty(openMenuItemKey) || showHeaderMoreActions)
         {
             openMenuItemKey = null;
+            showHeaderMoreActions = false;
             StateHasChanged();
         }
         return Task.CompletedTask;
@@ -668,6 +786,10 @@
     private void ApplyState(ShoppingWasmStateDto newState)
     {
         state = newState;
+        if (newState.Conflicts.Count == 0)
+        {
+            isConflictPanelExpanded = false;
+        }
         Connectivity.UpdateBrowserOnline(newState.BrowserOnline);
         Connectivity.UpdateServerReachable(newState.ServerReachable);
         Connectivity.TryRecordSuccessfulSyncIso(newState.LastSyncedAt);
@@ -703,13 +825,15 @@
         var isMenuOpen = openMenuItemKey == item.Key;
         var itemLabel = string.IsNullOrWhiteSpace(item.Name) ? "vara" : item.Name;
         var canEditOrDelete = canMutateServerItem || (item.IsLocalOnly && item.CanMutateLocally);
+        var hasAnyMenuAction = canMutateServerItem || canEditOrDelete;
 
         <div class="ingredient-row-menu-anchor shopping-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
              @onkeydown="@(e => HandleMenuKeyDown(e))"
              @onclick:stopPropagation="true">
             <button type="button"
                     class="btn-secondary-custom ingredient-row-menu-btn shopping-row-menu-btn @(isMenuOpen ? "is-active" : "")"
-                    title="Radåtgärder"
+                    disabled="@(!hasAnyMenuAction)"
+                    title="@(hasAnyMenuAction ? "Radåtgärder" : "Kräver serveranslutning")"
                     aria-label="@($"Åtgärder för {itemLabel}")"
                     aria-haspopup="menu"
                     aria-expanded="@(isMenuOpen ? "true" : "false")"
@@ -730,7 +854,9 @@
                             disabled="@(!canMutateServerItem || isMutatingServer || itemIndex == 0)"
                             aria-label="@($"Flytta {itemLabel} uppåt")"
                             @onclick="@(() => MoveItemAsync(item, itemIndex - 1))">
-                        <span class="ingredient-row-menu-icon" aria-hidden="true">↑</span>
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
                         <span>Flytta upp</span>
                     </button>
                     <button type="button"
@@ -739,7 +865,9 @@
                             disabled="@(!canMutateServerItem || isMutatingServer || itemIndex >= uncheckedCount - 1)"
                             aria-label="@($"Flytta {itemLabel} nedåt")"
                             @onclick="@(() => MoveItemAsync(item, itemIndex + 1))">
-                        <span class="ingredient-row-menu-icon" aria-hidden="true">↓</span>
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
                         <span>Flytta ned</span>
                     </button>
                     @if (!isShoppingMode)
@@ -781,7 +909,8 @@
              @onclick:stopPropagation="true">
             <button type="button"
                     class="btn-secondary-custom ingredient-row-menu-btn shopping-row-menu-btn @(isMenuOpen ? "is-active" : "")"
-                    title="Radåtgärder"
+                    disabled="@(!canMutateChecked)"
+                    title="@(canMutateChecked ? "Radåtgärder" : "Kräver serveranslutning")"
                     aria-label="@($"Åtgärder för {itemLabel}")"
                     aria-haspopup="menu"
                     aria-expanded="@(isMenuOpen ? "true" : "false")"
@@ -815,10 +944,38 @@
     {
         draggedItemId = null;
         dragOverItemId = null;
+        showHeaderMoreActions = false;
         openMenuItemKey = openMenuItemKey == itemKey ? null : itemKey;
     }
 
-    private void CloseRowMenu() => openMenuItemKey = null;
+    private void ToggleHeaderMoreActions()
+    {
+        openMenuItemKey = null;
+        showHeaderMoreActions = !showHeaderMoreActions;
+    }
+
+    private void CloseAllMenus()
+    {
+        openMenuItemKey = null;
+        showHeaderMoreActions = false;
+    }
+
+    private void HandleHeaderMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            showHeaderMoreActions = false;
+        }
+    }
+
+    private void RequestClearAllFromMenu()
+    {
+        showHeaderMoreActions = false;
+        if (CanRunServerActions)
+        {
+            showClearAllConfirm = true;
+        }
+    }
 
     private void HandleMenuKeyDown(KeyboardEventArgs e)
     {
@@ -892,7 +1049,7 @@
                 undoDeletedSnapshot = null;
                 undoLocalDeletedItem = null;
                 undoCheckedItemKey = item.Key;
-                undoCheckFeedback.ShowSuccess($"\"{item.Name}\" markerad som klar.");
+                undoCheckFeedback.ShowSuccess($"{item.Name} markerad som klar.");
             }
             else if (undoCheckedItemKey == item.Key)
             {
@@ -1491,6 +1648,7 @@
     {
         isShoppingMode = true;
         openMenuItemKey = null;
+        showHeaderMoreActions = false;
         CancelEdit();
         try { await JSRuntime.InvokeVoidAsync("phew.requestWakeLock"); } catch { }
     }
@@ -1516,11 +1674,28 @@
         }
     }
 
+    private void ToggleConflictPanel()
+    {
+        isConflictPanelExpanded = !isConflictPanelExpanded;
+    }
+
     private async Task DismissConflictAsync(string reviewId)
     {
         try
         {
             var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.dismissConflict", reviewId);
+            ApplyState(updated);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task DismissAllConflictsAsync()
+    {
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.dismissAllConflicts");
             ApplyState(updated);
         }
         catch (Exception)
