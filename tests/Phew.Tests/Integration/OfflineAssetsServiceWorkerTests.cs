@@ -178,6 +178,7 @@ public class OfflineAssetsServiceWorkerTests : IDisposable
             assetUrls.Should().Contain("images/illustrations/calm-day-dark.svg");
             assetUrls.Should().Contain("images/illustrations/shopping-empty.svg");
             assetUrls.Should().Contain("images/illustrations/shopping-completed.svg");
+            assetUrls.Should().Contain("images/illustrations/recipe-empty.svg");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/Label/FluentInputLabel.razor.js");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/TextField/FluentTextField.razor.js");
             assetUrls.Should().Contain("_content/Microsoft.FluentUI.AspNetCore.Components/Components/Search/FluentSearch.razor.js");

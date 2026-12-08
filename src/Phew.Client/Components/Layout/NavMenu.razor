@@ -1,3 +1,6 @@
+@implements IDisposable
+@inject NavigationManager Navigation
+
 <div class="brand-section">
     <a href="" class="brand-link" aria-label="PHEW! – Family life, sorted." @onclick="NotifyNavigateAsync">
         <img src="/phew-logo.webp"
@@ -28,24 +31,9 @@
         <span>Veckomeny</span>
     </NavLink>
 
-    <NavLink class="nav-link-custom" href="recipes" @onclick="NotifyNavigateAsync">
+    <NavLink class="@($"nav-link-custom {(IsRecipeSectionActive ? "active" : "")}")" href="recipes" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Neutral" />
         <span>Recept</span>
-    </NavLink>
-
-    <NavLink class="nav-link-custom" href="favorites" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Star())" Color="Color.Neutral" />
-        <span>Favoriter</span>
-    </NavLink>
-
-    <NavLink class="nav-link-custom" href="categories" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Tag())" Color="Color.Neutral" />
-        <span>Kategorier</span>
-    </NavLink>
-
-    <NavLink class="nav-link-custom" href="import" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.ArrowDownload())" Color="Color.Neutral" />
-        <span>Importera recept</span>
     </NavLink>
 
     <div class="sidebar-divider"></div>
@@ -77,8 +65,44 @@
     [Parameter]
     public EventCallback OnNavigate { get; set; }
 
+    private bool IsRecipeSectionActive => IsRecipeRoute(Navigation.Uri);
+
+    protected override void OnInitialized()
+    {
+        Navigation.LocationChanged += HandleLocationChanged;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private bool IsRecipeRoute(string uri)
+    {
+        var relative = Navigation.ToBaseRelativePath(uri);
+        var path = relative.Split('?', '#')[0].Trim('/').ToLowerInvariant();
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        return path == "recipes" || path.StartsWith("recipes/", StringComparison.Ordinal)
+            || path == "recept" || path.StartsWith("recept/", StringComparison.Ordinal)
+            || path == "favorites" || path.StartsWith("favorites/", StringComparison.Ordinal)
+            || path == "favoriter" || path.StartsWith("favoriter/", StringComparison.Ordinal)
+            || path == "categories" || path.StartsWith("categories/", StringComparison.Ordinal)
+            || path == "kategorier" || path.StartsWith("kategorier/", StringComparison.Ordinal)
+            || path == "import" || path.StartsWith("import/", StringComparison.Ordinal)
+            || path == "importera" || path.StartsWith("importera/", StringComparison.Ordinal);
+    }
+
     private Task NotifyNavigateAsync()
     {
         return OnNavigate.HasDelegate ? OnNavigate.InvokeAsync() : Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= HandleLocationChanged;
     }
 }

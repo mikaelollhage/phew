@@ -1,17 +1,20 @@
 @inject RecipeAndHomeClient RecipeClient
 @inject ConnectivityService Connectivity
-@inject NavigationManager Navigation
 
-<div class="recipe-card" @onclick="NavigateToDetail" style="cursor: pointer;">
+<article class="recipe-card">
     <div class="recipe-card-image-wrap">
         @if (!string.IsNullOrWhiteSpace(Recipe.ImagePath) && !imageLoadFailed)
         {
-            <img src="@($"/{Recipe.ImagePath}")" alt="@Recipe.Title" class="recipe-card-image" loading="lazy" @onerror="() => imageLoadFailed = true" />
+            <img src="@($"/{Recipe.ImagePath}")"
+                 alt=""
+                 class="recipe-card-image"
+                 loading="lazy"
+                 @onerror="HandleImageError" />
         }
         else
         {
-            <div class="recipe-card-placeholder">
-                🥘
+            <div class="recipe-card-placeholder" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
             </div>
         }
 
@@ -19,76 +22,99 @@
                 class="recipe-card-fav-btn @(Recipe.IsFavorite ? "is-fav" : "")"
                 disabled="@(!Connectivity.IsEffectivelyOnline || isToggling)"
                 @onclick="ToggleFavorite"
-                @onclick:stopPropagation="true"
-                aria-label="@(Recipe.IsFavorite ? "Ta bort från favoriter" : "Spara som favorit")"
+                aria-label="@(Recipe.IsFavorite ? $"Ta bort {Recipe.Title} från favoriter" : $"Spara {Recipe.Title} som favorit")"
                 aria-pressed="@Recipe.IsFavorite.ToString().ToLowerInvariant()"
-                title="@(Connectivity.IsEffectivelyOnline ? "Favorit" : "Kräver serveranslutning")">
-            @if (Recipe.IsFavorite)
-            {
-                <FluentIcon Value="@(new Icons.Filled.Size20.Star())" Color="Color.Custom" CustomColor="#F5C542" />
-            }
-            else
-            {
-                <FluentIcon Value="@(new Icons.Regular.Size20.Star())" Color="Color.Custom" CustomColor="#FFFFFF" />
-            }
+                title="@(Connectivity.IsEffectivelyOnline ? (Recipe.IsFavorite ? "Ta bort från favoriter" : "Spara som favorit") : "Kräver serveranslutning")">
+            <span class="recipe-card-fav-pill" aria-hidden="true">
+                @if (Recipe.IsFavorite)
+                {
+                    <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="#F5C542" />
+                }
+                else
+                {
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Star())" Color="Color.Custom" CustomColor="#FFFFFF" />
+                }
+            </span>
         </button>
     </div>
 
     <div class="recipe-card-body">
-        @if (Recipe.Categories.Count > 0)
-        {
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
-                @foreach (var cat in Recipe.Categories.Take(3))
-                {
-                    <CategoryBadge Name="@cat.Name" ColorHex="@cat.ColorHex" />
-                }
-            </div>
-        }
-
-        <h3 class="recipe-card-title">
-            <a href="@($"/recipes/{Recipe.Id}")" class="recipe-card-link" @onclick:stopPropagation="true">@Recipe.Title</a>
+        <h3 class="recipe-card-title" lang="sv">
+            <a href="@($"/recipes/{Recipe.Id}")" class="recipe-card-link">@Recipe.Title</a>
         </h3>
 
-        @if (!string.IsNullOrWhiteSpace(Recipe.Description))
-        {
-            <p class="recipe-card-desc">@Recipe.Description</p>
-        }
+        <div class="recipe-card-meta-group">
+            <div class="recipe-card-meta recipe-card-meta-primary">
+                @if (Recipe.TotalTimeMinutes.HasValue)
+                {
+                    <span class="recipe-card-meta-item">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>@Recipe.TotalTimeMinutes min</span>
+                    </span>
+                    <span class="recipe-card-meta-sep" aria-hidden="true">·</span>
+                }
 
-        <div class="recipe-card-meta">
-            @if (Recipe.TotalTimeMinutes.HasValue)
-            {
-                <div class="meta-item">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Timer())" Color="Color.Neutral" />
-                    <span>@Recipe.TotalTimeMinutes min</span>
-                </div>
-            }
-            <div class="meta-item">
-                <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Neutral" />
-                <span>@Recipe.Servings @Recipe.ServingsUnit</span>
+                @if (Recipe.RatingSummary.HasRatings)
+                {
+                    <span class="recipe-card-meta-item recipe-card-rating is-rated"
+                          title="@($"Betyg {Recipe.RatingSummary.FormatAverageSwedish()} av 5 ({Recipe.RatingSummary.FormatVoteCountSwedish()})")">
+                        <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
+                        <span>@Recipe.RatingSummary.FormatAverageSwedish() <span class="recipe-card-rating-count">(@Recipe.RatingSummary.VoteCount)</span></span>
+                    </span>
+                }
+                else
+                {
+                    <span class="recipe-card-meta-item recipe-card-rating is-unrated">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Star())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Inga betyg</span>
+                    </span>
+                }
             </div>
-            @if (Recipe.RatingSummary.HasRatings)
+
+            <div class="recipe-card-meta recipe-card-meta-servings">
+                <span class="recipe-card-meta-item">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@Recipe.Servings @Recipe.ServingsUnit</span>
+                </span>
+            </div>
+
+            @if (Recipe.Categories.Count > 0)
             {
-                <div class="meta-item recipe-card-rating-meta"
-                     title="@($"Betyg {Recipe.RatingSummary.FormatAverageSwedish()} av 5 ({Recipe.RatingSummary.FormatVoteCountSwedish()})")">
-                    <span class="recipe-card-rating-star" aria-hidden="true">★</span>
-                    <span>@Recipe.RatingSummary.FormatAverageSwedish() (@Recipe.RatingSummary.FormatVoteCountSwedish())</span>
+                <div class="recipe-card-categories">
+                    @foreach (var cat in Recipe.Categories)
+                    {
+                        <span class="recipe-card-category-item">
+                            @if (!string.IsNullOrWhiteSpace(cat.ColorHex))
+                            {
+                                <span class="category-dot" style="background-color: @cat.ColorHex;" aria-hidden="true"></span>
+                            }
+                            <span>@cat.Name</span>
+                        </span>
+                    }
                 </div>
             }
         </div>
     </div>
-</div>
+</article>
 
 @code {
     [Parameter, EditorRequired] public RecipeListItemDto Recipe { get; set; } = null!;
     [Parameter] public EventCallback<RecipeListItemDto> OnFavoriteToggled { get; set; }
 
     private bool imageLoadFailed;
+    private string? lastImagePath;
     private bool isToggling;
 
-    private void NavigateToDetail()
+    protected override void OnParametersSet()
     {
-        Navigation.NavigateTo($"/recipes/{Recipe.Id}");
+        if (!string.Equals(lastImagePath, Recipe.ImagePath, StringComparison.Ordinal))
+        {
+            lastImagePath = Recipe.ImagePath;
+            imageLoadFailed = false;
+        }
     }
+
+    private void HandleImageError() => imageLoadFailed = true;
 
     private async Task ToggleFavorite()
     {

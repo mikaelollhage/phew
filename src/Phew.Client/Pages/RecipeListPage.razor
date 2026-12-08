@@ -1,151 +1,585 @@
 @page "/recipes"
 @page "/recept"
+@page "/favorites"
+@page "/favoriter"
+@using System.Globalization
 @implements IDisposable
 @inject RecipeAndHomeClient RecipeClient
 @inject ConnectivityService Connectivity
 @inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
 
-<PageTitle>Alla recept — PHEW!</PageTitle>
+<PageTitle>@(favoritesOnly ? "Favoriter — Recept — PHEW!" : "Recept — PHEW!")</PageTitle>
 
-<div class="page-header">
-    <div>
-        <h1 class="page-title">Receptöversikt</h1>
-        <p class="page-subtitle">Hitta inspiration och bläddra bland dina sparade favoriter.</p>
-    </div>
-    <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-        <a href="/recipes/new" class="btn-primary-custom" id="home-create-recipe-btn">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Fill" /> Nytt recept
-        </a>
-        <a href="/import" class="btn-secondary-custom">
-            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Color="Color.Neutral" /> Importera recept
-        </a>
-    </div>
-</div>
-
-<ContextualFeedback State="recipeFeedback" Floating="true" CssClass="home-feedback" />
-
-<div class="filter-bar">
-    <div class="filter-row">
-        <div style="flex: 1; min-width: 260px;">
-            <FluentSearch @bind-Value="searchQuery" @bind-Value:after="FilterRecipes"
-                          Placeholder="Sök bland recept, ingredienser eller kategorier..."
-                          Style="width: 100%;" />
-        </div>
-        <div class="filter-rating-wrapper">
-            <FluentSelect TOption="string" @bind-Value="selectedRatingFilter" @bind-Value:after="FilterRecipes"
-                          AriaLabel="Filtrera på betyg" Style="width: 100%;">
-                <FluentOption Value="all">Alla betyg</FluentOption>
-                <FluentOption Value="min5">5 stjärnor</FluentOption>
-                <FluentOption Value="min4">Minst 4 stjärnor</FluentOption>
-                <FluentOption Value="min3">Minst 3 stjärnor</FluentOption>
-                <FluentOption Value="unrated">Obetygsatta</FluentOption>
-            </FluentSelect>
-        </div>
-        <div class="filter-sort-wrapper">
-            <FluentSelect TOption="string" @bind-Value="selectedSort" @bind-Value:after="SortRecipes" Style="width: 100%;">
-                <FluentOption Value="newest">Senast skapade</FluentOption>
-                <FluentOption Value="favorites">Favoriter först</FluentOption>
-                <FluentOption Value="rating-desc">Högsta betyg</FluentOption>
-                <FluentOption Value="rating-asc">Lägsta betyg</FluentOption>
-                <FluentOption Value="time">Snabbast tillagning</FluentOption>
-                <FluentOption Value="title">Bokstavsordning (A-Ö)</FluentOption>
-            </FluentSelect>
-        </div>
-    </div>
-
-    @if (categories.Count > 0)
+<div class="recipe-overview-page">
+    @if (openMenu != OpenMenuKind.None)
     {
-        <div class="category-scroll-container">
-            <CategoryBadge Name="Alla kategorier" IsActive="@(!selectedCategoryId.HasValue)"
-                           OnClick="@(() => SelectCategory(null))" />
-            @foreach (var cat in categories)
+        <div class="ingredient-row-menu-backdrop"
+             @onclick="CloseAllMenusAsync"
+             @onclick:stopPropagation="true"></div>
+    }
+
+    <div class="page-header recipe-page-header">
+        <div class="recipe-header-main">
+            <h1 class="page-title weekly-page-title">Recept</h1>
+            @if (hasLoadedData && allRecipes.Count > 0)
             {
-                var count = allRecipes.Count(r => r.Categories.Any(c => c.Id == cat.Id));
-                <CategoryBadge Name="@cat.Name" ColorHex="@cat.ColorHex" Count="@count"
-                               IsActive="@(selectedCategoryId == cat.Id)"
-                               OnClick="@(() => SelectCategory(cat.Id))" />
+                <p class="recipe-header-summary" aria-live="polite">
+                    @(allRecipes.Count == 1 ? "1 sparat recept" : $"{allRecipes.Count} sparade recept")
+                </p>
             }
         </div>
+
+        <div class="recipe-header-actions">
+            @if (!hasLoadedData || allRecipes.Count > 0)
+            {
+                <a href="/import" id="recipe-import-btn" class="btn-primary-custom recipe-import-btn">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.ArrowDownload())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Importera recept</span>
+                </a>
+            }
+
+            <div class="recipe-header-more"
+                 @onkeydown="HandleHeaderMenuKeyDown"
+                 @onclick:stopPropagation="true">
+                <button type="button"
+                        id="recipe-header-more-btn"
+                        class="btn-secondary-custom shopping-header-more-btn @(openMenu == OpenMenuKind.HeaderMore ? "is-active" : "")"
+                        aria-label="Fler åtgärder"
+                        title="Fler åtgärder"
+                        aria-haspopup="menu"
+                        aria-expanded="@(openMenu == OpenMenuKind.HeaderMore ? "true" : "false")"
+                        aria-controls="recipe-header-more-menu"
+                        @onclick="ToggleHeaderMoreActions"
+                        @onclick:stopPropagation="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+
+                @if (openMenu == OpenMenuKind.HeaderMore)
+                {
+                    <div id="recipe-header-more-menu"
+                         class="ingredient-row-menu-popover recipe-header-more-menu"
+                         role="menu"
+                         aria-label="Fler åtgärder för recept"
+                         @onclick:stopPropagation="true">
+                        <a href="/recipes/new"
+                           role="menuitem"
+                           id="recipe-new-menu-link"
+                           class="ingredient-row-menu-item"
+                           @onclick="CloseHeaderMenu">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Nytt recept</span>
+                        </a>
+                        <a href="/categories"
+                           role="menuitem"
+                           id="recipe-categories-menu-link"
+                           class="ingredient-row-menu-item"
+                           @onclick="CloseHeaderMenu">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Tag())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Hantera kategorier</span>
+                        </a>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <ContextualFeedback State="recipeFeedback" Floating="true" CssClass="home-feedback" />
+
+    @if (isLoading)
+    {
+        <div class="recipe-loading-wrap">
+            <FluentProgressRing />
+        </div>
+    }
+    else if (!hasLoadedData)
+    {
+        <div id="recipes-load-error" class="recipe-overview-empty" role="alert">
+            <div class="recipe-overview-empty-icon is-warning" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size24.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+            </div>
+            <h2 class="recipe-overview-empty-title">Kunde inte läsa in recept</h2>
+            <p class="recipe-overview-empty-desc">
+                @(loadError ?? "Kontrollera anslutningen och försök igen.")
+            </p>
+            <div class="recipe-overview-empty-actions">
+                <button type="button" class="btn-primary-custom" @onclick="LoadData">Försök igen</button>
+            </div>
+        </div>
+    }
+    else if (allRecipes.Count == 0)
+    {
+        <div id="recipes-empty-collection" class="recipe-overview-empty" role="status">
+            <img src="/images/illustrations/recipe-empty.svg"
+                 alt=""
+                 aria-hidden="true"
+                 class="recipe-empty-illustration" />
+            <h2 class="recipe-overview-empty-title">Vad ska vi laga?</h2>
+            <p class="recipe-overview-empty-desc">Importera ert första recept för att komma igång.</p>
+            <div class="recipe-overview-empty-actions">
+                <a href="/import" id="recipe-empty-import-btn" class="btn-primary-custom recipe-import-btn">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.ArrowDownload())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Importera recept</span>
+                </a>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="recipe-overview-controls">
+            <div class="recipe-overview-toolbar">
+                <div class="recipe-picker-search-wrap">
+                    <span class="recipe-picker-search-icon" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                    <input type="search"
+                           id="recipe-search-input"
+                           class="form-input-custom recipe-picker-search"
+                           aria-label="Sök recept"
+                           aria-describedby="@searchHintId"
+                           placeholder="Sök recept…"
+                           autocomplete="off"
+                           enterkeyhint="search"
+                           @bind="searchQuery"
+                           @bind:event="oninput"
+                           @bind:after="FilterRecipes" />
+                    <span id="@searchHintId" class="visually-hidden">Sök på receptnamn, ingrediens eller kategori.</span>
+                    @if (!string.IsNullOrEmpty(searchQuery))
+                    {
+                        <button type="button"
+                                id="recipe-search-clear-btn"
+                                class="recipe-picker-search-clear"
+                                aria-label="Rensa sökning"
+                                @onclick="ClearSearch">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                        </button>
+                    }
+                </div>
+
+                <button type="button"
+                        id="recipe-favorites-filter-btn"
+                        class="recipe-picker-favorites @(favoritesOnly ? "active" : "")"
+                        aria-pressed="@(favoritesOnly ? "true" : "false")"
+                        @onclick="ToggleFavoritesOnly">
+                    <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
+                    <span>Favoriter</span>
+                    <span class="recipe-picker-favorites-check @(favoritesOnly ? "is-visible" : "")" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                </button>
+            </div>
+
+            <div class="recipe-overview-filter-section">
+                <button type="button"
+                        id="recipe-filter-toggle-btn"
+                        class="recipe-picker-category-toggle @(showFilters ? "is-open" : "") @(HasActiveCategoryOrRatingFilter ? "has-active" : "")"
+                        aria-expanded="@(showFilters ? "true" : "false")"
+                        aria-controls="recipe-filter-panel"
+                        aria-label="@FilterDisclosureAriaLabel"
+                        @onclick="ToggleFilters">
+                    <span class="recipe-picker-category-toggle-left">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Filter())" Color="Color.Custom" CustomColor="currentColor" />
+                        @if (ActiveCategory is { } activeCategory && !string.IsNullOrWhiteSpace(activeCategory.ColorHex))
+                        {
+                            <span class="category-dot" style="background-color: @activeCategory.ColorHex;" aria-hidden="true"></span>
+                        }
+                        <span class="recipe-overview-filter-summary-stack">
+                            <span class="recipe-picker-category-summary @(selectedCategoryId.HasValue ? "is-active" : "")">@ActiveCategorySummary</span>
+                            @if (selectedRatingFilter != "all")
+                            {
+                                <span class="recipe-overview-filter-rating-summary">@ActiveRatingLabel</span>
+                            }
+                        </span>
+                    </span>
+                    <span class="recipe-picker-category-chevron" aria-hidden="true">
+                        @if (showFilters)
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                        else
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                    </span>
+                </button>
+
+                @if (showFilters)
+                {
+                    <div id="recipe-filter-panel" class="recipe-overview-filter-panel">
+                        @if (categories.Count > 0)
+                        {
+                            <div class="recipe-filter-chips" role="group" aria-label="Filtrera på kategori">
+                                <button type="button"
+                                        class="day-category-option recipe-filter-chip @(selectedCategoryId == null ? "selected" : "")"
+                                        aria-pressed="@(selectedCategoryId == null ? "true" : "false")"
+                                        @onclick="() => SelectCategory(null)">
+                                    <span>Alla kategorier</span>
+                                    @if (selectedCategoryId == null)
+                                    {
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                    }
+                                </button>
+                                @foreach (var cat in categories)
+                                {
+                                    var isActive = selectedCategoryId == cat.Id;
+                                    var count = allRecipes.Count(r => r.Categories.Any(c => c.Id == cat.Id));
+                                    <button type="button"
+                                            class="day-category-option recipe-filter-chip @(isActive ? "selected" : "")"
+                                            aria-pressed="@(isActive ? "true" : "false")"
+                                            aria-label="@($"{cat.Name} ({count} recept)")"
+                                            @onclick="() => SelectCategory(cat.Id)">
+                                        @if (!string.IsNullOrWhiteSpace(cat.ColorHex))
+                                        {
+                                            <span class="category-dot" style="background-color: @cat.ColorHex;" aria-hidden="true"></span>
+                                        }
+                                        <span>@cat.Name</span>
+                                        <span class="recipe-filter-cat-count" aria-hidden="true">@count</span>
+                                        @if (isActive)
+                                        {
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                        }
+                                    </button>
+                                }
+                            </div>
+                        }
+
+                        <div class="recipe-filter-rating-row @(categories.Count > 0 ? "has-divider" : "")">
+                            <span id="@ratingLabelId" class="recipe-filter-section-label">Betyg</span>
+                            <div class="recipe-select-wrap"
+                                 @onkeydown="HandleRatingMenuKeyDown"
+                                 @onclick:stopPropagation="true">
+                                <button type="button"
+                                        id="recipe-rating-filter-btn"
+                                        class="recipe-rating-trigger @(openMenu == OpenMenuKind.RatingSelect ? "is-open" : "") @(selectedRatingFilter != "all" ? "has-active" : "")"
+                                        aria-labelledby="@ratingLabelId"
+                                        aria-label="@($"Betyg: {ActiveRatingLabel}")"
+                                        aria-haspopup="listbox"
+                                        aria-expanded="@(openMenu == OpenMenuKind.RatingSelect ? "true" : "false")"
+                                        aria-controls="recipe-rating-popover"
+                                        @onclick="ToggleRatingMenuAsync"
+                                        @onclick:stopPropagation="true">
+                                    <span class="recipe-rating-trigger-label">@ActiveRatingLabel</span>
+                                    <span class="recipe-rating-trigger-chevron" aria-hidden="true">
+                                        @if (openMenu == OpenMenuKind.RatingSelect)
+                                        {
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                                        }
+                                        else
+                                        {
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                                        }
+                                    </span>
+                                </button>
+
+                                @if (openMenu == OpenMenuKind.RatingSelect)
+                                {
+                                    <div id="recipe-rating-popover"
+                                         class="ingredient-row-menu-popover recipe-select-popover"
+                                         role="listbox"
+                                         aria-label="Filtrera på betyg"
+                                         @onclick:stopPropagation="true">
+                                        @foreach (var option in RatingOptions)
+                                        {
+                                            var isSelected = selectedRatingFilter == option.Value;
+                                            <button type="button"
+                                                    role="option"
+                                                    id="@($"recipe-rating-option-{option.Value}")"
+                                                    class="ingredient-row-menu-item recipe-select-option @(isSelected ? "is-selected" : "")"
+                                                    aria-selected="@(isSelected ? "true" : "false")"
+                                                    @onclick="@(() => SelectRatingOptionAsync(option.Value))">
+                                                <span class="recipe-select-option-label">@option.Label</span>
+                                                <span class="recipe-select-option-check @(isSelected ? "is-visible" : "")" aria-hidden="true">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                                </span>
+                                            </button>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        @if (HasActiveCategoryOrRatingFilter && filteredRecipes.Count > 0)
+                        {
+                            <div class="recipe-filter-panel-actions">
+                                <button type="button"
+                                        id="recipe-clear-filters-btn"
+                                        class="recipe-filter-clear-btn"
+                                        @onclick="ClearCategoryAndRatingFilters">
+                                    Rensa filter
+                                </button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (filteredRecipes.Count == 0)
+        {
+            var emptyState = GetFilteredEmptyState();
+            <div id="recipes-empty-filtered" class="recipe-overview-empty" role="status">
+                <div class="recipe-overview-empty-icon" aria-hidden="true">
+                    @switch (emptyState.IconKind)
+                    {
+                        case EmptyIconKind.Star:
+                            <FluentIcon Value="@(new Icons.Regular.Size24.Star())" Color="Color.Custom" CustomColor="currentColor" />
+                            break;
+                        case EmptyIconKind.Search:
+                            <FluentIcon Value="@(new Icons.Regular.Size24.Search())" Color="Color.Custom" CustomColor="currentColor" />
+                            break;
+                        default:
+                            <FluentIcon Value="@(new Icons.Regular.Size24.Filter())" Color="Color.Custom" CustomColor="currentColor" />
+                            break;
+                    }
+                </div>
+                <h2 class="recipe-overview-empty-title">@emptyState.Title</h2>
+                <p class="recipe-overview-empty-desc">@emptyState.Description</p>
+                <div class="recipe-overview-empty-actions">
+                    <button type="button"
+                            id="recipe-empty-recovery-btn"
+                            class="btn-secondary-custom"
+                            @onclick="emptyState.RecoveryAction">
+                        @emptyState.ActionLabel
+                    </button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="recipe-results-toolbar">
+                @if (HasActiveSearchOrFilter)
+                {
+                    <p class="recipe-results-count" role="status" aria-live="polite">
+                        @(filteredRecipes.Count == 1 ? "1 recept" : $"{filteredRecipes.Count} recept")
+                    </p>
+                }
+
+                <div class="recipe-sort-control"
+                     @onkeydown="HandleSortMenuKeyDown"
+                     @onclick:stopPropagation="true">
+                    <button type="button"
+                            id="recipe-sort-btn"
+                            class="recipe-sort-trigger @(openMenu == OpenMenuKind.SortSelect ? "is-open" : "")"
+                            aria-label="@($"Sortera recept: {ActiveSortLabel}")"
+                            aria-haspopup="listbox"
+                            aria-expanded="@(openMenu == OpenMenuKind.SortSelect ? "true" : "false")"
+                            aria-controls="recipe-sort-popover"
+                            @onclick="ToggleSortMenuAsync"
+                            @onclick:stopPropagation="true">
+                        <span class="recipe-sort-trigger-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSort())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span class="recipe-sort-trigger-label">@ActiveSortLabel</span>
+                        <span class="recipe-sort-trigger-chevron" aria-hidden="true">
+                            @if (openMenu == OpenMenuKind.SortSelect)
+                            {
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                            }
+                            else
+                            {
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                            }
+                        </span>
+                    </button>
+
+                    @if (openMenu == OpenMenuKind.SortSelect)
+                    {
+                        <div id="recipe-sort-popover"
+                             class="ingredient-row-menu-popover recipe-select-popover"
+                             role="listbox"
+                             aria-label="Sortera recept"
+                             @onclick:stopPropagation="true">
+                            @foreach (var option in SortOptions)
+                            {
+                                var isSelected = selectedSort == option.Value;
+                                <button type="button"
+                                        role="option"
+                                        id="@($"recipe-sort-option-{option.Value}")"
+                                        class="ingredient-row-menu-item recipe-select-option @(isSelected ? "is-selected" : "")"
+                                        aria-selected="@(isSelected ? "true" : "false")"
+                                        @onclick="@(() => SelectSortOptionAsync(option.Value))">
+                                    <span class="recipe-select-option-label">@option.Label</span>
+                                    <span class="recipe-select-option-check @(isSelected ? "is-visible" : "")" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="recipe-grid">
+                @foreach (var recipe in filteredRecipes)
+                {
+                    <RecipeCard @key="recipe.Id" Recipe="recipe" OnFavoriteToggled="HandleFavoriteToggled" />
+                }
+            </div>
+        }
     }
 </div>
-
-@if (isLoading)
-{
-    <div style="display: flex; justify-content: center; padding: 60px;">
-        <FluentProgressRing />
-    </div>
-}
-else if (!hasLoadedData)
-{
-    <div id="recipes-load-error" class="empty-state" role="alert">
-        <div class="empty-state-icon" aria-hidden="true">⚠️</div>
-        <h3 class="empty-state-title">Kunde inte läsa in recept</h3>
-        <p class="empty-state-desc">
-            @(loadError ?? "Kontrollera anslutningen och försök igen.")
-        </p>
-        <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-            <button type="button" class="btn-primary-custom" @onclick="LoadData">Försök igen</button>
-        </div>
-    </div>
-}
-else if (filteredRecipes.Count == 0)
-{
-    <div class="empty-state">
-        <div class="empty-state-icon">🍽️</div>
-        <h3 class="empty-state-title">Inga recept hittades</h3>
-        <p class="empty-state-desc">
-            @(string.IsNullOrWhiteSpace(searchQuery) && !selectedCategoryId.HasValue && selectedRatingFilter == "all"
-                ? "Du har inte lagt till några recept än. Skapa ditt första recept eller importera från en webblänk!"
-                : "Inga recept matchade din sökning eller dina valda filter.")
-        </p>
-        <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-            <a href="/recipes/new" class="btn-primary-custom">Skapa recept</a>
-            <a href="/import" class="btn-secondary-custom">Importera recept</a>
-        </div>
-    </div>
-}
-else
-{
-    <div class="recipe-grid">
-        @foreach (var recipe in filteredRecipes)
-        {
-            <RecipeCard Recipe="recipe" OnFavoriteToggled="HandleFavoriteToggled" />
-        }
-    </div>
-}
 
 @code {
     [Parameter, SupplyParameterFromQuery(Name = "deleted")] public bool Deleted { get; set; }
 
+    private static readonly StringComparer SwedishComparer = StringComparer.Create(new CultureInfo("sv-SE"), ignoreCase: true);
+
+    private sealed record SelectOption(string Value, string Label);
+
+    private static readonly IReadOnlyList<SelectOption> SortOptions =
+    [
+        new("newest", "Senast skapade"),
+        new("favorites", "Favoriter först"),
+        new("rating-desc", "Högsta betyg"),
+        new("rating-asc", "Lägsta betyg"),
+        new("time", "Snabbast tillagning"),
+        new("title", "Bokstavsordning (A–Ö)")
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> RatingOptions =
+    [
+        new("all", "Alla betyg"),
+        new("min5", "5 stjärnor"),
+        new("min4", "Minst 4 stjärnor"),
+        new("min3", "Minst 3 stjärnor"),
+        new("unrated", "Obetygsatta")
+    ];
+
+    private enum OpenMenuKind
+    {
+        None,
+        HeaderMore,
+        RatingSelect,
+        SortSelect
+    }
+
+    private readonly string searchHintId = $"recipe-search-hint-{Guid.NewGuid():N}";
+    private readonly string ratingLabelId = $"recipe-rating-label-{Guid.NewGuid():N}";
     private List<RecipeListItemDto> allRecipes = new();
     private List<RecipeListItemDto> filteredRecipes = new();
     private List<CategoryDto> categories = new();
     private string searchQuery = string.Empty;
+    private bool favoritesOnly;
     private int? selectedCategoryId;
     private string selectedRatingFilter = "all";
     private string selectedSort = "newest";
+    private bool showFilters;
+    private OpenMenuKind openMenu = OpenMenuKind.None;
     private bool isLoading = true;
     private bool hasLoadedData;
     private bool isOfflineCached;
     private string? loadError;
     private bool deletedAcknowledged;
+    private bool? lastRouteFavoritesMode;
+    private IDisposable? locationChangingRegistration;
     private bool _isDisposed;
     private readonly FeedbackState recipeFeedback = new();
+
+    private enum EmptyIconKind
+    {
+        Star,
+        Search,
+        Filter
+    }
+
+    private sealed record FilteredEmptyState(
+        EmptyIconKind IconKind,
+        string Title,
+        string Description,
+        string ActionLabel,
+        Action RecoveryAction);
+
+    private CategoryDto? ActiveCategory =>
+        selectedCategoryId.HasValue
+            ? categories.FirstOrDefault(c => c.Id == selectedCategoryId.Value)
+            : null;
+
+    private string ActiveCategorySummary =>
+        ActiveCategory?.Name ?? "Alla kategorier";
+
+    private string ActiveRatingLabel =>
+        RatingOptions.FirstOrDefault(o => o.Value == selectedRatingFilter)?.Label ?? "Alla betyg";
+
+    private string ActiveSortLabel =>
+        SortOptions.FirstOrDefault(o => o.Value == selectedSort)?.Label ?? "Senast skapade";
+
+    private bool HasActiveCategoryOrRatingFilter =>
+        selectedCategoryId.HasValue || selectedRatingFilter != "all";
+
+    private bool HasActiveSearchOrFilter =>
+        !string.IsNullOrWhiteSpace(searchQuery)
+        || favoritesOnly
+        || selectedCategoryId.HasValue
+        || selectedRatingFilter != "all";
+
+    private string FilterDisclosureAriaLabel => selectedRatingFilter != "all"
+        ? $"Filter: {ActiveCategorySummary}, {ActiveRatingLabel}"
+        : $"Filter: {ActiveCategorySummary}";
 
     protected override async Task OnInitializedAsync()
     {
         RealtimeEvents.OnModuleChanged += HandleRatingsChanged;
         Connectivity.OnChanged += HandleConnectivityChanged;
+        Navigation.LocationChanged += HandleLocationChanged;
+        locationChangingRegistration = Navigation.RegisterLocationChangingHandler(HandleLocationChanging);
+        SyncFavoritesFromRoute();
         await LoadData();
     }
 
     protected override void OnParametersSet()
     {
+        SyncFavoritesFromRoute();
         if (Deleted && !deletedAcknowledged)
         {
             deletedAcknowledged = true;
             recipeFeedback.ShowSuccess("Receptet har raderats.");
         }
+    }
+
+    private ValueTask HandleLocationChanging(LocationChangingContext context)
+    {
+        if (!_isDisposed && openMenu != OpenMenuKind.None)
+        {
+            var closed = openMenu;
+            openMenu = OpenMenuKind.None;
+            context.PreventNavigation();
+            _ = RestoreTriggerFocusAsync(closed);
+            _ = InvokeAsync(StateHasChanged);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (_isDisposed) return;
+        openMenu = OpenMenuKind.None;
+        if (SyncFavoritesFromRoute() && hasLoadedData)
+        {
+            FilterRecipes();
+        }
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private bool SyncFavoritesFromRoute()
+    {
+        var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var path = relative.Split('?', '#')[0].Trim('/').ToLowerInvariant();
+        var isFavoritesRoute = path is "favorites" or "favoriter";
+
+        if (lastRouteFavoritesMode != isFavoritesRoute)
+        {
+            lastRouteFavoritesMode = isFavoritesRoute;
+            favoritesOnly = isFavoritesRoute;
+            return true;
+        }
+
+        return false;
     }
 
     private async Task LoadData()
@@ -189,15 +623,240 @@ else
         }
     }
 
+    private void ToggleHeaderMoreActions()
+    {
+        openMenu = openMenu == OpenMenuKind.HeaderMore ? OpenMenuKind.None : OpenMenuKind.HeaderMore;
+    }
+
+    private void CloseHeaderMenu()
+    {
+        openMenu = OpenMenuKind.None;
+    }
+
+    private async Task CloseAllMenusAsync()
+    {
+        var closed = openMenu;
+        openMenu = OpenMenuKind.None;
+        await RestoreTriggerFocusAsync(closed);
+    }
+
+    private async Task HandleHeaderMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && openMenu == OpenMenuKind.HeaderMore)
+        {
+            openMenu = OpenMenuKind.None;
+            await FocusElementAsync("recipe-header-more-btn");
+        }
+    }
+
+    private async Task ToggleRatingMenuAsync()
+    {
+        if (openMenu == OpenMenuKind.RatingSelect)
+        {
+            openMenu = OpenMenuKind.None;
+            return;
+        }
+
+        openMenu = OpenMenuKind.RatingSelect;
+        await FocusElementAfterRenderAsync($"recipe-rating-option-{selectedRatingFilter}");
+    }
+
+    private async Task SelectRatingOptionAsync(string value)
+    {
+        selectedRatingFilter = value;
+        openMenu = OpenMenuKind.None;
+        FilterRecipes();
+        await FocusElementAsync("recipe-rating-filter-btn");
+    }
+
+    private async Task HandleRatingMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (openMenu != OpenMenuKind.RatingSelect) return;
+
+        if (e.Key == "Escape")
+        {
+            openMenu = OpenMenuKind.None;
+            await FocusElementAsync("recipe-rating-filter-btn");
+        }
+        else if (e.Key is "ArrowDown" or "ArrowUp" or "Home" or "End")
+        {
+            await MoveListboxFocusAsync("recipe-rating-popover", e.Key);
+        }
+    }
+
+    private async Task ToggleSortMenuAsync()
+    {
+        if (openMenu == OpenMenuKind.SortSelect)
+        {
+            openMenu = OpenMenuKind.None;
+            return;
+        }
+
+        openMenu = OpenMenuKind.SortSelect;
+        await FocusElementAfterRenderAsync($"recipe-sort-option-{selectedSort}");
+    }
+
+    private async Task SelectSortOptionAsync(string value)
+    {
+        selectedSort = value;
+        openMenu = OpenMenuKind.None;
+        SortRecipes();
+        await FocusElementAsync("recipe-sort-btn");
+    }
+
+    private async Task HandleSortMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (openMenu != OpenMenuKind.SortSelect) return;
+
+        if (e.Key == "Escape")
+        {
+            openMenu = OpenMenuKind.None;
+            await FocusElementAsync("recipe-sort-btn");
+        }
+        else if (e.Key is "ArrowDown" or "ArrowUp" or "Home" or "End")
+        {
+            await MoveListboxFocusAsync("recipe-sort-popover", e.Key);
+        }
+    }
+
+    private Task RestoreTriggerFocusAsync(OpenMenuKind closed) => closed switch
+    {
+        OpenMenuKind.HeaderMore => FocusElementAsync("recipe-header-more-btn"),
+        OpenMenuKind.RatingSelect => FocusElementAsync("recipe-rating-filter-btn"),
+        OpenMenuKind.SortSelect => FocusElementAsync("recipe-sort-btn"),
+        _ => Task.CompletedTask
+    };
+
+    private async Task FocusElementAsync(string elementId)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.focusElement", elementId);
+        }
+        catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private async Task FocusElementAfterRenderAsync(string elementId)
+    {
+        await Task.Yield();
+        await FocusElementAsync(elementId);
+    }
+
+    private async Task MoveListboxFocusAsync(string popoverId, string key)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.moveListboxFocus", popoverId, key);
+        }
+        catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void ToggleFilters()
+    {
+        showFilters = !showFilters;
+        if (!showFilters && openMenu == OpenMenuKind.RatingSelect)
+        {
+            openMenu = OpenMenuKind.None;
+        }
+    }
+
+    private void ToggleFavoritesOnly()
+    {
+        favoritesOnly = !favoritesOnly;
+        FilterRecipes();
+    }
+
+    private void ClearSearch()
+    {
+        searchQuery = string.Empty;
+        FilterRecipes();
+    }
+
     private void SelectCategory(int? categoryId)
     {
         selectedCategoryId = categoryId;
         FilterRecipes();
     }
 
+    private void ClearCategoryAndRatingFilters()
+    {
+        selectedCategoryId = null;
+        selectedRatingFilter = "all";
+        openMenu = OpenMenuKind.None;
+        FilterRecipes();
+    }
+
+    private void DisableFavoritesAndShowAll()
+    {
+        favoritesOnly = false;
+        searchQuery = string.Empty;
+        selectedCategoryId = null;
+        selectedRatingFilter = "all";
+        openMenu = OpenMenuKind.None;
+        FilterRecipes();
+    }
+
+    private void ClearSearchAndFiltersPreserveFavorites()
+    {
+        searchQuery = string.Empty;
+        selectedCategoryId = null;
+        selectedRatingFilter = "all";
+        openMenu = OpenMenuKind.None;
+        FilterRecipes();
+    }
+
+    private FilteredEmptyState GetFilteredEmptyState()
+    {
+        if (favoritesOnly)
+        {
+            if (!allRecipes.Any(r => r.IsFavorite))
+            {
+                return new FilteredEmptyState(
+                    EmptyIconKind.Star,
+                    "Inga favoriter ännu",
+                    "Markera recept med stjärnan så hittar du dem enkelt här.",
+                    "Visa alla recept",
+                    DisableFavoritesAndShowAll);
+            }
+
+            return new FilteredEmptyState(
+                EmptyIconKind.Star,
+                "Inga matchande favoriter",
+                "Prova ett annat sökord eller ändra dina filter.",
+                "Rensa sökning och filter",
+                ClearSearchAndFiltersPreserveFavorites);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            return new FilteredEmptyState(
+                EmptyIconKind.Search,
+                "Inga matchande recept",
+                "Prova ett annat sökord.",
+                "Rensa sökning",
+                ClearSearch);
+        }
+
+        return new FilteredEmptyState(
+            EmptyIconKind.Filter,
+            "Inga recept i det här urvalet",
+            "Prova att ändra dina filter.",
+            "Rensa filter",
+            ClearCategoryAndRatingFilters);
+    }
+
     private void FilterRecipes()
     {
         var query = allRecipes.AsEnumerable();
+
+        if (favoritesOnly)
+        {
+            query = query.Where(r => r.IsFavorite);
+        }
 
         if (selectedCategoryId.HasValue && selectedCategoryId.Value > 0)
         {
@@ -206,12 +865,12 @@ else
 
         if (!string.IsNullOrWhiteSpace(searchQuery))
         {
-            var term = searchQuery.Trim().ToLower();
+            var term = searchQuery.Trim().ToLowerInvariant();
             query = query.Where(r =>
-                r.Title.ToLower().Contains(term) ||
-                (r.Description != null && r.Description.ToLower().Contains(term)) ||
-                r.IngredientNames.Any(n => n.ToLower().Contains(term)) ||
-                r.Categories.Any(c => c.Name.ToLower().Contains(term)));
+                r.Title.ToLowerInvariant().Contains(term) ||
+                (r.Description != null && r.Description.ToLowerInvariant().Contains(term)) ||
+                r.IngredientNames.Any(n => n.ToLowerInvariant().Contains(term)) ||
+                r.Categories.Any(c => c.Name.ToLowerInvariant().Contains(term)));
         }
 
         query = selectedRatingFilter switch
@@ -236,16 +895,16 @@ else
                 .OrderByDescending(r => r.RatingSummary.HasRatings)
                 .ThenByDescending(r => r.RatingSummary.AverageStars ?? 0)
                 .ThenByDescending(r => r.RatingSummary.VoteCount)
-                .ThenBy(r => r.Title)
+                .ThenBy(r => r.Title, SwedishComparer)
                 .ToList(),
             "rating-asc" => filteredRecipes
                 .OrderByDescending(r => r.RatingSummary.HasRatings)
                 .ThenBy(r => r.RatingSummary.AverageStars ?? double.MaxValue)
                 .ThenByDescending(r => r.RatingSummary.VoteCount)
-                .ThenBy(r => r.Title)
+                .ThenBy(r => r.Title, SwedishComparer)
                 .ToList(),
-            "time" => filteredRecipes.OrderBy(r => r.TotalTimeMinutes ?? int.MaxValue).ThenBy(r => r.Title).ToList(),
-            "title" => filteredRecipes.OrderBy(r => r.Title).ToList(),
+            "time" => filteredRecipes.OrderBy(r => r.TotalTimeMinutes ?? int.MaxValue).ThenBy(r => r.Title, SwedishComparer).ToList(),
+            "title" => filteredRecipes.OrderBy(r => r.Title, SwedishComparer).ToList(),
             _ => filteredRecipes.OrderByDescending(r => r.CreatedAt).ToList(),
         };
     }
@@ -266,7 +925,7 @@ else
 
     private void HandleRatingsChanged(string module, long version)
     {
-        if (_isDisposed || (module != "ratings" && module != "family")) return;
+        if (_isDisposed || (module != "ratings" && module != "family" && module != "recipes" && module != "categories")) return;
 
         _ = InvokeAsync(async () =>
         {
@@ -285,7 +944,9 @@ else
     public void Dispose()
     {
         _isDisposed = true;
+        locationChangingRegistration?.Dispose();
         RealtimeEvents.OnModuleChanged -= HandleRatingsChanged;
         Connectivity.OnChanged -= HandleConnectivityChanged;
+        Navigation.LocationChanged -= HandleLocationChanged;
     }
 }

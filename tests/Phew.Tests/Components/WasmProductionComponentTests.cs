@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Bunit;
 using FluentAssertions;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -178,12 +179,34 @@ public class WasmProductionComponentTests : TestContext
         hrefs.Should().Contain("calendar");
         hrefs.Should().Contain("weekly-menu");
         hrefs.Should().Contain("recipes");
+        hrefs.Should().NotContain("favorites");
+        hrefs.Should().NotContain("categories");
+        hrefs.Should().NotContain("import");
         hrefs.Should().Contain("shopping-list");
         hrefs.Should().Contain("todo");
         hrefs.Should().Contain("settings");
         hrefs.Should().Contain("backup");
         cut.Markup.Should().Contain("Inköpslista");
         cut.Markup.Should().Contain("Veckomeny");
+    }
+
+    [Theory]
+    [InlineData("/recipes")]
+    [InlineData("/recept/5")]
+    [InlineData("/favorites")]
+    [InlineData("/favoriter")]
+    [InlineData("/categories")]
+    [InlineData("/kategorier")]
+    [InlineData("/import")]
+    [InlineData("/importera")]
+    public void NavMenu_HighlightsRecipesEntry_AcrossAllRecipeSubpages(string route)
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo(route);
+
+        var cut = RenderComponent<NavMenu>();
+        var recipesLink = cut.FindAll("a").Single(a => a.GetAttribute("href") == "recipes");
+        recipesLink.ClassList.Should().Contain("active");
     }
 
     [Fact]
@@ -1909,12 +1932,16 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public void FavoritesPage_LoadsExistingFavorites_AndRecipeCardUsesHighContrastStars()
+    public void RecipeListPage_FavoritesRoute_LoadsExistingFavorites_AndRecipeCardUsesHighContrastStars()
     {
-        var cut = RenderComponent<FavoritesPage>();
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/favorites");
+
+        var cut = RenderComponent<RecipeListPage>();
         cut.WaitForAssertion(() =>
         {
             cut.Markup.Should().Contain("Korvstroganoff");
+            cut.Find("#recipe-favorites-filter-btn").GetAttribute("aria-pressed").Should().Be("true");
             cut.Find(".recipe-card-fav-btn.is-fav").Should().NotBeNull();
         });
 
@@ -2188,24 +2215,26 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public async Task FavoritesPage_PreservesCachedFavoritesOffline_AndNeverShowsFalseEmptyOnFailure()
+    public async Task RecipeListPage_FavoritesRoute_PreservesCachedFavoritesOffline_AndNeverShowsFalseEmptyOnFailure()
     {
         var tier2Store = new Dictionary<string, string>();
         var js = new InMemoryTier2JsRuntime(tier2Store);
         var connectivity = new ConnectivityService();
-        var isServerOnline = false;
 
         var handler = new DelegateHttpMessageHandler(_ => throw new HttpRequestException("Offline"));
         var recipeClient = new RecipeAndHomeClient(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, js, connectivity);
         Services.AddSingleton(recipeClient);
         Services.AddSingleton(connectivity);
 
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/favorites");
+
         // Case 1: Offline with no cache -> error state, NOT false empty state
-        var cutNoCache = RenderComponent<FavoritesPage>();
+        var cutNoCache = RenderComponent<RecipeListPage>();
         cutNoCache.WaitForAssertion(() =>
         {
-            cutNoCache.Find("#favorites-load-error").Should().NotBeNull();
-            cutNoCache.Markup.Should().NotContain("Inga favoriter markerade ännu");
+            cutNoCache.Find("#recipes-load-error").Should().NotBeNull();
+            cutNoCache.Markup.Should().NotContain("Inga favoriter ännu");
         });
 
         // Case 2: Cached favorite exists -> visible offline
@@ -2217,13 +2246,12 @@ public class WasmProductionComponentTests : TestContext
             }
         });
 
-        var cutCached = RenderComponent<FavoritesPage>();
+        var cutCached = RenderComponent<RecipeListPage>();
         cutCached.WaitForAssertion(() =>
         {
             cutCached.Markup.Should().Contain("Klassiska Svenska Pannkakor");
-            cutCached.Markup.Should().NotContain("Inga favoriter markerade ännu");
+            cutCached.Markup.Should().NotContain("Inga favoriter ännu");
         });
-        _ = isServerOnline;
     }
 
     [Fact]
@@ -2237,13 +2265,12 @@ public class WasmProductionComponentTests : TestContext
         Services.AddSingleton(adminClient);
         Services.AddSingleton(connectivity);
 
-        // Case 1: Network failure with no cache -> resolves loading cleanly, shows error + retry, NOT (0)
+        // Case 1: Network failure with no cache -> resolves loading cleanly, shows error + retry, NOT empty
         var cutNoCache = RenderComponent<CategoriesPage>();
         cutNoCache.WaitForAssertion(() =>
         {
             cutNoCache.Find("#categories-load-error").Should().NotBeNull();
-            cutNoCache.Markup.Should().NotContain("Befintliga kategorier (0)");
-            cutNoCache.Markup.Should().NotContain("Inga kategorier skapade än.");
+            cutNoCache.Markup.Should().NotContain("Inga kategorier ännu");
         });
 
         // Case 2: Cached categories exist -> displays them read-only offline
@@ -2255,9 +2282,316 @@ public class WasmProductionComponentTests : TestContext
         var cutCached = RenderComponent<CategoriesPage>();
         cutCached.WaitForAssertion(() =>
         {
-            cutCached.Markup.Should().Contain("Befintliga kategorier (1)");
+            cutCached.Markup.Should().Contain("1 kategori");
             cutCached.Markup.Should().Contain("Husmanskost");
+            cutCached.Markup.Should().Contain("5 recept");
             cutCached.Find("#categories-offline-notice").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public void RecipeListPage_HeaderOverflow_SearchFavorites_FilterDisclosure_AndSorting()
+    {
+        var catEveryday = new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#e07a5f" };
+        var catPasta = new CategoryDto { Id = 2, Name = "Pasta", ColorHex = "#2a9d8f" };
+        _httpHandler.MapGet("/api/v1/recipes", () => new RecipeListResponseDto
+        {
+            Categories = [catEveryday, catPasta],
+            Recipes =
+            [
+                new RecipeListItemDto
+                {
+                    Id = 1,
+                    Title = "Ärtsoppa",
+                    TotalTimeMinutes = 50,
+                    Servings = 4,
+                    ServingsUnit = "portioner",
+                    IsFavorite = false,
+                    CreatedAt = DateTimeOffset.UtcNow.AddDays(-1),
+                    Categories = [catEveryday],
+                    IngredientNames = ["ärtor", "fläsk"],
+                    RatingSummary = new RecipeRatingSummary(4.5, 4)
+                },
+                new RecipeListItemDto
+                {
+                    Id = 2,
+                    Title = "Ångkokt lax",
+                    TotalTimeMinutes = 20,
+                    Servings = 2,
+                    ServingsUnit = "portioner",
+                    IsFavorite = true,
+                    CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+                    Categories = [catEveryday],
+                    IngredientNames = ["lax", "dill"],
+                    RatingSummary = new RecipeRatingSummary(5.0, 2)
+                },
+                new RecipeListItemDto
+                {
+                    Id = 3,
+                    Title = "Örtpasta",
+                    TotalTimeMinutes = null,
+                    Servings = 4,
+                    ServingsUnit = "portioner",
+                    IsFavorite = false,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    Categories = [catPasta],
+                    IngredientNames = ["spaghetti", "basilika"],
+                    RatingSummary = RecipeRatingSummary.Empty
+                }
+            ]
+        });
+
+        var cut = RenderComponent<RecipeListPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("h1").TextContent.Trim().Should().Be("Recept");
+            cut.Find(".recipe-header-summary").TextContent.Should().Contain("3 sparade recept");
+            cut.Find("#recipe-import-btn").GetAttribute("href").Should().Be("/import");
+            cut.FindAll("#recipe-filter-panel").Should().BeEmpty();
+            // RECIPE-UX-1.1.4: Result counter suppressed when no search or filter is active
+            cut.FindAll(".recipe-results-count").Should().BeEmpty();
+            cut.Find("#recipe-sort-btn").TextContent.Should().Contain("Senast skapade");
+        });
+
+        // Sorting alone must not trigger the result counter
+        cut.Find("#recipe-sort-btn").Click();
+        cut.Find("#recipe-sort-popover").GetAttribute("role").Should().Be("listbox");
+        cut.Find("#recipe-sort-option-newest").GetAttribute("aria-selected").Should().Be("true");
+        cut.Find("#recipe-sort-option-time").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("#recipe-sort-popover").Should().BeEmpty();
+            cut.FindAll(".recipe-results-count").Should().BeEmpty();
+            cut.Find("#recipe-sort-btn").TextContent.Should().Contain("Snabbast tillagning");
+        });
+
+        // Overflow menu exposes Nytt recept and Hantera kategorier
+        cut.Find("#recipe-header-more-btn").Click();
+        cut.Find("#recipe-new-menu-link").GetAttribute("href").Should().Be("/recipes/new");
+        cut.Find("#recipe-categories-menu-link").GetAttribute("href").Should().Be("/categories");
+        cut.Find("#recipe-header-more-btn").Click();
+
+        // Expand filters: no redundant Kategorier heading, Alla kategorier has no dot, chips have counts
+        cut.Find("#recipe-filter-toggle-btn").Click();
+        var filterPanel = cut.Find("#recipe-filter-panel");
+        filterPanel.TextContent.Should().NotContain("Kategorier");
+        var allCatChip = cut.FindAll("#recipe-filter-panel .recipe-filter-chip").First();
+        allCatChip.QuerySelectorAll(".category-dot").Should().BeEmpty();
+
+        // Select Vardagsmat + Minst 4 stjärnor via PHEW! rating popover, verify collapsed summary
+        cut.FindAll("#recipe-filter-panel .day-category-option").Single(b => b.TextContent.Contains("Vardagsmat")).Click();
+        cut.Find("#recipe-rating-filter-btn").Click();
+        cut.Find("#recipe-rating-popover").GetAttribute("role").Should().Be("listbox");
+        cut.Find("#recipe-rating-option-min4").Click();
+        cut.WaitForAssertion(() => cut.FindAll("#recipe-rating-popover").Should().BeEmpty());
+        cut.Find("#recipe-filter-toggle-btn").Click();
+
+        var toggleText = cut.Find("#recipe-filter-toggle-btn").TextContent;
+        toggleText.Should().Contain("Vardagsmat");
+        toggleText.Should().Contain("Minst 4 stjärnor");
+        cut.Find(".recipe-results-count").TextContent.Trim().Should().Be("2 recept");
+
+        // Sort alphabetically via PHEW! sort popover (Swedish Å, Ä, Ö order: Ångkokt lax before Ärtsoppa)
+        cut.Find("#recipe-sort-btn").Click();
+        cut.Find("#recipe-sort-option-title").Click();
+        var titles = cut.FindAll(".recipe-card-title").Select(e => e.TextContent.Trim()).ToList();
+        titles.Should().Equal("Ångkokt lax", "Ärtsoppa");
+
+        // Active filter matching all recipes (search for "t" matching all 3) still displays count
+        cut.Find("#recipe-filter-toggle-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("#recipe-clear-filters-btn").Should().NotBeNull());
+        cut.Find("#recipe-clear-filters-btn").Click();
+        cut.Find("#recipe-search-input").Input("t");
+        cut.Find(".recipe-results-count").TextContent.Trim().Should().Be("3 recept");
+        cut.Find("#recipe-search-clear-btn").Click();
+        cut.FindAll(".recipe-results-count").Should().BeEmpty();
+
+        // Clear only category/rating filters preserves sort and favorites
+        cut.Find("#recipe-favorites-filter-btn").Click();
+        cut.FindAll("#recipe-filter-panel .day-category-option").Single(b => b.TextContent.Contains("Vardagsmat")).Click();
+        cut.Find("#recipe-clear-filters-btn").Click();
+        cut.Find("#recipe-favorites-filter-btn").GetAttribute("aria-pressed").Should().Be("true");
+        cut.Find(".recipe-results-count").TextContent.Trim().Should().Be("1 recept");
+    }
+
+    [Fact]
+    public void RecipeListPage_ContextualEmptyStates_SuppressZeroCounter_AndRunTargetedRecovery()
+    {
+        // State A: empty collection
+        _httpHandler.MapGet("/api/v1/recipes", () => new RecipeListResponseDto
+        {
+            Categories = [],
+            Recipes = []
+        });
+
+        var emptyCut = RenderComponent<RecipeListPage>();
+        emptyCut.WaitForAssertion(() =>
+        {
+            emptyCut.Find("#recipes-empty-collection").Should().NotBeNull();
+            emptyCut.Find("img.recipe-empty-illustration").GetAttribute("src").Should().Be("/images/illustrations/recipe-empty.svg");
+            emptyCut.Markup.Should().Contain("Vad ska vi laga?");
+            emptyCut.Markup.Should().NotContain("0 recept");
+            emptyCut.FindAll("#recipe-import-btn").Should().BeEmpty();
+            emptyCut.Find("#recipe-empty-import-btn").GetAttribute("href").Should().Be("/import");
+        });
+
+        // Seed 1 non-favorite recipe for States B, D, E, and then 1 favorite for State C
+        var cat = new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#e07a5f" };
+        var recipes = new List<RecipeListItemDto>
+        {
+            new()
+            {
+                Id = 1,
+                Title = "Korvstroganoffgratäng med ris – krämig vardagsklassiker i en form",
+                Servings = 4,
+                ServingsUnit = "portioner",
+                IsFavorite = false,
+                Categories = [cat],
+                RatingSummary = RecipeRatingSummary.Empty
+            }
+        };
+        _httpHandler.MapGet("/api/v1/recipes", () => new RecipeListResponseDto
+        {
+            Categories = [cat],
+            Recipes = recipes
+        });
+
+        var cut = RenderComponent<RecipeListPage>();
+        cut.WaitForAssertion(() => cut.FindAll(".recipe-card").Should().HaveCount(1));
+
+        // State B: Favorites active, no favorites exist
+        cut.Find("#recipe-favorites-filter-btn").Click();
+        cut.Find("#recipes-empty-filtered").TextContent.Should().Contain("Inga favoriter ännu");
+        cut.FindAll(".recipe-results-count").Should().BeEmpty();
+        cut.Find("#recipe-empty-recovery-btn").TextContent.Trim().Should().Be("Visa alla recept");
+        cut.Find("#recipe-empty-recovery-btn").Click();
+        cut.Find("#recipe-favorites-filter-btn").GetAttribute("aria-pressed").Should().Be("false");
+        cut.FindAll(".recipe-card").Should().HaveCount(1);
+
+        // State D: Search with no matches
+        cut.Find("#recipe-search-input").Input("kardemummabulle");
+        cut.Find("#recipes-empty-filtered").TextContent.Should().Contain("Inga matchande recept");
+        cut.FindAll(".recipe-results-count").Should().BeEmpty();
+        cut.Find("#recipe-empty-recovery-btn").TextContent.Trim().Should().Be("Rensa sökning");
+        cut.Find("#recipe-empty-recovery-btn").Click();
+        cut.FindAll(".recipe-card").Should().HaveCount(1);
+
+        // State E: Rating filter with no matches (single Rensa filter action, generalized wording)
+        cut.Find("#recipe-filter-toggle-btn").Click();
+        cut.Find("#recipe-rating-filter-btn").Click();
+        cut.Find("#recipe-rating-option-min5").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var emptyText = cut.Find("#recipes-empty-filtered").TextContent;
+            emptyText.Should().Contain("Inga recept i det här urvalet");
+            emptyText.Should().Contain("Prova att ändra dina filter.");
+            cut.FindAll("#recipe-clear-filters-btn").Should().BeEmpty();
+        });
+        cut.FindAll(".recipe-results-count").Should().BeEmpty();
+        cut.Find("#recipe-empty-recovery-btn").TextContent.Trim().Should().Be("Rensa filter");
+        cut.Find("#recipe-empty-recovery-btn").Click();
+        cut.FindAll(".recipe-card").Should().HaveCount(1);
+
+        // State C: Favorites exist, but search excludes them
+        _httpHandler.MapPost("/api/v1/recipes/1/favorite", _ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { isFavorite = true })
+            }));
+        cut.Find(".recipe-card-fav-btn").Click();
+        cut.WaitForAssertion(() => cut.Find(".recipe-card-fav-btn.is-fav").Should().NotBeNull());
+        cut.Find("#recipe-favorites-filter-btn").Click();
+        cut.Find("#recipe-search-input").Input("omöjlig");
+        cut.Find("#recipes-empty-filtered").TextContent.Should().Contain("Inga matchande favoriter");
+        cut.Find("#recipe-empty-recovery-btn").TextContent.Trim().Should().Be("Rensa sökning och filter");
+        cut.Find("#recipe-empty-recovery-btn").Click();
+        cut.Find("#recipe-favorites-filter-btn").GetAttribute("aria-pressed").Should().Be("true");
+        cut.FindAll(".recipe-card").Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void CategoriesPage_CreateEditDelete_InlineForms_AndEmptyState()
+    {
+        var categories = new List<CategorySummaryDto>
+        {
+            new() { Id = 1, Name = "Vardagsmat", ColorHex = "#e07a5f", RecipeCount = 6 }
+        };
+        _httpHandler.MapGet("/api/v1/categories", () => categories.ToList());
+        _httpHandler.MapPost("/api/v1/categories", async req =>
+        {
+            var body = await req.Content!.ReadFromJsonAsync<SaveCategoryRequest>();
+            var created = new CategorySummaryDto { Id = 2, Name = body!.Name, ColorHex = body.ColorHex, RecipeCount = 0 };
+            categories.Add(created);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(created) };
+        });
+        _httpHandler.MapPut("/api/v1/categories/1", async req =>
+        {
+            var body = await req.Content!.ReadFromJsonAsync<SaveCategoryRequest>();
+            categories[0].Name = body!.Name;
+            categories[0].ColorHex = body.ColorHex;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(categories[0]) };
+        });
+        _httpHandler.MapDelete("/api/v1/categories/2", _ =>
+        {
+            categories.RemoveAll(c => c.Id == 2);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") });
+        });
+
+        var cut = RenderComponent<CategoriesPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#categories-back-link").GetAttribute("href").Should().Be("/recipes");
+            cut.Find("h1").TextContent.Trim().Should().Be("Kategorier");
+            cut.Find(".category-header-summary").TextContent.Trim().Should().Be("1 kategori");
+            cut.FindAll("#category-create-panel").Should().BeEmpty();
+        });
+
+        // Open inline create form, verify all 11 preset swatches + rounded-square rainbow custom color swatch, and create
+        cut.Find("#category-new-btn").Click();
+        cut.Find("#category-create-panel").Should().NotBeNull();
+        cut.FindAll("#category-create-panel .category-color-swatch-btn").Should().HaveCount(11);
+        var customColorWrap = cut.Find("#category-create-panel .category-color-custom-wrap");
+        customColorWrap.ClassList.Should().NotContain("selected");
+        var customColorInput = cut.Find("#category-create-panel input[aria-label='Välj egen färg']");
+        customColorInput.Change("#123456");
+        cut.Find("#category-create-panel .category-color-custom-wrap").ClassList.Should().Contain("selected");
+        cut.Find("#category-create-panel .category-color-custom-swatch").GetAttribute("style").Should().Contain("#123456");
+        // Switching back to a preset restores rainbow gradient (clears inline background style)
+        cut.Find("#category-create-panel .category-color-swatch-btn").Click();
+        cut.Find("#category-create-panel .category-color-custom-wrap").ClassList.Should().NotContain("selected");
+        cut.Find("#category-create-panel .category-color-custom-swatch").GetAttribute("style").Should().BeNullOrEmpty();
+        // Re-select custom color before creating
+        cut.Find("#category-create-panel input[aria-label='Välj egen färg']").Change("#123456");
+        cut.Find("#category-create-name").Input("Snabblunch");
+        cut.Find("#category-create-submit-btn").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".category-header-summary").TextContent.Trim().Should().Be("2 kategorier");
+            cut.Markup.Should().Contain("Snabblunch");
+        });
+
+        // Edit via overflow menu
+        cut.Find("#category-menu-btn-1").Click();
+        cut.Find("#category-edit-menu-btn-1").Click();
+        cut.Find("#category-edit-name-1").Input("Husmanskost");
+        cut.Find("#category-edit-save-1").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Husmanskost");
+            cut.Markup.Should().Contain("6 recept");
+        });
+
+        // Delete via overflow menu + ConfirmDialog
+        cut.Find("#category-menu-btn-2").Click();
+        cut.Find("#category-delete-menu-btn-2").Click();
+        cut.Find(".confirm-dialog-confirm, button.btn-danger-custom").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".category-header-summary").TextContent.Trim().Should().Be("1 kategori");
+            cut.Find(".category-list-surface").TextContent.Should().NotContain("Snabblunch");
         });
     }
 
@@ -3267,9 +3601,13 @@ public class WasmProductionComponentTests : TestContext
     {
         private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _postRoutes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _putRoutes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _deleteRoutes = new(StringComparer.OrdinalIgnoreCase);
 
         public void MapGet(string pathPrefix, Func<object> factory) => _getRoutes[pathPrefix] = factory;
         public void MapPost(string pathPrefix, Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _postRoutes[pathPrefix] = handler;
+        public void MapPut(string pathPrefix, Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _putRoutes[pathPrefix] = handler;
+        public void MapDelete(string pathPrefix, Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _deleteRoutes[pathPrefix] = handler;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -3285,6 +3623,16 @@ public class WasmProductionComponentTests : TestContext
             if (request.Method == HttpMethod.Post && _postRoutes.TryGetValue(path, out var postHandler))
             {
                 return postHandler(request);
+            }
+
+            if (request.Method == HttpMethod.Put && _putRoutes.TryGetValue(path, out var putHandler))
+            {
+                return putHandler(request);
+            }
+
+            if (request.Method == HttpMethod.Delete && _deleteRoutes.TryGetValue(path, out var deleteHandler))
+            {
+                return deleteHandler(request);
             }
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

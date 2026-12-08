@@ -109,6 +109,31 @@ window.phew = {
         }
     },
 
+    moveListboxFocus: function (listboxId, key) {
+        try {
+            const listbox = listboxId ? document.getElementById(listboxId) : null;
+            if (!listbox) return;
+            const options = Array.from(listbox.querySelectorAll('[role="option"]:not([disabled])'));
+            if (options.length === 0) return;
+
+            const currentIndex = options.indexOf(document.activeElement);
+            let nextIndex = 0;
+            if (key === 'ArrowDown') {
+                nextIndex = currentIndex >= 0 ? (currentIndex + 1) % options.length : 0;
+            } else if (key === 'ArrowUp') {
+                nextIndex = currentIndex > 0 ? currentIndex - 1 : options.length - 1;
+            } else if (key === 'Home') {
+                nextIndex = 0;
+            } else if (key === 'End') {
+                nextIndex = options.length - 1;
+            }
+
+            options[nextIndex].focus();
+        } catch (err) {
+            console.debug('moveListboxFocus misslyckades:', err);
+        }
+    },
+
     scrollModalFieldIntoView: function (containerId, fieldId, errorId) {
         try {
             const container = containerId ? document.getElementById(containerId) : null;
