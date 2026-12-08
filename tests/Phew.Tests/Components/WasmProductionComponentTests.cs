@@ -2262,7 +2262,7 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public void TodoPage_RendersRestoredOriginalCssAndMarkupStructure()
+    public void TodoPage_OverviewAndDetail_RenderRedesignedMarkupAndNoCheckboxes()
     {
         JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
             .SetResult(new TodoWasmStateDto
@@ -2279,24 +2279,35 @@ public class WasmProductionComponentTests : TestContext
                         Items = new List<TodoItemDto>
                         {
                             new() { Id = 10, TodoListId = 1, Title = "Dammsuga", IsCompleted = false, SortOrder = 1 },
-                            new() { Id = -1, TodoListId = 1, Title = "Lokal uppgift", IsCompleted = false, SortOrder = 2, IsLocalOnly = true, LocalItemId = "loc_1" }
+                            new() { Id = -1, TodoListId = 1, Title = "Lokal uppgift", IsCompleted = false, SortOrder = 2, IsLocalOnly = true, IsOfflinePending = true, LocalItemId = "loc_1" }
                         }
                     }
                 }
             });
 
-        var cut = RenderComponent<TodoPage>();
-        cut.WaitForAssertion(() =>
+        // Overview (/todo)
+        var overviewCut = RenderComponent<TodoPage>();
+        overviewCut.WaitForAssertion(() =>
         {
-            cut.Find(".todo-list-tabs").Should().NotBeNull();
-            cut.Find(".todo-list-pill.is-selected").Should().NotBeNull();
-            cut.Find(".todo-list-pill-bar").Should().NotBeNull();
-            cut.Find(".todo-active-list-card").Should().NotBeNull();
-            cut.Find(".todo-quick-add-form").Should().NotBeNull();
-            cut.FindAll(".todo-task-row").Should().HaveCount(2);
-            cut.FindAll(".todo-check-btn").Should().HaveCount(2);
-            cut.Find(".todo-task-menu-btn").Should().NotBeNull();
-            cut.Find(".shopping-local-badge").TextContent.Trim().Should().Be("Lokal");
+            overviewCut.Find(".todo-overview-list").Should().NotBeNull();
+            overviewCut.Find(".todo-overview-list-row").Should().NotBeNull();
+            overviewCut.Find(".todo-list-drag-handle").Should().NotBeNull();
+            overviewCut.Find(".todo-overview-progress-track").Should().NotBeNull();
+            overviewCut.Find("#todo-archive-entry-btn").Should().NotBeNull();
+        });
+
+        // Detail (/todo/1)
+        var detailCut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 1));
+        detailCut.WaitForAssertion(() =>
+        {
+            detailCut.Find("#todo-back-to-overview-btn").Should().NotBeNull();
+            detailCut.Find(".todo-quick-add-area").Should().NotBeNull();
+            detailCut.FindAll(".todo-task-row").Should().HaveCount(2);
+            detailCut.FindAll(".todo-check-btn").Should().BeEmpty("visible checkboxes must not be rendered");
+            detailCut.FindAll(".todo-row-check-target[role='checkbox']").Should().HaveCount(2);
+            detailCut.Find(".todo-task-drag-handle").Should().NotBeNull();
+            detailCut.Find(".todo-task-menu-btn").Should().NotBeNull();
+            detailCut.Find(".shopping-local-badge").TextContent.Trim().Should().Be("Lokal");
         });
     }
 
@@ -2858,9 +2869,9 @@ public class WasmProductionComponentTests : TestContext
         JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
             .SetResult(initialState);
 
-        var cut = RenderComponent<TodoPage>();
-        // Only the mutable local item should render a row menu button offline
-        var menuButtons = cut.FindAll(".todo-task-menu-btn");
+        var cut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 1));
+        // Only the mutable local item should have an enabled row menu button offline
+        var menuButtons = cut.FindAll(".todo-task-menu-btn:not([disabled])");
         menuButtons.Count.Should().Be(1);
 
         menuButtons.ElementAt(0).Click();
@@ -2868,6 +2879,155 @@ public class WasmProductionComponentTests : TestContext
         cut.FindAll(".todo-move-down-btn").Should().BeEmpty();
         cut.FindAll(".todo-edit-task-btn").Count.Should().Be(1);
         cut.FindAll(".todo-delete-task-btn").Count.Should().Be(1);
+    }
+
+    [Fact]
+    public void TodoPage_EmptyAndCompletedStates_RenderSuppliedSvgIllustrations()
+    {
+        // State A: No active lists
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto { HasSnapshot = true, Lists = new() });
+        var noListsCut = RenderComponent<TodoPage>();
+        noListsCut.WaitForAssertion(() =>
+        {
+            var img = noListsCut.Find("img.shopping-empty-illustration");
+            img.GetAttribute("src").Should().Be("/images/illustrations/todo-no-lists.svg");
+            noListsCut.Markup.Should().Contain("Vad vill ni få gjort?");
+        });
+
+        // State B: Empty selected list
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                Lists = new() { new TodoListDto { Id = 1, Name = "Tom", Items = new() } }
+            });
+        var emptyListCut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 1));
+        emptyListCut.WaitForAssertion(() =>
+        {
+            var img = emptyListCut.Find("img.shopping-empty-illustration");
+            img.GetAttribute("src").Should().Be("/images/illustrations/todo-empty-list.svg");
+            emptyListCut.Markup.Should().Contain("Vad ska göras?");
+            emptyListCut.FindAll(".todo-detail-progress-track").Should().BeEmpty("empty list must not show progress bar");
+        });
+
+        // State C: All tasks completed
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                Lists = new()
+                {
+                    new TodoListDto
+                    {
+                        Id = 2,
+                        Name = "Klar",
+                        Items = new()
+                        {
+                            new TodoItemDto { Id = 1, TodoListId = 2, Title = "Fixat", IsCompleted = true, SortOrder = 1 }
+                        }
+                    }
+                }
+            });
+        var completedCut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 2));
+        completedCut.WaitForAssertion(() =>
+        {
+            var img = completedCut.Find("img.shopping-empty-illustration");
+            img.GetAttribute("src").Should().Be("/images/illustrations/todo-completed.svg");
+            completedCut.Markup.Should().Contain("Allt är klart!");
+            completedCut.Find(".todo-completed-section").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
+    public void TodoPage_OnlinePendingTask_HidesLocalBadge_AndCreateFormHidesDuplicateCancel()
+    {
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                Lists = new()
+                {
+                    new TodoListDto
+                    {
+                        Id = 1,
+                        Name = "Hemma",
+                        Items = new()
+                        {
+                            new TodoItemDto { Id = -1, TodoListId = 1, Title = "Online-optimistisk", IsLocalOnly = true, IsOfflinePending = false, LocalItemId = "loc_1", CanMutateLocally = true }
+                        }
+                    },
+                    new TodoListDto { Id = 2, Name = "Arkiverad", IsArchived = true }
+                }
+            });
+
+        // Overview: archived count and single Avbryt in create form
+        var overviewCut = RenderComponent<TodoPage>();
+        overviewCut.WaitForAssertion(() =>
+        {
+            overviewCut.Find("#todo-archive-entry-btn").TextContent.Should().Contain("Arkiverade listor (1)");
+        });
+
+        overviewCut.Find("#todo-new-list-toggle-btn").Click();
+        overviewCut.WaitForAssertion(() =>
+        {
+            overviewCut.FindAll("#todo-new-list-toggle-btn").Should().BeEmpty("header cancel button must be hidden when create form is open");
+            overviewCut.FindAll(".todo-create-list-panel button").Count(b => b.TextContent.Trim() == "Avbryt").Should().Be(1);
+        });
+
+        // Detail: online optimistic item must NOT show Lokal badge
+        var detailCut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 1));
+        detailCut.WaitForAssertion(() =>
+        {
+            detailCut.FindAll(".todo-task-row").Should().HaveCount(1);
+            detailCut.FindAll(".shopping-local-badge").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public void TodoPage_ArchiveLocationChanged_UpdatesViewImmediately_AndEmptyArchiveShowsReadOnlyState()
+    {
+        JSInterop.Setup<TodoWasmStateDto>("phewTodoWasm.init", _ => true)
+            .SetResult(new TodoWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                Lists = new()
+                {
+                    new TodoListDto { Id = 1, Name = "Aktiv" },
+                    new TodoListDto { Id = 2, Name = "Tom Arkiverad", IsArchived = true, Items = new() }
+                }
+            });
+
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        var cut = RenderComponent<TodoPage>();
+        cut.WaitForAssertion(() => cut.Find("#todo-archive-entry-btn").Should().NotBeNull());
+
+        // Single-tap navigation to /todo/archived updates TodoPage via LocationChanged
+        cut.Find("#todo-archive-entry-btn").Click();
+        nav.Uri.Should().EndWith("/todo/archived");
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("h1").TextContent.Trim().Should().Be("Arkiverade listor");
+            cut.Find("#todo-back-to-overview-btn").Should().NotBeNull();
+        });
+
+        // Single-tap back to /todo
+        cut.Find("#todo-back-to-overview-btn").Click();
+        nav.Uri.Should().EndWith("/todo");
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Trim().Should().Be("Att göra"));
+
+        // Empty archived list detail shows read-only empty state (TODO-UX-6.4)
+        var archivedDetailCut = RenderComponent<TodoPage>(p => p.Add(x => x.ListId, 2));
+        archivedDetailCut.WaitForAssertion(() =>
+        {
+            archivedDetailCut.Find(".todo-archived-empty-state").TextContent.Should().Contain("Inga uppgifter");
+            archivedDetailCut.Find(".todo-archived-empty-state").TextContent.Should().Contain("Den här arkiverade listan innehåller inga uppgifter.");
+            archivedDetailCut.Markup.Should().NotContain("Vad ska göras?");
+        });
     }
 
     [Fact]

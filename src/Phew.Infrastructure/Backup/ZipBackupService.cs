@@ -276,6 +276,7 @@ public class ZipBackupService : IBackupService
                         IsCompleted = i.IsCompleted,
                         CompletedAt = i.CompletedAt,
                         SortOrder = i.SortOrder,
+                        AssignedFamilyMemberId = i.AssignedFamilyMemberId,
                         CreatedAt = i.CreatedAt,
                         UpdatedAt = i.UpdatedAt
                     }).ToList()
@@ -1037,12 +1038,20 @@ public class ZipBackupService : IBackupService
                                     $"Ogiltig uppgift \"{trimmedTitle}\" i att göra-listan \"{trimmedListName}\": anteckningen överskrider {TodoItem.MaxNotesLength} tecken.");
                             }
 
+                            int? resolvedAssignedMemberId = null;
+                            if (itemDto.AssignedFamilyMemberId.HasValue &&
+                                restoredMembersByOldId.TryGetValue(itemDto.AssignedFamilyMemberId.Value, out var mappedAssignedMember))
+                            {
+                                resolvedAssignedMemberId = mappedAssignedMember.Id;
+                            }
+
                             var restoredItem = new TodoItem
                             {
                                 Title = trimmedTitle,
                                 Notes = trimmedNotes,
                                 IsCompleted = itemDto.IsCompleted,
                                 CompletedAt = itemDto.IsCompleted ? itemDto.CompletedAt : null,
+                                AssignedFamilyMemberId = resolvedAssignedMemberId,
                                 CreatedAt = itemDto.CreatedAt,
                                 UpdatedAt = itemDto.UpdatedAt
                             };
@@ -1438,6 +1447,7 @@ public class ZipBackupService : IBackupService
         public bool IsCompleted { get; set; }
         public DateTimeOffset? CompletedAt { get; set; }
         public int SortOrder { get; set; }
+        public int? AssignedFamilyMemberId { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset UpdatedAt { get; set; }
     }
@@ -1449,6 +1459,7 @@ public class ZipBackupService : IBackupService
         public string? ColorKey { get; set; }
         public bool IsActive { get; set; } = true;
         public int SortOrder { get; set; }
+        public int? AssignedFamilyMemberId { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset UpdatedAt { get; set; }
     }

@@ -250,6 +250,7 @@ public static class TodoApiEndpoints
                         IsCompleted = snapshot.IsCompleted,
                         CompletedAt = snapshot.CompletedAt,
                         SortOrder = snapshot.SortOrder,
+                        AssignedFamilyMemberId = snapshot.AssignedFamilyMemberId,
                         CreatedAt = snapshot.CreatedAt,
                         UpdatedAt = snapshot.UpdatedAt,
                         RestoreGeneration = snapshot.RestoreGeneration,
@@ -279,7 +280,8 @@ public static class TodoApiEndpoints
                 dto.CreatedAt,
                 dto.UpdatedAt,
                 dto.RestoreGeneration,
-                dto.ListArchiveEpoch);
+                dto.ListArchiveEpoch,
+                dto.AssignedFamilyMemberId);
 
             var restored = await todoService.RestoreDeletedItemAsync(snapshot, ct);
             return Results.Ok(new { restored = restored != null, item = restored != null ? MapItem(restored) : null });
@@ -304,6 +306,254 @@ public static class TodoApiEndpoints
             {
                 return await MapTodoExceptionAsync(ex, null, todoService, ct);
             }
+        }).RequireSameOrigin();
+
+        group.MapPost("/items/{id:int}/assign", async (
+            int id,
+            AssignTodoItemRequest request,
+            TodoService todoService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await todoService.AssignItemAsync(
+                    id,
+                    request.AssignedFamilyMemberId,
+                    request.ExpectedRestoreGeneration,
+                    ct);
+                return Results.Ok(MapItem(updated));
+            }
+            catch (Exception ex)
+            {
+                return await MapTodoExceptionAsync(ex, null, todoService, ct);
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/lists/{id:int}/reset-tasks", async (
+            int id,
+            TodoRestoreGenRequest? request,
+            TodoService todoService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var resetCount = await todoService.ResetListTasksAsync(id, request?.ExpectedRestoreGeneration, ct);
+                return Results.Ok(new { resetCount });
+            }
+            catch (Exception ex)
+            {
+                return await MapTodoExceptionAsync(ex, null, todoService, ct);
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/lists/{id:int}/duplicate", async (
+            int id,
+            DuplicateTodoListRequest request,
+            TodoService todoService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var duplicated = await todoService.DuplicateListAsync(
+                    id,
+                    request.Name,
+                    request.ExpectedRestoreGeneration,
+                    request.ClientOperationId,
+                    ct);
+                return Results.Ok(MapList(duplicated));
+            }
+            catch (Exception ex)
+            {
+                return await MapTodoExceptionAsync(ex, request.Name, todoService, ct);
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/sync/operations", async (
+            HttpContext httpContext,
+            TodoSyncBatchRequest request,
+            TodoService todoService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var ops = request.Operations ?? [];
+            if (ops.Count > TodoSyncBatchRequest.MaxOperationsPerBatch)
+            {
+                return Results.BadRequest(new TodoApiErrorResponse
+                {
+                    Code = "batch_too_large",
+                    Message = $"Högst {TodoSyncBatchRequest.MaxOperationsPerBatch} operationer per synkbatch."
+                });
+            }
+
+            var localToServerId = new Dictionary<string, int>(StringComparer.Ordinal);
+            var results = new List<TodoSyncOperationResultDto>(ops.Count);
+
+            foreach (var op in ops)
+            {
+                try
+                {
+                    if (string.Equals(op.Type, "add_item", StringComparison.Ordinal))
+                    {
+                        var created = await todoService.AddItemAsync(
+                            op.TodoListId,
+                            op.Title ?? string.Empty,
+                            op.Notes,
+                            op.ExpectedRestoreGeneration,
+                            ct,
+                            op.OpId);
+                        if (!string.IsNullOrWhiteSpace(op.LocalItemId))
+                        {
+                            localToServerId[op.LocalItemId] = created.Id;
+                        }
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "applied",
+                            StatusCode = 200,
+                            LocalItemId = op.LocalItemId,
+                            ServerItemId = created.Id
+                        });
+                    }
+                    else if (string.Equals(op.Type, "update_item", StringComparison.Ordinal))
+                    {
+                        var targetId = !string.IsNullOrWhiteSpace(op.LocalItemId) && localToServerId.TryGetValue(op.LocalItemId, out var mapped)
+                            ? mapped
+                            : op.ItemId;
+                        if (!targetId.HasValue)
+                        {
+                            results.Add(new TodoSyncOperationResultDto
+                            {
+                                OpId = op.OpId,
+                                Status = "rejected",
+                                StatusCode = 409,
+                                Message = "En offline-redigering kunde inte synkroniseras eftersom den skapade uppgiften avvisades."
+                            });
+                            continue;
+                        }
+
+                        await todoService.UpdateItemAsync(targetId.Value, op.Title ?? string.Empty, op.Notes, ct);
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "applied",
+                            StatusCode = 200,
+                            LocalItemId = op.LocalItemId,
+                            ServerItemId = targetId.Value
+                        });
+                    }
+                    else if (string.Equals(op.Type, "set_completed", StringComparison.Ordinal))
+                    {
+                        var targetId = !string.IsNullOrWhiteSpace(op.LocalItemId) && localToServerId.TryGetValue(op.LocalItemId, out var mapped)
+                            ? mapped
+                            : op.ItemId;
+                        if (!targetId.HasValue)
+                        {
+                            results.Add(new TodoSyncOperationResultDto
+                            {
+                                OpId = op.OpId,
+                                Status = "rejected",
+                                StatusCode = 409,
+                                Message = "En offline-avbockning kunde inte synkroniseras eftersom den skapade uppgiften avvisades."
+                            });
+                            continue;
+                        }
+
+                        await todoService.SetItemCompletedAsync(targetId.Value, op.IsCompleted ?? false, op.ExpectedRestoreGeneration, ct);
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "applied",
+                            StatusCode = 200,
+                            LocalItemId = op.LocalItemId,
+                            ServerItemId = targetId.Value
+                        });
+                    }
+                    else if (string.Equals(op.Type, "delete_item", StringComparison.Ordinal))
+                    {
+                        var targetId = !string.IsNullOrWhiteSpace(op.LocalItemId) && localToServerId.TryGetValue(op.LocalItemId, out var mapped)
+                            ? mapped
+                            : op.ItemId;
+                        if (targetId.HasValue)
+                        {
+                            await todoService.DeleteItemWithSnapshotAsync(targetId.Value, op.ExpectedRestoreGeneration, ct);
+                        }
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "applied",
+                            StatusCode = 200,
+                            LocalItemId = op.LocalItemId,
+                            ServerItemId = targetId
+                        });
+                    }
+                    else
+                    {
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "rejected",
+                            StatusCode = 400,
+                            Message = $"Okänd operationstyp: {op.Type}"
+                        });
+                    }
+                }
+                catch (ArgumentException argEx)
+                {
+                    results.Add(new TodoSyncOperationResultDto
+                    {
+                        OpId = op.OpId,
+                        Status = "rejected",
+                        StatusCode = 400,
+                        Message = argEx.Message
+                    });
+                }
+                catch (KeyNotFoundException notFoundEx)
+                {
+                    if (string.Equals(op.Type, "update_item", StringComparison.Ordinal) ||
+                        string.Equals(op.Type, "delete_item", StringComparison.Ordinal))
+                    {
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "applied",
+                            StatusCode = 404,
+                            LocalItemId = op.LocalItemId
+                        });
+                    }
+                    else
+                    {
+                        results.Add(new TodoSyncOperationResultDto
+                        {
+                            OpId = op.OpId,
+                            Status = "rejected",
+                            StatusCode = 404,
+                            Message = notFoundEx.Message
+                        });
+                    }
+                }
+                catch (InvalidOperationException invEx)
+                {
+                    results.Add(new TodoSyncOperationResultDto
+                    {
+                        OpId = op.OpId,
+                        Status = "rejected",
+                        StatusCode = 409,
+                        Message = invEx.Message
+                    });
+                }
+            }
+
+            var lists = await todoService.GetAllListsAsync(includeArchived: true, ct);
+            return Results.Ok(new TodoSyncBatchResponse
+            {
+                Results = results,
+                Snapshot = new TodoSnapshotDto
+                {
+                    Version = todoService.CurrentVersion,
+                    RestoreGeneration = todoService.CurrentRestoreGeneration,
+                    Lists = lists.Select(MapList).ToList()
+                }
+            });
         }).RequireSameOrigin();
     }
 
@@ -333,6 +583,7 @@ public static class TodoApiEndpoints
         IsCompleted = item.IsCompleted,
         CompletedAt = item.CompletedAt,
         SortOrder = item.SortOrder,
+        AssignedFamilyMemberId = item.AssignedFamilyMemberId,
         CreatedAt = item.CreatedAt,
         UpdatedAt = item.UpdatedAt
     };

@@ -860,6 +860,9 @@ namespace Phew.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("AssignedFamilyMemberId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long?>("CompletedAt")
                         .HasColumnType("INTEGER");
 
@@ -892,6 +895,9 @@ namespace Phew.Infrastructure.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssignedFamilyMemberId")
+                        .HasDatabaseName("IX_TodoItems_AssignedFamilyMemberId");
 
                     b.HasIndex("TodoListId", "SortOrder")
                         .HasDatabaseName("IX_TodoItems_TodoListId_SortOrder");
@@ -1241,11 +1247,18 @@ namespace Phew.Infrastructure.Migrations
 
             modelBuilder.Entity("Phew.Core.Models.TodoItem", b =>
                 {
+                    b.HasOne("Phew.Core.Models.FamilyMember", "AssignedFamilyMember")
+                        .WithMany()
+                        .HasForeignKey("AssignedFamilyMemberId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Phew.Core.Models.TodoList", "TodoList")
                         .WithMany("Items")
                         .HasForeignKey("TodoListId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("AssignedFamilyMember");
 
                     b.Navigation("TodoList");
                 });

@@ -1995,6 +1995,324 @@ window.phew = {
         }
     },
 
+    registerTodoTouchDrag: function (dotNetRef) {
+        try {
+            this.unregisterTodoTouchDrag();
+            this._initTodoTouchDrag(dotNetRef);
+        } catch (err) {
+            console.debug('registerTodoTouchDrag misslyckades:', err);
+        }
+    },
+
+    unregisterTodoTouchDrag: function () {
+        try {
+            if (this._todoTouchStart) {
+                document.removeEventListener('touchstart', this._todoTouchStart);
+                this._todoTouchStart = null;
+            }
+            if (this._todoTouchMove) {
+                document.removeEventListener('touchmove', this._todoTouchMove);
+                this._todoTouchMove = null;
+            }
+            if (this._todoTouchEnd) {
+                document.removeEventListener('touchend', this._todoTouchEnd);
+                this._todoTouchEnd = null;
+            }
+            if (this._todoTouchCancel) {
+                document.removeEventListener('touchcancel', this._todoTouchCancel);
+                this._todoTouchCancel = null;
+            }
+            if (this._todoClickCapture) {
+                document.removeEventListener('click', this._todoClickCapture, true);
+                this._todoClickCapture = null;
+            }
+            if (this._todoDragStartCapture) {
+                document.removeEventListener('dragstart', this._todoDragStartCapture, true);
+                this._todoDragStartCapture = null;
+            }
+            if (this._todoContextMenuCapture) {
+                document.removeEventListener('contextmenu', this._todoContextMenuCapture, true);
+                this._todoContextMenuCapture = null;
+            }
+            if (this._todoMouseDownCapture) {
+                window.removeEventListener('mousedown', this._todoMouseDownCapture, true);
+                this._todoMouseDownCapture = null;
+            }
+            document.querySelectorAll('.todo-overview-list-row, .todo-task-row').forEach((row) => {
+                row.classList.remove('is-dragging', 'drag-over', 'drag-over-above', 'drag-over-below');
+            });
+            document.body.classList.remove('shopping-touch-reordering');
+        } catch (err) {
+            console.debug('unregisterTodoTouchDrag misslyckades:', err);
+        }
+    },
+
+    _initTodoTouchDrag: function (dotNetRef) {
+        const LONG_PRESS_MS = 350;
+        const MOVE_THRESHOLD_PX = 9;
+
+        let touchState = {
+            mode: 'idle',
+            kind: null, // 'list' | 'item'
+            timer: null,
+            touchId: null,
+            startX: 0,
+            startY: 0,
+            sourceRow: null,
+            sourceId: 0,
+            targetId: null,
+            handleElement: null
+        };
+
+        let isTouchActive = false;
+        let suppressClickTarget = null;
+        let suppressClickTimer = null;
+
+        const clearPreviewClasses = () => {
+            document.querySelectorAll('.todo-overview-list-row, .todo-task-row').forEach((row) => {
+                row.classList.remove('is-dragging', 'drag-over', 'drag-over-above', 'drag-over-below');
+            });
+            document.body.classList.remove('shopping-touch-reordering');
+        };
+
+        const suppressNextClick = (element) => {
+            if (suppressClickTimer) {
+                clearTimeout(suppressClickTimer);
+            }
+            suppressClickTarget = element;
+            suppressClickTimer = setTimeout(() => {
+                suppressClickTarget = null;
+                suppressClickTimer = null;
+            }, 400);
+        };
+
+        const cleanupTouchGesture = (notifyBlazorCancel) => {
+            const wasDragging = touchState.mode === 'dragging';
+            const wasKind = touchState.kind;
+            if (touchState.timer) {
+                clearTimeout(touchState.timer);
+            }
+            if (touchState.handleElement) {
+                touchState.handleElement.draggable = !touchState.handleElement.disabled;
+            }
+            clearPreviewClasses();
+            touchState = { mode: 'idle', kind: null, timer: null, touchId: null, startX: 0, startY: 0, sourceRow: null, sourceId: 0, targetId: null, handleElement: null };
+            isTouchActive = false;
+            if (wasDragging && notifyBlazorCancel) {
+                try {
+                    const method = wasKind === 'list' ? 'OnTodoListTouchDragCancelAsync' : 'OnTodoItemTouchDragCancelAsync';
+                    dotNetRef.invokeMethodAsync(method);
+                } catch (_) {}
+            }
+        };
+
+        const onTouchStart = (e) => {
+            if (e.touches.length !== 1) {
+                if (touchState.mode !== 'idle') {
+                    cleanupTouchGesture(true);
+                }
+                return;
+            }
+            const touch = e.touches[0];
+            const target = touch.target;
+            const listHandle = target && target.closest ? target.closest('.todo-list-drag-handle') : null;
+            const taskHandle = !listHandle && target && target.closest ? target.closest('.todo-task-drag-handle') : null;
+            const handle = listHandle || taskHandle;
+            if (!handle || handle.disabled) return;
+
+            const kind = listHandle ? 'list' : 'item';
+            const row = kind === 'list'
+                ? handle.closest('.todo-overview-list-row[data-todo-list-id]')
+                : handle.closest('.todo-unchecked-list .todo-task-row[data-todo-item-id]');
+            if (!row || row.classList.contains('is-editing')) return;
+
+            const idAttr = kind === 'list' ? 'data-todo-list-id' : 'data-todo-item-id';
+            const sourceId = parseInt(row.getAttribute(idAttr), 10);
+            if (!sourceId || sourceId < 0) return;
+
+            handle.draggable = false;
+            isTouchActive = true;
+            if (touchState.timer) clearTimeout(touchState.timer);
+            clearPreviewClasses();
+
+            touchState = {
+                mode: 'pendingLongPress',
+                kind,
+                timer: null,
+                touchId: touch.identifier,
+                startX: touch.clientX,
+                startY: touch.clientY,
+                sourceRow: row,
+                sourceId,
+                targetId: null,
+                handleElement: handle
+            };
+
+            touchState.timer = setTimeout(() => {
+                if (touchState.mode !== 'pendingLongPress') return;
+                touchState.mode = 'dragging';
+                touchState.timer = null;
+                document.body.classList.add('shopping-touch-reordering');
+                touchState.sourceRow.classList.add('is-dragging');
+                if (navigator.vibrate) {
+                    try { navigator.vibrate(25); } catch (_) {}
+                }
+                try {
+                    const method = touchState.kind === 'list' ? 'OnTodoListTouchDragStartAsync' : 'OnTodoItemTouchDragStartAsync';
+                    dotNetRef.invokeMethodAsync(method, touchState.sourceId);
+                } catch (_) {}
+            }, LONG_PRESS_MS);
+        };
+
+        const onTouchMove = (e) => {
+            if (touchState.mode === 'idle' || touchState.mode === 'cancelled') return;
+            const touch = Array.from(e.touches).find((t) => t.identifier === touchState.touchId);
+            if (!touch) return;
+
+            if (touchState.mode === 'pendingLongPress') {
+                const dx = Math.abs(touch.clientX - touchState.startX);
+                const dy = Math.abs(touch.clientY - touchState.startY);
+                if (dx > MOVE_THRESHOLD_PX || dy > MOVE_THRESHOLD_PX) {
+                    cleanupTouchGesture(false);
+                }
+                return;
+            }
+
+            if (touchState.mode === 'dragging') {
+                e.preventDefault();
+                const edgeZone = 75;
+                if (touch.clientY < edgeZone) {
+                    window.scrollBy(0, -10);
+                } else if (touch.clientY > window.innerHeight - edgeZone) {
+                    window.scrollBy(0, 10);
+                }
+
+                const elUnder = document.elementFromPoint(touch.clientX, touch.clientY);
+                const rowSelector = touchState.kind === 'list'
+                    ? '.todo-overview-list-row[data-todo-list-id]'
+                    : '.todo-unchecked-list .todo-task-row[data-todo-item-id]';
+                const idAttr = touchState.kind === 'list' ? 'data-todo-list-id' : 'data-todo-item-id';
+                const overRow = elUnder && elUnder.closest ? elUnder.closest(rowSelector) : null;
+
+                document.querySelectorAll(rowSelector).forEach((r) => {
+                    r.classList.remove('drag-over', 'drag-over-above', 'drag-over-below');
+                });
+
+                if (overRow) {
+                    const targetId = parseInt(overRow.getAttribute(idAttr), 10);
+                    if (targetId > 0 && targetId !== touchState.sourceId) {
+                        touchState.targetId = targetId;
+                        overRow.classList.add('drag-over');
+                        const allRows = Array.from(document.querySelectorAll(rowSelector));
+                        const sourceIdx = allRows.indexOf(touchState.sourceRow);
+                        const targetIdx = allRows.indexOf(overRow);
+                        if (sourceIdx >= 0 && targetIdx >= 0) {
+                            overRow.classList.add(sourceIdx > targetIdx ? 'drag-over-above' : 'drag-over-below');
+                        }
+                    } else {
+                        touchState.targetId = null;
+                    }
+                } else {
+                    touchState.targetId = null;
+                }
+            }
+        };
+
+        const onTouchEnd = (e) => {
+            if (touchState.mode === 'idle') return;
+            const changedTouch = Array.from(e.changedTouches).find((t) => t.identifier === touchState.touchId);
+            if (!changedTouch) return;
+
+            const state = { ...touchState };
+            if (state.timer) clearTimeout(state.timer);
+            if (state.handleElement) {
+                state.handleElement.draggable = !state.handleElement.disabled;
+            }
+            clearPreviewClasses();
+            touchState = { mode: 'idle', kind: null, timer: null, touchId: null, startX: 0, startY: 0, sourceRow: null, sourceId: 0, targetId: null, handleElement: null };
+            isTouchActive = false;
+
+            if (state.mode === 'dragging') {
+                suppressNextClick(state.handleElement);
+                e.preventDefault();
+                try {
+                    if (state.targetId && state.targetId !== state.sourceId) {
+                        const method = state.kind === 'list' ? 'OnTodoListTouchDropAsync' : 'OnTodoItemTouchDropAsync';
+                        dotNetRef.invokeMethodAsync(method, state.sourceId, state.targetId);
+                    } else {
+                        const method = state.kind === 'list' ? 'OnTodoListTouchDragCancelAsync' : 'OnTodoItemTouchDragCancelAsync';
+                        dotNetRef.invokeMethodAsync(method);
+                    }
+                } catch (_) {}
+            }
+        };
+
+        const onTouchCancel = () => {
+            if (touchState.mode !== 'idle') {
+                cleanupTouchGesture(true);
+            }
+        };
+
+        const onClickCapture = (e) => {
+            if (suppressClickTarget) {
+                const target = e.target;
+                if (target === suppressClickTarget ||
+                    (target && target.closest && target.closest('.todo-list-drag-handle, .todo-task-drag-handle') === suppressClickTarget)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    suppressClickTarget = null;
+                    return false;
+                }
+            }
+        };
+
+        const onDragStartCapture = (e) => {
+            const handle = e.target && e.target.closest ? e.target.closest('.todo-list-drag-handle, .todo-task-drag-handle') : null;
+            if (!handle) return;
+            if (isTouchActive || touchState.mode === 'dragging' || touchState.mode === 'pendingLongPress') {
+                e.preventDefault();
+                e.stopPropagation();
+                return false;
+            }
+            const row = handle.closest('.todo-overview-list-row, .todo-task-row');
+            if (row && e.dataTransfer && e.dataTransfer.setDragImage) {
+                const rect = row.getBoundingClientRect();
+                const offsetX = Math.max(0, Math.min(rect.width, (e.clientX || rect.left + 20) - rect.left));
+                const offsetY = Math.max(0, Math.min(rect.height, (e.clientY || rect.top + rect.height / 2) - rect.top));
+                e.dataTransfer.setDragImage(row, offsetX, offsetY);
+            }
+        };
+
+        const onContextMenuCapture = (e) => {
+            if (touchState.mode === 'dragging' || touchState.mode === 'pendingLongPress') {
+                e.preventDefault();
+                return false;
+            }
+        };
+
+        const onMouseDownCapture = () => {
+            isTouchActive = false;
+        };
+
+        this._todoTouchStart = onTouchStart;
+        this._todoTouchMove = onTouchMove;
+        this._todoTouchEnd = onTouchEnd;
+        this._todoTouchCancel = onTouchCancel;
+        this._todoClickCapture = onClickCapture;
+        this._todoDragStartCapture = onDragStartCapture;
+        this._todoContextMenuCapture = onContextMenuCapture;
+        this._todoMouseDownCapture = onMouseDownCapture;
+
+        document.addEventListener('touchstart', this._todoTouchStart, { passive: true });
+        document.addEventListener('touchmove', this._todoTouchMove, { passive: false });
+        document.addEventListener('touchend', this._todoTouchEnd, { passive: false });
+        document.addEventListener('touchcancel', this._todoTouchCancel, { passive: true });
+        document.addEventListener('click', this._todoClickCapture, true);
+        document.addEventListener('dragstart', this._todoDragStartCapture, true);
+        document.addEventListener('contextmenu', this._todoContextMenuCapture, true);
+        window.addEventListener('mousedown', this._todoMouseDownCapture, true);
+    },
+
     getCalendarMemberFilter: function () {
         try {
             if (window.localStorage) {

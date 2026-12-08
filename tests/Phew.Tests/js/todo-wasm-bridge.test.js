@@ -373,10 +373,11 @@ test('OFFLINE-FINAL-1B: unsent local todo supports edit, delete with cascade, un
     });
     const legacyState = await bridge.getState();
     const legacyItem = legacyState.lists[0].items.find((i) => i.localItemId === 'legacy_loc');
-    assert.equal(legacyItem.canMutateLocally, false);
+    assert.equal(legacyItem.canMutateLocally, true);
     const legacyEdit = await bridge.updateLocalItem('legacy_loc', 'Ändrad');
-    assert.equal(legacyEdit.success, false);
-    assert.equal(legacyEdit.reason, 'already_submitted');
+    assert.equal(legacyEdit.success, true);
+    assert.equal(memDb._pendingOps.get('legacy_op').title, 'Legacy todo', 'submitted legacy op must remain immutable');
+    assert.ok(Array.from(memDb._pendingOps.values()).some((o) => o.type === 'update_item' && o.localItemId === 'legacy_loc' && o.title === 'Ändrad'));
 });
 
 test('OFFLINE-FINAL-1B: Todo persists localItemId->serverItemId in ITEM_MAPPINGS across transient failure and handles BroadcastChannel', async () => {
@@ -460,6 +461,212 @@ test('OFFLINE-FINAL-1B: Todo persists localItemId->serverItemId in ITEM_MAPPINGS
     await new Promise((r) => setTimeout(r, 10));
     assert.ok(dotNetNotified > beforeBroadcast, 'BroadcastChannel state_updated must notify Blazor');
     bridge2.dispose();
+});
+
+test('TODO-OFFLINE-1: Android lie-fi (navigator.onLine=true, serverReachable=false) preserves everSubmitted=false and local edit/delete', async () => {
+    global.navigator = { onLine: true };
+    const memDb = createMemoryDb();
+    memDb._snapshots.set('todo', {
+        module: 'todo',
+        version: 1,
+        restoreGeneration: 1,
+        lists: [{ id: 1, name: 'Hemma', items: [] }]
+    });
+
+    let fetchCalls = 0;
+    const bridge = bridgeModule.createTodoWasmBridge({
+        db: memDb,
+        broadcastChannel: null,
+        fetch: async () => {
+            fetchCalls++;
+            throw new TypeError('Failed to fetch');
+        }
+    });
+
+    await bridge.init({ invokeMethodAsync: async () => {} });
+    const afterInit = await bridge.syncNow(true);
+    assert.equal(afterInit.serverReachable, false, 'failed initial sync must mark serverReachable=false');
+
+    const callsBeforeEnqueue = fetchCalls;
+    const afterAdd = await bridge.enqueueAddItem(1, 'Mjölk', null, 1);
+    assert.equal(fetchCalls, callsBeforeEnqueue, 'must not call fetch during lie-fi when serverReachable=false');
+    const localItem = afterAdd.lists[0].items.find((i) => i.isLocalOnly);
+    assert.ok(localItem, 'local item must exist');
+    assert.equal(localItem.canMutateLocally, true, 'everSubmitted must remain false during lie-fi');
+
+    const editRes = await bridge.updateLocalItem(localItem.localItemId, 'Havremjölk', null);
+    assert.equal(editRes.success, true, 'local edit must succeed during lie-fi');
+    assert.equal(editRes.state.lists[0].items[0].title, 'Havremjölk');
+    bridge.dispose();
+});
+
+test('TODO-FIX-2: online creation sets isOfflinePending=false (no flashing Lokal), offline creation sets isOfflinePending=true', async () => {
+    global.navigator = { onLine: true };
+    const memDb = createMemoryDb();
+    memDb._snapshots.set('todo', {
+        module: 'todo',
+        version: 1,
+        restoreGeneration: 1,
+        lists: [{ id: 1, name: 'Hemma', items: [] }]
+    });
+
+    let resolvePost;
+    let postDone = false;
+    const bridge = bridgeModule.createTodoWasmBridge({
+        db: memDb,
+        broadcastChannel: null,
+        fetch: async (url) => {
+            if (url === '/api/v1/todo/items') {
+                await new Promise((r) => { resolvePost = r; });
+                postDone = true;
+                return { ok: true, status: 200, json: async () => ({ id: 501, todoListId: 1, title: 'Online-uppgift', isCompleted: false, sortOrder: 1 }) };
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    version: 2,
+                    restoreGeneration: 1,
+                    lists: [{ id: 1, name: 'Hemma', items: postDone ? [{ id: 501, todoListId: 1, title: 'Online-uppgift', isCompleted: false, sortOrder: 1 }] : [] }]
+                })
+            };
+        }
+    });
+
+    await bridge.init({ invokeMethodAsync: async () => {} });
+    await bridge.syncNow(true);
+    const optimistic = await bridge.enqueueAddItem(1, 'Online-uppgift', null, 1);
+    const pendingOnlineItem = optimistic.lists[0].items[0];
+    assert.equal(pendingOnlineItem.isLocalOnly, true);
+    assert.equal(pendingOnlineItem.isOfflinePending, false, 'online creation must NOT flash Lokal');
+    if (resolvePost) resolvePost();
+    await bridge.syncNow(false);
+
+    // Now go offline and create a task
+    global.navigator = { onLine: false };
+    await bridge.enqueueAddItem(1, 'Offline-uppgift', null, 1);
+    const offlineState = await bridge.getState();
+    const offlineItem = offlineState.lists[0].items.find((i) => i.title === 'Offline-uppgift');
+    assert.equal(offlineItem.isOfflinePending, true, 'offline creation MUST show Lokal');
+    bridge.dispose();
+});
+
+test('TODO-FIX-4: submitted and mapped local tasks support multiple offline edits, delete without resurrection, and sync cleanly', async () => {
+    global.navigator = { onLine: true };
+    const memDb = createMemoryDb();
+    memDb._snapshots.set('todo', {
+        module: 'todo',
+        version: 1,
+        restoreGeneration: 1,
+        lists: [{ id: 1, name: 'Hemma', items: [] }]
+    });
+
+    const requests = [];
+    let failNetwork = false;
+    const bridge = bridgeModule.createTodoWasmBridge({
+        db: memDb,
+        broadcastChannel: null,
+        fetch: async (url, init) => {
+            if (failNetwork) throw new TypeError('Network lost');
+            requests.push({ url, method: init?.method || 'GET', body: init?.body ? JSON.parse(init.body) : null });
+            if (url === '/api/v1/todo/items') {
+                return { ok: true, status: 200, json: async () => ({ id: 801, todoListId: 1, title: 'Skapad', isCompleted: false, sortOrder: 1 }) };
+            }
+            if (url === '/api/v1/todo/items/801' && init?.method === 'PUT') {
+                return { ok: true, status: 200, json: async () => ({ id: 801, todoListId: 1, title: 'Redigerad 2', isCompleted: false, sortOrder: 1 }) };
+            }
+            if (url.startsWith('/api/v1/todo/items/801') && init?.method === 'DELETE') {
+                return { ok: true, status: 200, json: async () => ({ deleted: true }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ version: 3, restoreGeneration: 1, lists: [{ id: 1, name: 'Hemma', items: [] }] }) };
+        }
+    });
+
+    await bridge.init({ invokeMethodAsync: async () => {} });
+    await bridge.syncNow(true);
+
+    // Simulate interrupted sync: create offline, mark submitted, then edit twice & delete
+    failNetwork = true;
+    await bridge.enqueueAddItem(1, 'Skapad', null, 1);
+    await bridge.syncNow(false); // marks add_item everSubmitted=true, then fails network
+
+    const stateAfterFail = await bridge.getState();
+    const local = stateAfterFail.lists[0].items[0];
+    assert.equal(local.canMutateLocally, true, 'submitted uncertain local item must remain locally editable');
+
+    const edit1 = await bridge.updateLocalItem(local.localItemId, 'Redigerad 1', 'Not');
+    assert.equal(edit1.success, true);
+    const edit2 = await bridge.updateLocalItem(local.localItemId, 'Redigerad 2', 'Not 2');
+    assert.equal(edit2.success, true);
+    assert.equal(edit2.state.lists[0].items[0].title, 'Redigerad 2');
+
+    const delRes = await bridge.deleteLocalItem(local.localItemId);
+    assert.equal(delRes.success, true);
+    assert.equal(delRes.state.lists[0].items.length, 0, 'deleted item must not resurrect');
+
+    // Reconnect and sync: add_item -> delete_item (no duplicate/resurrection)
+    failNetwork = false;
+    global.navigator = { onLine: true };
+    const finalState = await bridge.syncNow(true);
+    assert.equal(finalState.pendingCount, 0);
+    assert.equal(finalState.lists[0].items.length, 0);
+    assert.ok(requests.some((r) => r.method === 'DELETE' && r.url.startsWith('/api/v1/todo/items/801')));
+    bridge.dispose();
+});
+
+test('TODO-FIX-8: batch sync endpoint flushes 10 ops in a single HTTP request and connection change triggers recovery', async () => {
+    let connListener = null;
+    global.navigator = {
+        onLine: true,
+        connection: {
+            addEventListener: (ev, fn) => { if (ev === 'change') connListener = fn; },
+            removeEventListener: () => { connListener = null; }
+        }
+    };
+    const memDb = createMemoryDb();
+    memDb._snapshots.set('todo', {
+        module: 'todo',
+        version: 1,
+        restoreGeneration: 1,
+        lists: [{ id: 1, name: 'Hemma', items: [] }]
+    });
+
+    let batchCalls = 0;
+    let fail = true;
+    const bridge = bridgeModule.createTodoWasmBridge({
+        db: memDb,
+        broadcastChannel: null,
+        fetch: async (url, init) => {
+            if (fail) throw new TypeError('Offline');
+            if (url === '/api/v1/todo/sync/operations') {
+                batchCalls++;
+                const body = JSON.parse(init.body);
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        results: body.operations.map((o, idx) => ({ opId: o.opId, status: 'applied', statusCode: 200, localItemId: o.localItemId, serverItemId: 900 + idx })),
+                        snapshot: { version: 5, restoreGeneration: 1, lists: [{ id: 1, name: 'Hemma', items: body.operations.map((o, idx) => ({ id: 900 + idx, todoListId: 1, title: o.title, isCompleted: false, sortOrder: idx + 1 })) }] }
+                    })
+                };
+            }
+            return { ok: true, status: 200, json: async () => ({ version: 1, restoreGeneration: 1, lists: [{ id: 1, name: 'Hemma', items: [] }] }) };
+        }
+    });
+
+    await bridge.init({ invokeMethodAsync: async () => {} });
+    for (let i = 0; i < 10; i++) {
+        await bridge.enqueueAddItem(1, `Batch ${i}`, null, 1);
+    }
+    fail = false;
+    assert.ok(connListener, 'navigator.connection change listener must be registered');
+    connListener();
+    await new Promise((r) => setTimeout(r, 30));
+    const after = await bridge.getState();
+    assert.equal(batchCalls, 1, '10 pending ops must flush in 1 single batch HTTP request');
+    assert.equal(after.pendingCount, 0);
+    assert.equal(after.lists[0].items.length, 10);
+    bridge.dispose();
 });
 
 async function runAllTests() {

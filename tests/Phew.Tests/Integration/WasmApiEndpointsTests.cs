@@ -65,6 +65,81 @@ public class WasmApiEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task TodoApi_AssignResetAndDuplicate_WorkEndToEnd()
+    {
+        using var client = _factory.CreateClient();
+
+        var memberResp = await client.PostAsJsonAsync("/api/v1/family-members", new CreateFamilyMemberRequest { Name = "TestMedlem" });
+        memberResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var member = (await memberResp.Content.ReadFromJsonAsync<FamilyMemberSummaryDto>())!;
+
+        var listResp = await client.PostAsJsonAsync("/api/v1/todo/lists", new CreateTodoListRequest { Name = "API-Testlista" });
+        listResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var list = (await listResp.Content.ReadFromJsonAsync<TodoListDto>())!;
+
+        var itemResp = await client.PostAsJsonAsync("/api/v1/todo/items", new AddTodoItemRequest { TodoListId = list.Id, Title = "Uppgift A" });
+        var item = (await itemResp.Content.ReadFromJsonAsync<TodoItemDto>())!;
+
+        var assignResp = await client.PostAsJsonAsync($"/api/v1/todo/items/{item.Id}/assign", new AssignTodoItemRequest { AssignedFamilyMemberId = member.Id });
+        assignResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await assignResp.Content.ReadFromJsonAsync<TodoItemDto>())!.AssignedFamilyMemberId.Should().Be(member.Id);
+
+        var compResp = await client.PostAsJsonAsync($"/api/v1/todo/items/{item.Id}/completed", new SetTodoItemCompletedRequest { IsCompleted = true });
+        compResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var dupResp = await client.PostAsJsonAsync($"/api/v1/todo/lists/{list.Id}/duplicate", new DuplicateTodoListRequest { Name = "API-Testlista – kopia", ClientOperationId = $"dup_{Guid.NewGuid():N}" });
+        dupResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var copy = (await dupResp.Content.ReadFromJsonAsync<TodoListDto>())!;
+        copy.Id.Should().NotBe(list.Id);
+        copy.Items.Should().ContainSingle(i => i.Title == "Uppgift A" && !i.IsCompleted && i.AssignedFamilyMemberId == member.Id && i.Id != item.Id);
+
+        var resetResp = await client.PostAsJsonAsync($"/api/v1/todo/lists/{list.Id}/reset-tasks", new TodoRestoreGenRequest());
+        resetResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var snap = (await client.GetFromJsonAsync<TodoSnapshotDto>("/api/v1/todo/snapshot"))!;
+        snap.Lists.Single(l => l.Id == list.Id).Items.Should().ContainSingle(i => i.Id == item.Id && !i.IsCompleted && i.AssignedFamilyMemberId == member.Id);
+    }
+
+    [Fact]
+    public async Task TodoApi_BatchSyncOperations_AppliesMixedOpsIdempotently_AndReturnsSnapshot()
+    {
+        using var client = _factory.CreateClient();
+        var listResp = await client.PostAsJsonAsync("/api/v1/todo/lists", new CreateTodoListRequest { Name = "BatchSync-Lista" });
+        var list = (await listResp.Content.ReadFromJsonAsync<TodoListDto>())!;
+
+        var addOp1 = $"op_add1_{Guid.NewGuid():N}";
+        var addOp2 = $"op_add2_{Guid.NewGuid():N}";
+        var batch = new TodoSyncBatchRequest
+        {
+            Operations =
+            [
+                new TodoSyncOperationDto { OpId = addOp1, Type = "add_item", TodoListId = list.Id, LocalItemId = "loc_1", Title = "Uppgift 1" },
+                new TodoSyncOperationDto { OpId = addOp2, Type = "add_item", TodoListId = list.Id, LocalItemId = "loc_2", Title = "Uppgift 2" },
+                new TodoSyncOperationDto { OpId = $"op_upd_{Guid.NewGuid():N}", Type = "update_item", TodoListId = list.Id, LocalItemId = "loc_1", Title = "Uppgift 1 redigerad", Notes = "Not" },
+                new TodoSyncOperationDto { OpId = $"op_cmp_{Guid.NewGuid():N}", Type = "set_completed", TodoListId = list.Id, LocalItemId = "loc_1", IsCompleted = true },
+                new TodoSyncOperationDto { OpId = $"op_del_{Guid.NewGuid():N}", Type = "delete_item", TodoListId = list.Id, LocalItemId = "loc_2" }
+            ]
+        };
+
+        var resp = await client.PostAsJsonAsync("/api/v1/todo/sync/operations", batch);
+        resp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = (await resp.Content.ReadFromJsonAsync<TodoSyncBatchResponse>())!;
+        result.Results.Should().HaveCount(5);
+        result.Results.Should().OnlyContain(r => r.Status == "applied");
+        var syncedList = result.Snapshot.Lists.Single(l => l.Id == list.Id);
+        syncedList.Items.Should().ContainSingle(i => i.Title == "Uppgift 1 redigerad" && i.Notes == "Not" && i.IsCompleted);
+
+        // Idempotent replay of addOp1 must not create a duplicate
+        var replay = await client.PostAsJsonAsync("/api/v1/todo/sync/operations", new TodoSyncBatchRequest
+        {
+            Operations = [new TodoSyncOperationDto { OpId = addOp1, Type = "add_item", TodoListId = list.Id, LocalItemId = "loc_1", Title = "Uppgift 1" }]
+        });
+        replay.StatusCode.Should().Be(HttpStatusCode.OK);
+        var replayRes = (await replay.Content.ReadFromJsonAsync<TodoSyncBatchResponse>())!;
+        replayRes.Snapshot.Lists.Single(l => l.Id == list.Id).Items.Should().HaveCount(1);
+    }
+
+    [Fact]
     public async Task CalendarApi_CreateEvent_IsIdempotent_ByHeaderKey()
     {
         using var client = _factory.CreateClient();

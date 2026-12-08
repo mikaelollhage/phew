@@ -14,19 +14,23 @@ import {
 
 const MODULE = 'todo';
 const RECOVERY_PROBE_DELAYS_MS = [3000, 5000, 10000, 20000, 30000];
+const REQUEST_TIMEOUT_MS = 10000;
+const PROBE_TIMEOUT_MS = 3500;
 
 export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflictReviews = [], itemMappings = []) {
     const baseLists = (snapshot && Array.isArray(snapshot.lists)) ? snapshot.lists : [];
     const lists = baseLists.map((list) => ({
         ...list,
         items: Array.isArray(list.items)
-            ? list.items.map((item) => ({ ...item, canMutateLocally: false }))
+            ? list.items.map((item) => ({ ...item, isOfflinePending: false, canMutateLocally: false }))
             : []
     }));
 
     const localIdToItem = new Map();
     const serverIdToItem = new Map();
     const mapByLocalId = new Map();
+    const deletedLocalIds = new Set();
+    const deletedServerIds = new Set();
 
     if (Array.isArray(itemMappings)) {
         for (const m of itemMappings) {
@@ -44,13 +48,18 @@ export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflict
 
     const sortedOps = [...(pendingOps || [])].sort((a, b) => (a.seq || 0) - (b.seq || 0));
     let nextTempId = -1;
+    const isEffectivelyOffline = statusFlags.browserOnline === false || statusFlags.serverReachable === false || Boolean(statusFlags.lastError);
 
     for (const op of sortedOps) {
         if (op.type === 'add_item') {
+            if (op.localItemId && deletedLocalIds.has(op.localItemId)) continue;
             const targetList = lists.find((l) => l.id === op.todoListId);
             if (!targetList) continue;
             const mappedServerId = op.localItemId ? mapByLocalId.get(op.localItemId) : null;
             if (mappedServerId && serverIdToItem.has(mappedServerId)) {
+                const mappedItem = serverIdToItem.get(mappedServerId);
+                mappedItem.localItemId = op.localItemId;
+                mappedItem.canMutateLocally = true;
                 continue;
             }
             const maxSort = targetList.items.reduce((m, i) => Math.max(m, i.sortOrder || 0), 0);
@@ -62,15 +71,52 @@ export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflict
                 isCompleted: false,
                 completedAt: null,
                 sortOrder: maxSort + 1,
+                assignedFamilyMemberId: null,
                 createdAt: op.createdAt || new Date().toISOString(),
                 updatedAt: op.createdAt || new Date().toISOString(),
                 isLocalOnly: true,
+                isOfflinePending: Boolean(op.createdOffline) || isEffectivelyOffline,
                 localItemId: op.localItemId,
-                canMutateLocally: op.everSubmitted === false
+                canMutateLocally: true
             };
             targetList.items.push(syntheticItem);
             if (op.localItemId) {
                 localIdToItem.set(op.localItemId, syntheticItem);
+            }
+        } else if (op.type === 'update_item') {
+            let item = null;
+            if (op.localItemId) {
+                const mappedServerId = mapByLocalId.get(op.localItemId);
+                item = (mappedServerId && serverIdToItem.get(mappedServerId))
+                    || localIdToItem.get(op.localItemId)
+                    || null;
+            } else if (op.itemId) {
+                item = serverIdToItem.get(op.itemId) || null;
+            }
+            if (item) {
+                item.title = op.title;
+                item.notes = op.notes || null;
+                item.updatedAt = op.createdAt || item.updatedAt;
+                if (Boolean(op.createdOffline) || isEffectivelyOffline) {
+                    item.isOfflinePending = true;
+                }
+            }
+        } else if (op.type === 'delete_item') {
+            if (op.localItemId) {
+                deletedLocalIds.add(op.localItemId);
+                const mappedServerId = mapByLocalId.get(op.localItemId);
+                if (mappedServerId) deletedServerIds.add(mappedServerId);
+            } else if (op.itemId) {
+                deletedServerIds.add(op.itemId);
+            }
+            for (const list of lists) {
+                list.items = list.items.filter((it) => {
+                    if (op.localItemId && it.localItemId === op.localItemId) return false;
+                    if (op.itemId && it.id === op.itemId) return false;
+                    const mappedServerId = op.localItemId ? mapByLocalId.get(op.localItemId) : null;
+                    if (mappedServerId && it.id === mappedServerId) return false;
+                    return true;
+                });
             }
         } else if (op.type === 'set_completed') {
             let item = null;
@@ -85,6 +131,9 @@ export function deriveTodoState(snapshot, pendingOps, statusFlags = {}, conflict
             if (item) {
                 item.isCompleted = Boolean(op.isCompleted);
                 item.completedAt = op.isCompleted ? (op.createdAt || new Date().toISOString()) : null;
+                if (Boolean(op.createdOffline) || isEffectivelyOffline) {
+                    item.isOfflinePending = true;
+                }
             }
         }
     }
@@ -245,7 +294,7 @@ export function createTodoWasmBridge(deps = {}) {
         return `todo_loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     }
 
-    function buildAddItemOp({ todoListId, title, notes, seq, expectedRestoreGeneration, localItemId = newLocalItemId(), createdAt = new Date().toISOString() }) {
+    function buildAddItemOp({ todoListId, title, notes, seq, expectedRestoreGeneration, localItemId = newLocalItemId(), createdAt = new Date().toISOString(), createdOffline = false }) {
         return {
             opId: newOpId(),
             module: MODULE,
@@ -257,11 +306,45 @@ export function createTodoWasmBridge(deps = {}) {
             notes: notes || null,
             expectedRestoreGeneration,
             everSubmitted: false,
+            createdOffline: Boolean(createdOffline),
             createdAt
         };
     }
 
-    function buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq, expectedRestoreGeneration, createdAt = new Date().toISOString() }) {
+    function buildUpdateItemOp({ todoListId, itemId, localItemId, title, notes, seq, expectedRestoreGeneration, createdAt = new Date().toISOString(), createdOffline = false }) {
+        return {
+            opId: newOpId(),
+            module: MODULE,
+            seq,
+            type: 'update_item',
+            todoListId,
+            itemId: localItemId ? null : itemId,
+            localItemId: localItemId || null,
+            title,
+            notes: notes || null,
+            expectedRestoreGeneration,
+            everSubmitted: false,
+            createdOffline: Boolean(createdOffline),
+            createdAt
+        };
+    }
+
+    function buildDeleteItemOp({ todoListId, itemId, localItemId, seq, expectedRestoreGeneration, createdAt = new Date().toISOString() }) {
+        return {
+            opId: newOpId(),
+            module: MODULE,
+            seq,
+            type: 'delete_item',
+            todoListId,
+            itemId: localItemId ? null : itemId,
+            localItemId: localItemId || null,
+            expectedRestoreGeneration,
+            everSubmitted: false,
+            createdAt
+        };
+    }
+
+    function buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq, expectedRestoreGeneration, createdAt = new Date().toISOString(), createdOffline = false }) {
         return {
             opId: newOpId(),
             module: MODULE,
@@ -273,6 +356,7 @@ export function createTodoWasmBridge(deps = {}) {
             isCompleted: Boolean(isCompleted),
             expectedRestoreGeneration,
             everSubmitted: false,
+            createdOffline: Boolean(createdOffline),
             createdAt
         };
     }
@@ -280,11 +364,12 @@ export function createTodoWasmBridge(deps = {}) {
     async function enqueueAddItem(todoListId, title, notes = null, expectedRestoreGeneration = null) {
         const trimmed = (title || '').trim();
         if (!trimmed) return await getState();
+        const createdOffline = !isBrowserOnline() || !serverReachable;
 
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
             const maxSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
-            const op = buildAddItemOp({ todoListId, title: trimmed, notes, seq: maxSeq + 1, expectedRestoreGeneration });
+            const op = buildAddItemOp({ todoListId, title: trimmed, notes, seq: maxSeq + 1, expectedRestoreGeneration, createdOffline });
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             await idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).add(op));
@@ -292,17 +377,18 @@ export function createTodoWasmBridge(deps = {}) {
 
         await notifyDotNet();
         broadcastStateUpdate();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return await getState();
     }
 
     async function enqueueSetCompleted(todoListId, itemId, localItemId, isCompleted, expectedRestoreGeneration = null) {
+        const createdOffline = !isBrowserOnline() || !serverReachable;
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
             const maxSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
-            const op = buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq: maxSeq + 1, expectedRestoreGeneration });
+            const op = buildSetCompletedOp({ todoListId, itemId, localItemId, isCompleted, seq: maxSeq + 1, expectedRestoreGeneration, createdOffline });
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             await idbRequest(tx.objectStore(STORE_NAMES.PENDING_OPS).add(op));
@@ -310,7 +396,7 @@ export function createTodoWasmBridge(deps = {}) {
 
         await notifyDotNet();
         broadcastStateUpdate();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return await getState();
@@ -323,40 +409,75 @@ export function createTodoWasmBridge(deps = {}) {
             return { success: false, reason: 'invalid_input', state: await getState() };
         }
 
-        let outcome = { success: false, reason: 'already_submitted' };
+        let outcome = { success: false, reason: 'not_found' };
+        const createdOffline = !isBrowserOnline() || !serverReachable;
 
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
-            const targetOp = raw.pendingOps.find(
-                (o) => o && o.type === 'add_item' && o.localItemId === localItemId
-            );
-            if (!targetOp || targetOp.everSubmitted !== false) {
-                return;
-            }
-
-            const rotatedOp = {
-                ...targetOp,
-                opId: newOpId(),
-                title: trimmedTitle,
-                notes: normalizedNotes,
-                everSubmitted: false
-            };
-
+            const sortedOps = [...raw.pendingOps].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+            const addOp = sortedOps.find((o) => o && o.type === 'add_item' && o.localItemId === localItemId);
+            const mappedEntry = (raw.itemMappings || []).find((m) => m && m.localItemId === localItemId);
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
-            await Promise.all([
-                idbRequest(store.delete(targetOp.opId)),
-                idbRequest(store.put(rotatedOp))
-            ]);
 
-            outcome = { success: true, reason: null };
+            if (addOp && addOp.everSubmitted === false) {
+                const rotatedOp = {
+                    ...addOp,
+                    opId: newOpId(),
+                    title: trimmedTitle,
+                    notes: normalizedNotes,
+                    everSubmitted: false,
+                    createdOffline: Boolean(addOp.createdOffline) || createdOffline
+                };
+                await Promise.all([
+                    idbRequest(store.delete(addOp.opId)),
+                    idbRequest(store.put(rotatedOp))
+                ]);
+                outcome = { success: true, reason: null };
+                return;
+            }
+
+            if (addOp || mappedEntry) {
+                const pendingUpdate = [...sortedOps].reverse().find(
+                    (o) => o && o.type === 'update_item' && o.localItemId === localItemId && o.everSubmitted === false
+                );
+                if (pendingUpdate) {
+                    const rotatedUpdate = {
+                        ...pendingUpdate,
+                        opId: newOpId(),
+                        title: trimmedTitle,
+                        notes: normalizedNotes,
+                        everSubmitted: false,
+                        createdOffline: Boolean(pendingUpdate.createdOffline) || createdOffline
+                    };
+                    await Promise.all([
+                        idbRequest(store.delete(pendingUpdate.opId)),
+                        idbRequest(store.put(rotatedUpdate))
+                    ]);
+                } else {
+                    const maxSeq = sortedOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
+                    const todoListId = addOp?.todoListId ?? raw.snapshot?.lists?.find((l) => l.items?.some((i) => i.id === mappedEntry?.serverItemId))?.id ?? 0;
+                    const updateOp = buildUpdateItemOp({
+                        todoListId,
+                        itemId: mappedEntry?.serverItemId ?? null,
+                        localItemId,
+                        title: trimmedTitle,
+                        notes: normalizedNotes,
+                        seq: maxSeq + 1,
+                        expectedRestoreGeneration: raw.snapshot?.restoreGeneration ?? null,
+                        createdOffline
+                    });
+                    await idbRequest(store.add(updateOp));
+                }
+                outcome = { success: true, reason: null };
+            }
         });
 
         await notifyDotNet();
         if (outcome.success) {
             broadcastStateUpdate();
-            if (isBrowserOnline()) {
+            if (isBrowserOnline() && serverReachable) {
                 void syncNow(false);
             }
         }
@@ -378,7 +499,7 @@ export function createTodoWasmBridge(deps = {}) {
 
         let outcome = {
             success: false,
-            reason: 'already_submitted',
+            reason: 'not_found',
             todoListId: 0,
             title: null,
             notes: null,
@@ -388,40 +509,74 @@ export function createTodoWasmBridge(deps = {}) {
         await withOfflineLock(MODULE, async () => {
             const raw = await readRawState();
             const sortedOps = [...raw.pendingOps].sort((a, b) => (a.seq || 0) - (b.seq || 0));
-            const targetOp = sortedOps.find(
-                (o) => o && o.type === 'add_item' && o.localItemId === localItemId
-            );
-            if (!targetOp || targetOp.everSubmitted !== false) {
+            const targetOp = sortedOps.find((o) => o && o.type === 'add_item' && o.localItemId === localItemId);
+            const mappedEntry = (raw.itemMappings || []).find((m) => m && m.localItemId === localItemId);
+            if (!targetOp && !mappedEntry) {
                 return;
             }
 
             const dependentOps = sortedOps.filter(
-                (o) => o && o.type === 'set_completed' && o.localItemId === localItemId
+                (o) => o && (o.type === 'set_completed' || o.type === 'update_item') && o.localItemId === localItemId
             );
-            if (dependentOps.some((o) => o.everSubmitted !== false)) {
-                return;
+
+            let currentTitle = targetOp?.title ?? null;
+            let currentNotes = targetOp?.notes ?? null;
+            let wasCompleted = false;
+            let todoListId = targetOp?.todoListId ?? 0;
+
+            if (mappedEntry && raw.snapshot?.lists) {
+                for (const l of raw.snapshot.lists) {
+                    const found = l.items?.find((i) => i.id === mappedEntry.serverItemId);
+                    if (found) {
+                        todoListId = l.id;
+                        currentTitle = currentTitle ?? found.title;
+                        currentNotes = currentNotes ?? found.notes ?? null;
+                        wasCompleted = Boolean(found.isCompleted);
+                        break;
+                    }
+                }
             }
 
-            let wasCompleted = false;
             for (const dep of dependentOps) {
-                wasCompleted = Boolean(dep.isCompleted);
+                if (dep.type === 'update_item') {
+                    currentTitle = dep.title;
+                    currentNotes = dep.notes ?? null;
+                } else if (dep.type === 'set_completed') {
+                    wasCompleted = Boolean(dep.isCompleted);
+                }
             }
 
             const database = await db.open();
             const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
             const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
-            const deletes = [idbRequest(store.delete(targetOp.opId))];
-            for (const dep of dependentOps) {
-                deletes.push(idbRequest(store.delete(dep.opId)));
+
+            if (targetOp && targetOp.everSubmitted === false && dependentOps.every((o) => o.everSubmitted === false)) {
+                const deletes = [idbRequest(store.delete(targetOp.opId))];
+                for (const dep of dependentOps) {
+                    deletes.push(idbRequest(store.delete(dep.opId)));
+                }
+                await Promise.all(deletes);
+            } else {
+                const opsToDelete = dependentOps.filter((o) => o.everSubmitted === false);
+                const maxSeq = sortedOps.reduce((m, o) => Math.max(m, o.seq || 0), 0);
+                const deleteOp = buildDeleteItemOp({
+                    todoListId,
+                    itemId: mappedEntry?.serverItemId ?? null,
+                    localItemId,
+                    seq: maxSeq + 1,
+                    expectedRestoreGeneration: raw.snapshot?.restoreGeneration ?? null
+                });
+                const writes = opsToDelete.map((o) => idbRequest(store.delete(o.opId)));
+                writes.push(idbRequest(store.add(deleteOp)));
+                await Promise.all(writes);
             }
-            await Promise.all(deletes);
 
             outcome = {
                 success: true,
                 reason: null,
-                todoListId: targetOp.todoListId,
-                title: targetOp.title,
-                notes: targetOp.notes || null,
+                todoListId,
+                title: currentTitle,
+                notes: currentNotes,
                 wasCompleted
             };
         });
@@ -429,6 +584,9 @@ export function createTodoWasmBridge(deps = {}) {
         await notifyDotNet();
         if (outcome.success) {
             broadcastStateUpdate();
+            if (isBrowserOnline() && serverReachable) {
+                void syncNow(false);
+            }
         }
         return {
             ...outcome,
@@ -448,6 +606,7 @@ export function createTodoWasmBridge(deps = {}) {
             let nextSeq = raw.pendingOps.reduce((m, o) => Math.max(m, o.seq || 0), 0) + 1;
             const localItemId = newLocalItemId();
             const now = new Date().toISOString();
+            const createdOffline = !isBrowserOnline() || !serverReachable;
 
             const addOp = buildAddItemOp({
                 todoListId,
@@ -456,7 +615,8 @@ export function createTodoWasmBridge(deps = {}) {
                 seq: nextSeq++,
                 expectedRestoreGeneration,
                 localItemId,
-                createdAt: now
+                createdAt: now,
+                createdOffline
             });
 
             const database = await db.open();
@@ -472,7 +632,8 @@ export function createTodoWasmBridge(deps = {}) {
                     isCompleted: true,
                     seq: nextSeq++,
                     expectedRestoreGeneration,
-                    createdAt: now
+                    createdAt: now,
+                    createdOffline
                 });
                 opsToPut.push(idbRequest(store.add(completeOp)));
             }
@@ -482,10 +643,107 @@ export function createTodoWasmBridge(deps = {}) {
 
         await notifyDotNet();
         broadcastStateUpdate();
-        if (isBrowserOnline()) {
+        if (isBrowserOnline() && serverReachable) {
             void syncNow(false);
         }
         return await getState();
+    }
+
+    function getNetworkConnection() {
+        if (typeof navigator === 'undefined') return null;
+        return navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+    }
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        let timerId = null;
+        if (controller) {
+            timerId = setTimeout(() => controller.abort(), timeoutMs);
+        }
+        try {
+            return await fetchFn(url, Object.assign({
+                cache: 'no-store',
+                credentials: 'same-origin'
+            }, options, controller ? { signal: controller.signal } : {}));
+        } finally {
+            if (timerId !== null) {
+                clearTimeout(timerId);
+            }
+        }
+    }
+
+    async function markBatchSubmitted(ops) {
+        const unsubmitted = ops.filter((o) => o && o.everSubmitted !== true);
+        if (!unsubmitted.length) return;
+        const database = await db.open();
+        const tx = database.transaction([STORE_NAMES.PENDING_OPS], 'readwrite');
+        const store = tx.objectStore(STORE_NAMES.PENDING_OPS);
+        await Promise.all(unsubmitted.map((o) => idbRequest(store.put({ ...o, everSubmitted: true }))));
+    }
+
+    async function applyBatchResultsAndSnapshot(ops, results, snapshotDto) {
+        const database = await db.open();
+        const hasMappingsStore = Boolean(
+            database.objectStoreNames &&
+            typeof database.objectStoreNames.contains === 'function' &&
+            database.objectStoreNames.contains(STORE_NAMES.ITEM_MAPPINGS)
+        );
+        const stores = hasMappingsStore
+            ? [STORE_NAMES.PENDING_OPS, STORE_NAMES.CONFLICT_REVIEWS, STORE_NAMES.ITEM_MAPPINGS, STORE_NAMES.SNAPSHOTS]
+            : [STORE_NAMES.PENDING_OPS, STORE_NAMES.CONFLICT_REVIEWS, STORE_NAMES.SNAPSHOTS];
+        const tx = database.transaction(stores, 'readwrite');
+        const opsStore = tx.objectStore(STORE_NAMES.PENDING_OPS);
+        const conflictStore = tx.objectStore(STORE_NAMES.CONFLICT_REVIEWS);
+        const snapStore = tx.objectStore(STORE_NAMES.SNAPSHOTS);
+        const mappingStore = hasMappingsStore ? tx.objectStore(STORE_NAMES.ITEM_MAPPINGS) : null;
+
+        const opById = new Map(ops.map((o) => [o.opId, o]));
+        const writes = [];
+        const nowIso = new Date().toISOString();
+
+        for (const res of results || []) {
+            const op = opById.get(res.opId);
+            if (!op) continue;
+            writes.push(idbRequest(opsStore.delete(op.opId)));
+            if (res.status === 'applied') {
+                if (op.type === 'add_item' && mappingStore && op.localItemId && Number.isInteger(res.serverItemId)) {
+                    writes.push(idbRequest(mappingStore.put({
+                        key: `${MODULE}:${op.localItemId}`,
+                        module: MODULE,
+                        localItemId: op.localItemId,
+                        serverItemId: res.serverItemId,
+                        createdAt: nowIso
+                    })));
+                }
+            } else {
+                writes.push(idbRequest(conflictStore.put({
+                    reviewId: `todo_rev_${op.opId}`,
+                    module: MODULE,
+                    opId: op.opId,
+                    opType: op.type,
+                    todoListId: op.todoListId,
+                    itemId: op.itemId ?? null,
+                    title: op.title ?? null,
+                    notes: op.notes ?? null,
+                    isCompleted: op.type === 'set_completed' ? Boolean(op.isCompleted) : null,
+                    statusCode: res.statusCode || 400,
+                    message: res.message || `Uppgiften kunde inte synkroniseras (HTTP ${res.statusCode || 400}).`,
+                    createdAt: nowIso
+                })));
+            }
+        }
+
+        if (snapshotDto) {
+            writes.push(idbRequest(snapStore.put({
+                module: MODULE,
+                version: snapshotDto.version,
+                restoreGeneration: snapshotDto.restoreGeneration,
+                lists: snapshotDto.lists || [],
+                updatedAt: nowIso
+            })));
+        }
+
+        await Promise.all(writes);
     }
 
     async function markPendingOpSubmitted(op) {
@@ -687,78 +945,176 @@ export function createTodoWasmBridge(deps = {}) {
                             }
                         }
 
-                        for (const op of ops) {
-                            if (op.type === 'add_item') {
-                                await markPendingOpSubmitted(op);
-                                const resp = await fetchFn('/api/v1/todo/items', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                        todoListId: op.todoListId,
-                                        title: op.title,
-                                        notes: op.notes,
-                                        expectedRestoreGeneration: op.expectedRestoreGeneration,
-                                        clientOperationId: op.opId
-                                    })
-                                });
-                                if (resp.ok) {
-                                    const created = await resp.json();
-                                    if (op.localItemId && created && created.id) {
-                                        localToServerId.set(op.localItemId, created.id);
+                        let usedBatchEndpoint = false;
+                        if (ops.length > 0) {
+                            await markBatchSubmitted(ops);
+                            const batchPayload = {
+                                operations: ops.map((op) => ({
+                                    opId: op.opId,
+                                    type: op.type,
+                                    todoListId: op.todoListId,
+                                    itemId: op.localItemId ? (localToServerId.get(op.localItemId) ?? op.itemId ?? null) : (op.itemId ?? null),
+                                    localItemId: op.localItemId ?? null,
+                                    title: op.title ?? null,
+                                    notes: op.notes ?? null,
+                                    isCompleted: op.type === 'set_completed' ? Boolean(op.isCompleted) : null,
+                                    expectedRestoreGeneration: op.expectedRestoreGeneration ?? null
+                                }))
+                            };
+                            const batchResp = await fetchWithTimeout('/api/v1/todo/sync/operations', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(batchPayload)
+                            }, REQUEST_TIMEOUT_MS);
+
+                            if (batchResp.ok) {
+                                const batchResult = await batchResp.json();
+                                if (batchResult && Array.isArray(batchResult.results) && batchResult.snapshot) {
+                                    await applyBatchResultsAndSnapshot(ops, batchResult.results, batchResult.snapshot);
+                                    usedBatchEndpoint = true;
+                                }
+                            } else if (batchResp.status !== 404 && batchResp.status !== 405) {
+                                const httpErr = new Error(`HTTP ${batchResp.status}`);
+                                httpErr.isHttpError = true;
+                                httpErr.status = batchResp.status;
+                                throw httpErr;
+                            }
+                        }
+
+                        if (!usedBatchEndpoint) {
+                            for (const op of ops) {
+                                if (op.type === 'add_item') {
+                                    await markPendingOpSubmitted(op);
+                                    const resp = await fetchWithTimeout('/api/v1/todo/items', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            todoListId: op.todoListId,
+                                            title: op.title,
+                                            notes: op.notes,
+                                            expectedRestoreGeneration: op.expectedRestoreGeneration,
+                                            clientOperationId: op.opId
+                                        })
+                                    }, REQUEST_TIMEOUT_MS);
+                                    if (resp.ok) {
+                                        const created = await resp.json();
+                                        if (op.localItemId && created && created.id) {
+                                            localToServerId.set(op.localItemId, created.id);
+                                        }
+                                        await completeAddOpWithMapping(op.opId, op.localItemId, created?.id ?? null);
+                                    } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+                                        const reason = await extractErrorMessage(
+                                            resp,
+                                            `Uppgiften "${op.title}" kunde inte synkroniseras (HTTP ${resp.status}).`
+                                        );
+                                        await recordRejectedOp(op, resp.status, reason);
+                                    } else {
+                                        const httpErr = new Error(`HTTP ${resp.status}`);
+                                        httpErr.isHttpError = true;
+                                        httpErr.status = resp.status;
+                                        throw httpErr;
                                     }
-                                    await completeAddOpWithMapping(op.opId, op.localItemId, created?.id ?? null);
-                                } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
-                                    const reason = await extractErrorMessage(
-                                        resp,
-                                        `Uppgiften "${op.title}" kunde inte synkroniseras (HTTP ${resp.status}).`
-                                    );
-                                    await recordRejectedOp(op, resp.status, reason);
-                                } else {
-                                    const httpErr = new Error(`HTTP ${resp.status}`);
-                                    httpErr.isHttpError = true;
-                                    httpErr.status = resp.status;
-                                    throw httpErr;
-                                }
-                            } else if (op.type === 'set_completed') {
-                                const targetId = op.localItemId ? localToServerId.get(op.localItemId) : op.itemId;
-                                if (!targetId) {
-                                    await recordRejectedOp(
-                                        op,
-                                        409,
-                                        'En offline-avbockning kunde inte synkroniseras eftersom den skapade uppgiften avvisades.'
-                                    );
-                                    continue;
-                                }
-                                await markPendingOpSubmitted(op);
-                                const resp = await fetchFn(`/api/v1/todo/items/${targetId}/completed`, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({
-                                        isCompleted: op.isCompleted,
-                                        expectedRestoreGeneration: op.expectedRestoreGeneration
-                                    })
-                                });
-                                if (resp.ok) {
-                                    await removePendingOp(op.opId);
-                                } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
-                                    const reason = await extractErrorMessage(
-                                        resp,
-                                        `En offline-avbockning kunde inte synkroniseras (HTTP ${resp.status}).`
-                                    );
-                                    await recordRejectedOp(op, resp.status, reason);
-                                } else {
-                                    const httpErr = new Error(`HTTP ${resp.status}`);
-                                    httpErr.isHttpError = true;
-                                    httpErr.status = resp.status;
-                                    throw httpErr;
+                                } else if (op.type === 'update_item') {
+                                    const targetId = op.localItemId ? localToServerId.get(op.localItemId) : op.itemId;
+                                    if (!targetId) {
+                                        await recordRejectedOp(
+                                            op,
+                                            409,
+                                            'En offline-redigering kunde inte synkroniseras eftersom den skapade uppgiften avvisades.'
+                                        );
+                                        continue;
+                                    }
+                                    await markPendingOpSubmitted(op);
+                                    const resp = await fetchWithTimeout(`/api/v1/todo/items/${targetId}`, {
+                                        method: 'PUT',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            title: op.title,
+                                            notes: op.notes ?? null
+                                        })
+                                    }, REQUEST_TIMEOUT_MS);
+                                    if (resp.ok || resp.status === 404) {
+                                        await removePendingOp(op.opId);
+                                    } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+                                        const reason = await extractErrorMessage(
+                                            resp,
+                                            `Uppgiften "${op.title}" kunde inte uppdateras (HTTP ${resp.status}).`
+                                        );
+                                        await recordRejectedOp(op, resp.status, reason);
+                                    } else {
+                                        const httpErr = new Error(`HTTP ${resp.status}`);
+                                        httpErr.isHttpError = true;
+                                        httpErr.status = resp.status;
+                                        throw httpErr;
+                                    }
+                                } else if (op.type === 'delete_item') {
+                                    const targetId = op.localItemId ? localToServerId.get(op.localItemId) : op.itemId;
+                                    if (!targetId) {
+                                        await removePendingOp(op.opId);
+                                        continue;
+                                    }
+                                    await markPendingOpSubmitted(op);
+                                    const genQuery = op.expectedRestoreGeneration != null
+                                        ? `?expectedRestoreGeneration=${encodeURIComponent(op.expectedRestoreGeneration)}`
+                                        : '';
+                                    const resp = await fetchWithTimeout(`/api/v1/todo/items/${targetId}${genQuery}`, {
+                                        method: 'DELETE'
+                                    }, REQUEST_TIMEOUT_MS);
+                                    if (resp.ok || resp.status === 404) {
+                                        await removePendingOp(op.opId);
+                                    } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+                                        const reason = await extractErrorMessage(
+                                            resp,
+                                            `Uppgiften kunde inte tas bort (HTTP ${resp.status}).`
+                                        );
+                                        await recordRejectedOp(op, resp.status, reason);
+                                    } else {
+                                        const httpErr = new Error(`HTTP ${resp.status}`);
+                                        httpErr.isHttpError = true;
+                                        httpErr.status = resp.status;
+                                        throw httpErr;
+                                    }
+                                } else if (op.type === 'set_completed') {
+                                    const targetId = op.localItemId ? localToServerId.get(op.localItemId) : op.itemId;
+                                    if (!targetId) {
+                                        await recordRejectedOp(
+                                            op,
+                                            409,
+                                            'En offline-avbockning kunde inte synkroniseras eftersom den skapade uppgiften avvisades.'
+                                        );
+                                        continue;
+                                    }
+                                    await markPendingOpSubmitted(op);
+                                    const resp = await fetchWithTimeout(`/api/v1/todo/items/${targetId}/completed`, {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            isCompleted: op.isCompleted,
+                                            expectedRestoreGeneration: op.expectedRestoreGeneration
+                                        })
+                                    }, REQUEST_TIMEOUT_MS);
+                                    if (resp.ok) {
+                                        await removePendingOp(op.opId);
+                                    } else if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+                                        const reason = await extractErrorMessage(
+                                            resp,
+                                            `En offline-avbockning kunde inte synkroniseras (HTTP ${resp.status}).`
+                                        );
+                                        await recordRejectedOp(op, resp.status, reason);
+                                    } else {
+                                        const httpErr = new Error(`HTTP ${resp.status}`);
+                                        httpErr.isHttpError = true;
+                                        httpErr.status = resp.status;
+                                        throw httpErr;
+                                    }
                                 }
                             }
                         }
 
                         hasConflict = false;
                         conflictMessage = null;
-                        if (ops.length > 0 || forceSnapshotRefresh || !raw.snapshot) {
-                            const snapResp = await fetchFn('/api/v1/todo/snapshot', { cache: 'no-store' });
+                        if (!usedBatchEndpoint && (ops.length > 0 || forceSnapshotRefresh || !raw.snapshot)) {
+                            const snapResp = await fetchWithTimeout('/api/v1/todo/snapshot', { cache: 'no-store' }, ops.length === 0 && !raw.snapshot ? REQUEST_TIMEOUT_MS : PROBE_TIMEOUT_MS);
                             if (!snapResp.ok) {
                                 const httpErr = new Error(`HTTP ${snapResp.status}`);
                                 httpErr.isHttpError = true;
@@ -831,6 +1187,14 @@ export function createTodoWasmBridge(deps = {}) {
         }
     }
 
+    function handleConnectionChange() {
+        if (isBrowserOnline()) {
+            recoveryIndex = 0;
+            clearRecoveryTimer();
+            void syncNow(true);
+        }
+    }
+
     function handleChannelMessage(event) {
         const data = event && event.data ? event.data : event;
         if (data && data.module === MODULE && data.type === 'state_updated') {
@@ -848,6 +1212,10 @@ export function createTodoWasmBridge(deps = {}) {
             }
             if (typeof document !== 'undefined') {
                 document.addEventListener('visibilitychange', handleVisibilityChange);
+            }
+            const conn = getNetworkConnection();
+            if (conn && typeof conn.addEventListener === 'function') {
+                conn.addEventListener('change', handleConnectionChange);
             }
             if (channel) {
                 if (typeof channel.addEventListener === 'function') {
@@ -877,6 +1245,10 @@ export function createTodoWasmBridge(deps = {}) {
         }
         if (typeof document !== 'undefined') {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
+        const conn = getNetworkConnection();
+        if (conn && typeof conn.removeEventListener === 'function') {
+            conn.removeEventListener('change', handleConnectionChange);
         }
         if (channel) {
             if (typeof channel.removeEventListener === 'function') {

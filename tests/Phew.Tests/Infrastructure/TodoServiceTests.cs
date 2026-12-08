@@ -614,4 +614,93 @@ public class TodoServiceTests : IDisposable
                 Directory.Delete(dataDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task AssignItemAsync_ShouldPersistPreserveOnUpdateAndUndo_AndSurviveMemberDeletion()
+    {
+        var memberSvc = new FamilyMemberService(_dbFactory);
+        var member = await memberSvc.CreateAsync("Mikael");
+        var list = await _service.CreateListAsync("Helgfix");
+        var item = await _service.AddItemAsync(list.Id, "Rensa garaget", "Ta ut cyklar");
+
+        var assigned = await _service.AssignItemAsync(item.Id, member.Id);
+        assigned.AssignedFamilyMemberId.Should().Be(member.Id);
+
+        // UpdateItemAsync must preserve assignment
+        var updated = await _service.UpdateItemAsync(item.Id, "Rensa garaget noggrant", "Ta ut cyklar");
+        updated.AssignedFamilyMemberId.Should().Be(member.Id);
+
+        // Delete & Undo must preserve assignment
+        var snap = await _service.DeleteItemWithSnapshotAsync(item.Id);
+        snap.Should().NotBeNull();
+        snap!.AssignedFamilyMemberId.Should().Be(member.Id);
+
+        var restored = await _service.RestoreDeletedItemAsync(snap);
+        restored.Should().NotBeNull();
+        restored!.AssignedFamilyMemberId.Should().Be(member.Id);
+
+        // Deleting family member must null assignment without deleting task
+        await memberSvc.DeleteAsync(member.Id);
+        var loaded = await _service.GetListByIdAsync(list.Id);
+        loaded!.Items.Should().ContainSingle(i => i.Id == restored.Id && i.AssignedFamilyMemberId == null);
+
+        // Assigning nonexistent member throws KeyNotFoundException
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.AssignItemAsync(restored.Id, 999999));
+    }
+
+    [Fact]
+    public async Task ResetListTasksAsync_ShouldMarkCompletedIncomplete_PreservingIdentitiesOrderAndAssignments()
+    {
+        var memberSvc = new FamilyMemberService(_dbFactory);
+        var member = await memberSvc.CreateAsync("Ebba");
+        var list = await _service.CreateListAsync("Veckostäd");
+        var t1 = await _service.AddItemAsync(list.Id, "Dammsuga");
+        var t2 = await _service.AddItemAsync(list.Id, "Torka golv", "Kök och hall");
+        await _service.AssignItemAsync(t2.Id, member.Id);
+        await _service.SetItemCompletedAsync(t1.Id, true);
+        await _service.SetItemCompletedAsync(t2.Id, true);
+
+        var resetCount = await _service.ResetListTasksAsync(list.Id);
+        resetCount.Should().Be(2);
+
+        var reloaded = await _service.GetListByIdAsync(list.Id);
+        reloaded!.Id.Should().Be(list.Id);
+        reloaded.Name.Should().Be("Veckostäd");
+        reloaded.Items.Should().HaveCount(2);
+        reloaded.Items.Should().OnlyContain(i => !i.IsCompleted && i.CompletedAt == null);
+        reloaded.Items.Select(i => (i.Id, i.SortOrder, i.AssignedFamilyMemberId))
+            .Should().Equal((t1.Id, 1, null), (t2.Id, 2, member.Id));
+
+        // Resetting when 0 completed returns 0
+        (await _service.ResetListTasksAsync(list.Id)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DuplicateListAsync_ShouldCreateIndependentIncompleteCopy_AndBeIdempotent()
+    {
+        var memberSvc = new FamilyMemberService(_dbFactory);
+        var member = await memberSvc.CreateAsync("Saga");
+        var source = await _service.CreateListAsync("Respackning");
+        var t1 = await _service.AddItemAsync(source.Id, "Pass");
+        var t2 = await _service.AddItemAsync(source.Id, "Laddare", "USB-C");
+        await _service.AssignItemAsync(t2.Id, member.Id);
+        await _service.SetItemCompletedAsync(t1.Id, true);
+
+        var opId = "dup_op_123";
+        var copy1 = await _service.DuplicateListAsync(source.Id, "Respackning – kopia", null, opId);
+        var copy2 = await _service.DuplicateListAsync(source.Id, "Respackning – kopia", null, opId);
+
+        copy1.Id.Should().NotBe(source.Id);
+        copy2.Id.Should().Be(copy1.Id, "idempotent retry must not create duplicate copy");
+        copy1.Name.Should().Be("Respackning – kopia");
+        copy1.Items.Should().HaveCount(2);
+        copy1.Items.Should().OnlyContain(i => !i.IsCompleted && i.CompletedAt == null);
+        copy1.Items.Select(i => i.Id).Should().NotIntersectWith(new[] { t1.Id, t2.Id });
+        copy1.Items.Select(i => (i.Title, i.Notes, i.SortOrder, i.AssignedFamilyMemberId))
+            .Should().Equal(("Pass", null, 1, null), ("Laddare", "USB-C", 2, member.Id));
+
+        // Original list remains unchanged
+        var originalReloaded = await _service.GetListByIdAsync(source.Id);
+        originalReloaded!.Items.Single(i => i.Id == t1.Id).IsCompleted.Should().BeTrue();
+    }
 }

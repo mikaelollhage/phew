@@ -13,6 +13,8 @@ public class TodoItem
     public bool IsCompleted { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public int SortOrder { get; set; }
+    public int? AssignedFamilyMemberId { get; set; }
+    public FamilyMember? AssignedFamilyMember { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

@@ -20,7 +20,8 @@ public sealed class DeletedTodoItemSnapshot
         DateTimeOffset CreatedAt,
         DateTimeOffset UpdatedAt,
         long RestoreGeneration,
-        long ListArchiveEpoch = 0)
+        long ListArchiveEpoch = 0,
+        int? AssignedFamilyMemberId = null)
     {
         this.OriginalItemId = OriginalItemId;
         this.TodoListId = TodoListId;
@@ -33,6 +34,7 @@ public sealed class DeletedTodoItemSnapshot
         this.UpdatedAt = UpdatedAt;
         this.RestoreGeneration = RestoreGeneration;
         this.ListArchiveEpoch = ListArchiveEpoch;
+        this.AssignedFamilyMemberId = AssignedFamilyMemberId;
     }
 
     public int OriginalItemId { get; }
@@ -46,6 +48,7 @@ public sealed class DeletedTodoItemSnapshot
     public DateTimeOffset UpdatedAt { get; }
     public long RestoreGeneration { get; }
     public long ListArchiveEpoch { get; }
+    public int? AssignedFamilyMemberId { get; }
 
     internal bool IsConsumed => _isConsumed;
 
@@ -827,7 +830,8 @@ public class TodoService
                 CreatedAt: item.CreatedAt,
                 UpdatedAt: item.UpdatedAt,
                 RestoreGeneration: _notifier.RestoreGeneration,
-                ListArchiveEpoch: _notifier.GetListArchiveEpoch(item.TodoListId));
+                ListArchiveEpoch: _notifier.GetListArchiveEpoch(item.TodoListId),
+                AssignedFamilyMemberId: item.AssignedFamilyMemberId);
 
             var remaining = item.TodoList.Items
                 .Where(i => i.Id != itemId)
@@ -899,6 +903,7 @@ public class TodoService
                 Notes = normalizedNotes,
                 IsCompleted = snapshot.IsCompleted,
                 CompletedAt = snapshot.IsCompleted ? (snapshot.CompletedAt ?? now) : null,
+                AssignedFamilyMemberId = snapshot.AssignedFamilyMemberId,
                 CreatedAt = snapshot.CreatedAt != default ? snapshot.CreatedAt : now,
                 UpdatedAt = now
             };
@@ -983,6 +988,210 @@ public class TodoService
             await db.SaveChangesAsync(cancellationToken);
             _notifier.NotifyChanged();
             return toDelete.Count;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public async Task<TodoItem> AssignItemAsync(
+        int itemId,
+        int? assignedFamilyMemberId,
+        long? expectedRestoreGeneration = null,
+        CancellationToken cancellationToken = default)
+    {
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var item = await db.TodoItems
+                .Include(i => i.TodoList)
+                .FirstOrDefaultAsync(i => i.Id == itemId, cancellationToken)
+                ?? throw new KeyNotFoundException($"Uppgift med ID {itemId} hittades inte.");
+
+            EnsureListIsWritable(item.TodoList);
+
+            if (assignedFamilyMemberId.HasValue)
+            {
+                var memberExists = await db.FamilyMembers
+                    .AsNoTracking()
+                    .AnyAsync(m => m.Id == assignedFamilyMemberId.Value, cancellationToken);
+                if (!memberExists)
+                {
+                    throw new KeyNotFoundException($"Familjemedlem med ID {assignedFamilyMemberId.Value} hittades inte.");
+                }
+            }
+
+            if (item.AssignedFamilyMemberId == assignedFamilyMemberId)
+            {
+                return item;
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            item.AssignedFamilyMemberId = assignedFamilyMemberId;
+            item.UpdatedAt = now;
+            item.TodoList.UpdatedAt = now;
+
+            await db.SaveChangesAsync(cancellationToken);
+            _notifier.NotifyChanged();
+            return item;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public async Task<int> ResetListTasksAsync(
+        int listId,
+        long? expectedRestoreGeneration = null,
+        CancellationToken cancellationToken = default)
+    {
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var list = await db.TodoLists
+                .Include(l => l.Items)
+                .FirstOrDefaultAsync(l => l.Id == listId, cancellationToken)
+                ?? throw new KeyNotFoundException($"Att göra-lista med ID {listId} hittades inte.");
+
+            EnsureListIsWritable(list);
+
+            var completedItems = list.Items.Where(i => i.IsCompleted).ToList();
+            if (completedItems.Count == 0)
+            {
+                return 0;
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            foreach (var item in completedItems)
+            {
+                item.IsCompleted = false;
+                item.CompletedAt = null;
+                item.UpdatedAt = now;
+            }
+            list.UpdatedAt = now;
+
+            await db.SaveChangesAsync(cancellationToken);
+            _notifier.NotifyChanged();
+            return completedItems.Count;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    public async Task<TodoList> DuplicateListAsync(
+        int listId,
+        string name,
+        long? expectedRestoreGeneration = null,
+        string? clientOperationId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedName = NormalizeListName(name);
+        var normalizedOpId = NormalizeOperationId(clientOperationId);
+
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureRestoreGeneration(expectedRestoreGeneration);
+
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            var currentGen = CurrentRestoreGeneration;
+            if (normalizedOpId != null)
+            {
+                var existingReceipt = await db.OfflineMutationReceipts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        r => r.Module == "todo_dup" && r.OperationId == normalizedOpId && r.RestoreGeneration == currentGen,
+                        cancellationToken);
+
+                if (existingReceipt != null)
+                {
+                    var existingList = await db.TodoLists
+                        .AsNoTracking()
+                        .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
+                        .FirstOrDefaultAsync(l => l.Id == existingReceipt.EntityId, cancellationToken);
+                    if (existingList != null)
+                    {
+                        await tx.CommitAsync(cancellationToken);
+                        return existingList;
+                    }
+                }
+            }
+
+            var allLists = await db.TodoLists
+                .Include(l => l.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Id))
+                .ToListAsync(cancellationToken);
+
+            var sourceList = allLists.FirstOrDefault(l => l.Id == listId)
+                ?? throw new KeyNotFoundException($"Att göra-lista med ID {listId} hittades inte.");
+
+            EnsureUniqueListName(allLists, normalizedName, excludeListId: null);
+
+            var now = _timeProvider.GetUtcNow();
+            var activeLists = allLists
+                .Where(l => !l.IsArchived)
+                .OrderBy(l => l.SortOrder)
+                .ThenBy(l => l.Id)
+                .ToList();
+
+            var orderedSourceItems = sourceList.Items
+                .OrderBy(i => i.SortOrder)
+                .ThenBy(i => i.Id)
+                .ToList();
+
+            var duplicatedList = new TodoList
+            {
+                Name = normalizedName,
+                SortOrder = activeLists.Count + 1,
+                IsArchived = false,
+                ArchivedAt = null,
+                CreatedAt = now,
+                UpdatedAt = now,
+                Items = orderedSourceItems.Select((item, idx) => new TodoItem
+                {
+                    Title = item.Title,
+                    Notes = item.Notes,
+                    IsCompleted = false,
+                    CompletedAt = null,
+                    SortOrder = idx + 1,
+                    AssignedFamilyMemberId = item.AssignedFamilyMemberId,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                }).ToList()
+            };
+
+            activeLists.Add(duplicatedList);
+            NormalizeListSortOrders(activeLists);
+            db.TodoLists.Add(duplicatedList);
+            await db.SaveChangesAsync(cancellationToken);
+
+            if (normalizedOpId != null)
+            {
+                db.OfflineMutationReceipts.Add(new OfflineMutationReceipt
+                {
+                    Module = "todo_dup",
+                    OperationId = normalizedOpId,
+                    EntityId = duplicatedList.Id,
+                    RestoreGeneration = currentGen,
+                    CreatedAt = now
+                });
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            await tx.CommitAsync(cancellationToken);
+            _notifier.NotifyChanged();
+            return duplicatedList;
         }
         finally
         {

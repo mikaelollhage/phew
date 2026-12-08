@@ -410,6 +410,14 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => new { e.TodoListId, e.SortOrder })
                 .HasDatabaseName("IX_TodoItems_TodoListId_SortOrder");
+
+            entity.HasIndex(e => e.AssignedFamilyMemberId)
+                .HasDatabaseName("IX_TodoItems_AssignedFamilyMemberId");
+
+            entity.HasOne(e => e.AssignedFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.AssignedFamilyMemberId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         // FamilyMember

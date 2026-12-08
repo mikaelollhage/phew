@@ -1,53 +1,38 @@
 @page "/todo"
 @page "/att-gora"
+@page "/todo/{ListId:int}"
+@page "/att-gora/{ListId:int}"
+@page "/todo/archived"
+@page "/att-gora/arkiverade"
+@page "/todo/arkiverade"
 @implements IAsyncDisposable
 @inject TodoClient TodoClient
+@inject AdminClient AdminClient
 @inject ConnectivityService Connectivity
 @inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 
-<PageTitle>Att göra — PHEW!</PageTitle>
+<PageTitle>@PageTitleText</PageTitle>
 
 <div class="todo-page-container"
      data-phew-unsaved="@(HasUnsavedEditState() ? "true" : null)"
      data-phew-dirty-on-input="todo"
      data-phew-pending="@(isMutatingServer ? "true" : null)">
-    <div class="page-header todo-page-header">
-        <div>
-            <h1 class="page-title">✅ Att göra</h1>
-            <p class="page-subtitle">Familjens gemensamma att göra-listor i realtid.</p>
-        </div>
 
-        <div class="todo-header-actions">
-            <button type="button"
-                    id="todo-new-list-toggle-btn"
-                    class="btn-primary-custom"
-                    aria-expanded="@(showCreateListForm ? "true" : "false")"
-                    disabled="@(!showCreateListForm && !CanRunServerActions)"
-                    title="@(CanRunServerActions || showCreateListForm ? "Skapa ny lista" : "Kräver serveranslutning")"
-                    @onclick="ToggleCreateListFormAsync">
-                @(showCreateListForm ? "Avbryt" : "+ Ny lista")
-            </button>
-
-            @if (archivedLists.Count > 0)
-            {
-                <button type="button"
-                        id="todo-toggle-archived-btn"
-                        class="btn-secondary-custom @(showArchivedSection ? "is-active" : "")"
-                        aria-expanded="@(showArchivedSection ? "true" : "false")"
-                        @onclick="ToggleArchivedSection">
-                    📦 Arkiverade (@archivedLists.Count)
-                </button>
-            }
-        </div>
-    </div>
+    @if (!string.IsNullOrEmpty(openTaskMenuKey) || openMenuListId.HasValue)
+    {
+        <div class="ingredient-row-menu-backdrop @(openMenuListId.HasValue ? "todo-list-menu-backdrop" : "")"
+             @onclick="CloseAllMenus"
+             @onclick:stopPropagation="true"></div>
+    }
 
     <ContextualFeedback State="feedbackState"
                         Floating="@feedbackState.IsSuccess"
                         CssClass="todo-feedback"
                         ActionText="@undoActionText"
-                        OnAction="HandleUndoDeleteAsync"
-                        OnDismiss="ClearUndoSnapshot" />
+                        OnAction="HandleUndoActionAsync"
+                        OnDismiss="ClearUndoState" />
 
     @if (state.Conflicts.Count > 0 || state.HasConflict)
     {
@@ -103,95 +88,39 @@
         </section>
     }
 
-    @if (showCreateListForm)
-    {
-        <div class="detail-card todo-create-list-card">
-            <form class="todo-create-list-form" @onsubmit="CreateListAsync" @onsubmit:preventDefault>
-                <input id="todo-new-list-input"
-                       type="text"
-                       class="form-input-custom"
-                       maxlength="@TodoList.MaxNameLength"
-                       placeholder="Namn på ny lista, t.ex. Helgfix eller Respackning..."
-                       aria-label="Namn på ny att göra-lista"
-                       @bind="newListName"
-                       @bind:event="oninput" />
-                <button type="submit"
-                        id="todo-create-list-submit-btn"
-                        class="btn-primary-custom"
-                        disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(newListName))">
-                    Skapa lista
-                </button>
-            </form>
-            @if (!string.IsNullOrWhiteSpace(listFormError))
-            {
-                <div class="todo-inline-error" role="alert" style="margin-top: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                    <span>@listFormError</span>
-                    @if (conflictingArchivedListId.HasValue)
-                    {
-                        <button type="button" class="btn-secondary-custom btn-sm" @onclick="ShowConflictingArchivedListAsync">
-                            Visa arkiverad lista
-                        </button>
-                    }
-                </div>
-            }
-        </div>
-    }
-
-    @if (showArchivedSection && archivedLists.Count > 0)
-    {
-        <div class="detail-card todo-archived-drawer">
-            <div class="todo-archived-drawer-header">
-                <h2 class="todo-section-heading">📦 Arkiverade listor (@archivedLists.Count)</h2>
-            </div>
-            <div class="todo-archived-chips">
-                @foreach (var archived in archivedLists)
-                {
-                    var doneCount = archived.Items.Count(i => i.IsCompleted);
-                    var totalCount = archived.Items.Count;
-                    var isCurrent = selectedList?.Id == archived.Id && viewingArchivedList;
-                    <button type="button"
-                            @key="archived.Id"
-                            class="todo-list-pill is-archived @(isCurrent ? "is-selected" : "")"
-                            aria-pressed="@(isCurrent ? "true" : "false")"
-                            @onclick="@(() => RequestSelectListAsync(archived.Id, isArchived: true))">
-                        <span class="todo-list-pill-name">@archived.Name</span>
-                        <span class="todo-list-pill-progress">@doneCount/@totalCount</span>
-                    </button>
-                }
-            </div>
-        </div>
-    }
-
-    @if (!string.IsNullOrEmpty(openTaskMenuKey) || openMenuListId.HasValue)
-    {
-        <div class="ingredient-row-menu-backdrop @(openMenuListId.HasValue ? "todo-list-menu-backdrop" : "")"
-             @onclick="CloseAllMenus"
-             @onclick:stopPropagation="true"></div>
-    }
-
     @if (isInitializing)
     {
-        <div class="detail-card todo-empty-state">
-            <div class="shopping-loading-wrap">
-                <FluentProgressRing />
+        @if (!ListId.HasValue && !IsArchiveOverviewRoute)
+        {
+            <div class="page-header todo-page-header">
+                <div class="todo-header-main">
+                    <h1 class="page-title weekly-page-title">Att göra</h1>
+                </div>
             </div>
+        }
+        <div class="shopping-loading-wrap">
+            <FluentProgressRing />
         </div>
     }
     else if (!string.IsNullOrWhiteSpace(initErrorMessage))
     {
-        <div id="todo-init-error" class="detail-card todo-empty-state" role="alert">
-            <div class="todo-empty-icon" aria-hidden="true">⚠️</div>
-            <h2>Kunde inte läsa in Att göra</h2>
-            <p>@initErrorMessage</p>
+        <div id="todo-init-error" class="shopping-empty-state" role="alert">
+            <div class="shopping-empty-icon is-warning" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" />
+            </div>
+            <p class="shopping-empty-title">Kunde inte läsa in Att göra</p>
+            <p class="shopping-empty-desc">@initErrorMessage</p>
             <button type="button" class="btn-primary-custom" @onclick="RetryInitializeAsync">Försök igen</button>
         </div>
     }
     else if (!state.HasSnapshot)
     {
-        <div class="detail-card todo-empty-state">
-            <div class="todo-empty-icon" aria-hidden="true">✅</div>
-            <h2>Inga att göra-listor hämtade ännu</h2>
-            <p>
+        <div class="shopping-empty-state">
+            <div class="shopping-empty-icon" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size20.CheckboxChecked())" Color="Color.Custom" CustomColor="currentColor" />
+            </div>
+            <p class="shopping-empty-title">Inga att göra-listor hämtade ännu</p>
+            <p class="shopping-empty-desc">
                 @(string.IsNullOrWhiteSpace(state.LastError)
                     ? "Anslut till servern en gång så hämtas listorna till den här enheten."
                     : state.LastError)
@@ -199,326 +128,17 @@
             <button type="button" class="btn-primary-custom" @onclick="SyncNowAsync">Hämta listor</button>
         </div>
     }
+    else if (IsDetailRoute)
+    {
+        @RenderDetailView()
+    }
+    else if (IsArchiveOverviewRoute)
+    {
+        @RenderArchivedOverviewView()
+    }
     else
     {
-        @if (activeLists.Count > 0)
-        {
-            <div class="todo-list-tabs" role="group" aria-label="Aktiva att göra-listor">
-                @for (var listIdx = 0; listIdx < activeLists.Count; listIdx++)
-                {
-                    var list = activeLists[listIdx];
-                    var idx = listIdx;
-                    var doneCount = list.Items.Count(i => i.IsCompleted);
-                    var totalCount = list.Items.Count;
-                    var isSelected = selectedList?.Id == list.Id && !viewingArchivedList;
-                    var isMenuOpen = openMenuListId == list.Id;
-                    var canMoveLeft = idx > 0;
-                    var canMoveRight = idx < activeLists.Count - 1;
-                    var progressPct = totalCount > 0 ? (int)Math.Round(doneCount * 100.0 / totalCount) : 0;
-
-                    <div @key="list.Id"
-                         class="todo-list-pill @(isSelected ? "is-selected" : "") @(isMenuOpen ? "is-menu-open" : "")"
-                         data-todo-list-id="@list.Id">
-                        <div class="todo-list-pill-top">
-                            <button type="button"
-                                    aria-pressed="@(isSelected ? "true" : "false")"
-                                    class="todo-list-pill-select"
-                                    @onclick="@(() => RequestSelectListAsync(list.Id, isArchived: false))">
-                                <span class="todo-list-pill-name">@list.Name</span>
-                                <span class="todo-list-pill-progress">@doneCount/@totalCount</span>
-                            </button>
-
-                            @if (CanRunServerActions)
-                            {
-                                <div class="ingredient-row-menu-anchor todo-list-menu-anchor @(isMenuOpen ? "is-open" : "")"
-                                     @onkeydown="@(e => HandleMenuKeyDown(e))">
-                                    <button type="button"
-                                            id="@($"todo-list-menu-btn-{list.Id}")"
-                                            class="btn-secondary-custom ingredient-row-menu-btn todo-list-menu-btn @(isMenuOpen ? "is-active" : "")"
-                                            title="Åtgärder för lista"
-                                            aria-label="@($"Åtgärder för {list.Name}")"
-                                            aria-haspopup="menu"
-                                            aria-expanded="@(isMenuOpen ? "true" : "false")"
-                                            @onclick="@(() => ToggleListMenu(list.Id))"
-                                            @onclick:stopPropagation="true">
-                                        <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
-                                    </button>
-
-                                    @if (isMenuOpen)
-                                    {
-                                        <div class="ingredient-row-menu-popover todo-list-menu-popover"
-                                             role="menu"
-                                             aria-label="@($"Åtgärder för {list.Name}")"
-                                             @onclick:stopPropagation="true">
-                                            <button type="button"
-                                                    role="menuitem"
-                                                    class="ingredient-row-menu-item todo-list-move-left-btn"
-                                                    disabled="@(!canMoveLeft || isMutatingServer)"
-                                                    @onclick="@(() => MoveListAsync(list, idx - 1))">
-                                                <span class="ingredient-row-menu-icon" aria-hidden="true">←</span>
-                                                <span>Flytta vänster</span>
-                                            </button>
-                                            <button type="button"
-                                                    role="menuitem"
-                                                    class="ingredient-row-menu-item todo-list-move-right-btn"
-                                                    disabled="@(!canMoveRight || isMutatingServer)"
-                                                    @onclick="@(() => MoveListAsync(list, idx + 1))">
-                                                <span class="ingredient-row-menu-icon" aria-hidden="true">→</span>
-                                                <span>Flytta höger</span>
-                                            </button>
-                                            <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
-                                            <button type="button"
-                                                    role="menuitem"
-                                                    class="ingredient-row-menu-item todo-list-rename-btn"
-                                                    disabled="@isMutatingServer"
-                                                    @onclick="@(() => BeginRenameListAsync(list))">
-                                                <span class="ingredient-row-menu-icon" aria-hidden="true">✏️</span>
-                                                <span>Byt namn</span>
-                                            </button>
-                                            <button type="button"
-                                                    role="menuitem"
-                                                    class="ingredient-row-menu-item todo-list-archive-btn"
-                                                    disabled="@isMutatingServer"
-                                                    @onclick="@(() => ArchiveListAsync(list))">
-                                                <span class="ingredient-row-menu-icon" aria-hidden="true">📦</span>
-                                                <span>Arkivera lista</span>
-                                            </button>
-                                            <button type="button"
-                                                    role="menuitem"
-                                                    class="ingredient-row-menu-item todo-list-delete-btn"
-                                                    disabled="@isMutatingServer"
-                                                    @onclick="@(() => PromptDeleteList(list))">
-                                                <span class="ingredient-row-menu-icon" aria-hidden="true">🗑️</span>
-                                                <span>Ta bort lista</span>
-                                            </button>
-                                        </div>
-                                    }
-                                </div>
-                            }
-                        </div>
-                        <span class="todo-list-pill-bar" aria-hidden="true">
-                            <span class="todo-list-pill-bar-fill" style="width: @($"{progressPct}%")"></span>
-                        </span>
-                    </div>
-                }
-            </div>
-        }
-
-        @if (activeLists.Count == 0 && archivedLists.Count == 0)
-        {
-            <div class="detail-card todo-empty-state">
-                <div class="todo-empty-icon" aria-hidden="true">📝</div>
-                <h2>Inga att göra-listor ännu</h2>
-                <p>Skapa din första lista för att komma igång med familjens uppgifter.</p>
-                @if (!showCreateListForm && CanRunServerActions)
-                {
-                    <button type="button" class="btn-primary-custom" @onclick="OpenCreateListFormAsync">
-                        + Skapa första listan
-                    </button>
-                }
-            </div>
-        }
-        else if (selectedList == null)
-        {
-            <div class="detail-card todo-empty-state">
-                <div class="todo-empty-icon" aria-hidden="true">📦</div>
-                <h2>Alla listor är arkiverade</h2>
-                <p>Skapa en ny lista eller öppna en arkiverad lista ovan för att återställa den.</p>
-                @if (!showCreateListForm || !showArchivedSection)
-                {
-                    <div class="todo-empty-actions">
-                        @if (!showCreateListForm && CanRunServerActions)
-                        {
-                            <button type="button" class="btn-primary-custom" @onclick="OpenCreateListFormAsync">
-                                + Ny lista
-                            </button>
-                        }
-                        @if (!showArchivedSection && archivedLists.Count > 0)
-                        {
-                            <button type="button" class="btn-secondary-custom" @onclick="@(() => showArchivedSection = true)">
-                                Visa arkiverade (@archivedLists.Count)
-                            </button>
-                        }
-                    </div>
-                }
-            </div>
-        }
-        else
-        {
-            var openItems = selectedList.Items.Where(i => !i.IsCompleted).ToList();
-            var completedItems = selectedList.Items.Where(i => i.IsCompleted).ToList();
-            var totalCount = selectedList.Items.Count;
-            var doneCount = completedItems.Count;
-            var progressPct = totalCount > 0 ? (int)Math.Round(doneCount * 100.0 / totalCount) : 0;
-
-            <div class="detail-card todo-active-list-card">
-                @if (selectedList.IsArchived)
-                {
-                    <div class="todo-archived-banner" role="status">
-                        <div>
-                            <strong>📦 Arkiverad lista (skrivskyddad)</strong>
-                            <p>Återställ listan för att lägga till, ändra eller bocka av uppgifter.</p>
-                        </div>
-                        @if (CanRunServerActions)
-                        {
-                            <div class="todo-archived-banner-actions">
-                                <button type="button"
-                                        id="todo-rename-archived-list-btn"
-                                        class="btn-secondary-custom"
-                                        disabled="@(isMutatingServer || renamingListId == selectedList.Id)"
-                                        @onclick="@(() => BeginRenameListAsync(selectedList))">
-                                    ✏️ Byt namn
-                                </button>
-                                <button type="button"
-                                        id="todo-restore-list-btn"
-                                        class="btn-primary-custom"
-                                        disabled="@isMutatingServer"
-                                        @onclick="@(() => RestoreListAsync(selectedList))">
-                                    ↩️ Återställ lista
-                                </button>
-                                <button type="button"
-                                        id="todo-delete-list-btn"
-                                        class="btn-danger-custom"
-                                        disabled="@isMutatingServer"
-                                        @onclick="@(() => PromptDeleteList(selectedList))">
-                                    🗑️ Ta bort
-                                </button>
-                            </div>
-                        }
-                    </div>
-                }
-
-                <div class="todo-list-toolbar">
-                    <div class="todo-list-title-block">
-                        @if (renamingListId == selectedList.Id)
-                        {
-                            <form class="todo-rename-list-form"
-                                  @onsubmit="SaveRenameListAsync"
-                                  @onsubmit:preventDefault
-                                  @onkeydown="HandleRenameListKeyDown">
-                                <input id="todo-rename-list-input"
-                                       type="text"
-                                       class="form-input-custom"
-                                       maxlength="@TodoList.MaxNameLength"
-                                       aria-label="Nytt namn på listan"
-                                       @bind="renameListText"
-                                       @bind:event="oninput" />
-                                <button type="submit"
-                                        id="todo-rename-list-save-btn"
-                                        class="btn-primary-custom"
-                                        disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(renameListText))">
-                                    Spara
-                                </button>
-                                <button type="button"
-                                        class="btn-secondary-custom"
-                                        @onclick="CancelRenameList">
-                                    Avbryt
-                                </button>
-                            </form>
-                            @if (!string.IsNullOrWhiteSpace(renameError))
-                            {
-                                <div class="todo-inline-error" role="alert" style="margin-top: 8px;">@renameError</div>
-                            }
-                        }
-                        else
-                        {
-                            <div class="todo-list-title-row">
-                                <h2 class="todo-active-list-title">@selectedList.Name</h2>
-                                <span class="todo-progress-badge">@doneCount av @totalCount klara</span>
-                            </div>
-                            <div class="todo-progress-track" aria-hidden="true">
-                                <div class="todo-progress-fill" style="width: @($"{progressPct}%")"></div>
-                            </div>
-                        }
-                    </div>
-                </div>
-
-                @if (!selectedList.IsArchived)
-                {
-                    <form class="todo-quick-add-form" @onsubmit="AddItemAsync" @onsubmit:preventDefault>
-                        <input id="todo-quick-add-input"
-                               type="text"
-                               class="form-input-custom todo-quick-add-input"
-                               maxlength="@TodoItem.MaxTitleLength"
-                               placeholder="Lägg till uppgift..."
-                               enterkeyhint="done"
-                               aria-label="Lägg till ny uppgift"
-                               autocomplete="off"
-                               value="@CurrentQuickAddDraft"
-                               @oninput="HandleQuickAddInput" />
-                        <button type="submit"
-                                id="todo-quick-add-btn"
-                                class="btn-primary-custom todo-quick-add-btn"
-                                disabled="@string.IsNullOrWhiteSpace(CurrentQuickAddDraft)">
-                            + Lägg till
-                        </button>
-                    </form>
-                }
-
-                @if (totalCount == 0)
-                {
-                    <div class="todo-list-empty-tasks">
-                        <p>Inga uppgifter i den här listan ännu. Lägg till den första uppgiften ovan!</p>
-                    </div>
-                }
-                else
-                {
-                    <section class="todo-task-section" aria-label="Att göra">
-                        <div class="todo-section-header">
-                            <h3 class="todo-section-heading">Att göra (@openItems.Count)</h3>
-                        </div>
-
-                        @if (openItems.Count == 0)
-                        {
-                            <div class="todo-all-done-hint">
-                                <span>Allt är klart! 🎉</span>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="todo-task-list">
-                                @for (var idx = 0; idx < openItems.Count; idx++)
-                                {
-                                    var item = openItems[idx];
-                                    @RenderTaskRow(item, idx, openItems.Count, selectedList.IsArchived)
-                                }
-                            </div>
-                        }
-                    </section>
-
-                    @if (completedItems.Count > 0)
-                    {
-                        <section class="todo-task-section todo-completed-section" aria-label="Klara">
-                            <div class="todo-section-header">
-                                <h3 class="todo-section-heading">Klara (@completedItems.Count)</h3>
-                                @if (!selectedList.IsArchived && CanRunServerActions)
-                                {
-                                    var serverDoneIds = completedItems.Where(i => !i.IsLocalOnly).Select(i => i.Id).ToList();
-                                    if (serverDoneIds.Count > 0)
-                                    {
-                                        <button type="button"
-                                                id="todo-clear-completed-btn"
-                                                class="btn-secondary-custom todo-clear-completed-btn"
-                                                disabled="@isMutatingServer"
-                                                @onclick="@(() => PromptClearCompleted(serverDoneIds))">
-                                            Rensa klara
-                                        </button>
-                                    }
-                                }
-                            </div>
-
-                            <div class="todo-task-list">
-                                @for (var idx = 0; idx < completedItems.Count; idx++)
-                                {
-                                    var item = completedItems[idx];
-                                    @RenderTaskRow(item, idx, completedItems.Count, selectedList.IsArchived)
-                                }
-                            </div>
-                        </section>
-                    }
-                }
-            </div>
-        }
+        @RenderActiveOverviewView()
     }
 </div>
 
@@ -531,6 +151,15 @@
                OnConfirm="ConfirmDeleteListAsync"
                OnCancel="@(() => showDeleteListConfirm = false)" />
 
+<ConfirmDialog IsVisible="showResetTasksConfirm"
+               Title="Återställa uppgifterna?"
+               Message="Alla uppgifter i listan markeras som ej klara. Inga uppgifter tas bort."
+               ConfirmText="Återställ"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Primary"
+               OnConfirm="ConfirmResetListTasksAsync"
+               OnCancel="@(() => { showResetTasksConfirm = false; resetTasksTarget = null; })" />
+
 <ConfirmDialog IsVisible="showClearCompletedConfirm"
                Title="Rensa klara uppgifter?"
                Message="@($"Vill du ta bort {pendingClearCompletedIds.Count} avklarade uppgifter från \"{selectedList?.Name}\"?")"
@@ -539,15 +168,124 @@
                OnConfirm="ConfirmClearCompletedAsync"
                OnCancel="@(() => showClearCompletedConfirm = false)" />
 
-<ConfirmDialog IsVisible="showSwitchListConfirm"
-               Title="Byta lista utan att spara?"
-               Message="Dina osparade ändringar försvinner om du byter lista."
-               ConfirmText="Byt utan att spara"
+<ConfirmDialog IsVisible="showNavigateGuardConfirm"
+               Title="Lämna utan att spara?"
+               Message="Dina osparade ändringar försvinner om du lämnar sidan."
+               ConfirmText="Lämna utan att spara"
                CancelText="Fortsätt redigera"
-               OnConfirm="ConfirmSwitchListAsync"
-               OnCancel="@(() => { showSwitchListConfirm = false; pendingSwitchListId = null; })" />
+               OnConfirm="ConfirmNavigateWithUnsavedAsync"
+               OnCancel="@(() => { showNavigateGuardConfirm = false; pendingNavigationTarget = null; })" />
+
+@if (showDuplicateDialog && duplicateSourceList != null)
+{
+    <div class="modal-backdrop-custom" @onclick="CloseDuplicateDialog">
+        <div class="modal-dialog-custom todo-modal-dialog"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="todo-duplicate-dialog-title"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleDuplicateDialogKeyDown">
+            <h2 id="todo-duplicate-dialog-title" class="todo-modal-title">Duplicera lista</h2>
+            <p class="todo-modal-helper">Alla uppgifter i kopian börjar som ej klara.</p>
+            <form @onsubmit="ConfirmDuplicateListAsync" @onsubmit:preventDefault>
+                <div class="todo-modal-field">
+                    <label class="shopping-edit-label" for="todo-duplicate-list-name-input">Namn på den nya listan</label>
+                    <input id="todo-duplicate-list-name-input"
+                           type="text"
+                           class="form-input-custom"
+                           maxlength="@TodoList.MaxNameLength"
+                           @bind="duplicateListName"
+                           @bind:event="oninput" />
+                </div>
+                @if (!string.IsNullOrWhiteSpace(duplicateDialogError))
+                {
+                    <div class="todo-inline-error" role="alert">@duplicateDialogError</div>
+                }
+                <div class="todo-modal-actions">
+                    <button type="button" class="shopping-contextual-action-btn" @onclick="CloseDuplicateDialog">Avbryt</button>
+                    <button type="submit"
+                            id="todo-duplicate-confirm-btn"
+                            class="btn-primary-custom"
+                            disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(duplicateListName))">
+                        Duplicera
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+
+@if (showAssignDialog && assignTargetItem != null)
+{
+    var assignableMembers = GetAssignableMembers(assignTargetItem.AssignedFamilyMemberId);
+    <div class="modal-backdrop-custom" @onclick="CloseAssignDialog">
+        <div class="modal-dialog-custom todo-modal-dialog"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="todo-assign-dialog-title"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleAssignDialogKeyDown">
+            <h2 id="todo-assign-dialog-title" class="todo-modal-title">Tilldela person</h2>
+            <p class="todo-modal-subtitle">@assignTargetItem.Title</p>
+            <div class="todo-assign-list" role="listbox" aria-label="Familjemedlemmar">
+                <button type="button"
+                        class="todo-assign-option @(assignTargetItem.AssignedFamilyMemberId == null ? "is-selected" : "")"
+                        role="option"
+                        aria-selected="@(assignTargetItem.AssignedFamilyMemberId == null ? "true" : "false")"
+                        disabled="@isMutatingServer"
+                        @onclick="@(() => SelectAssigneeAsync(null))">
+                    <span class="todo-assign-option-main">
+                        <span class="todo-assign-dot is-none" aria-hidden="true"></span>
+                        <span>Ingen person</span>
+                    </span>
+                    @if (assignTargetItem.AssignedFamilyMemberId == null)
+                    {
+                        <span class="todo-assign-check" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                    }
+                </button>
+
+                @foreach (var member in assignableMembers)
+                {
+                    var isSelected = assignTargetItem.AssignedFamilyMemberId == member.Id;
+                    var colorHex = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey).Hex;
+                    <button type="button"
+                            @key="member.Id"
+                            class="todo-assign-option @(isSelected ? "is-selected" : "")"
+                            role="option"
+                            aria-selected="@(isSelected ? "true" : "false")"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => SelectAssigneeAsync(member.Id))">
+                        <span class="todo-assign-option-main">
+                            <span class="todo-assign-dot" style="@($"background-color: {colorHex};")" aria-hidden="true"></span>
+                            <span>
+                                @member.Name
+                                @if (!member.IsActive)
+                                {
+                                    <span class="todo-assign-inactive"> (inaktiv)</span>
+                                }
+                            </span>
+                        </span>
+                        @if (isSelected)
+                        {
+                            <span class="todo-assign-check" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                        }
+                    </button>
+                }
+            </div>
+            <div class="todo-modal-actions">
+                <button type="button" class="shopping-contextual-action-btn" @onclick="CloseAssignDialog">Avbryt</button>
+            </div>
+        </div>
+    </div>
+}
 
 @code {
+    [Parameter] public int? ListId { get; set; }
+
     private TodoWasmStateDto state = new();
     private DotNetObjectReference<TodoPage>? _dotNetRef;
     private bool isInitializing = true;
@@ -558,10 +296,8 @@
     private List<TodoListDto> activeLists = new();
     private List<TodoListDto> archivedLists = new();
     private TodoListDto? selectedList;
-    private int? selectedActiveListId;
-    private bool viewingArchivedList;
-    private bool showArchivedSection;
-    private bool hasInitializedSelection;
+    private List<FamilyMemberSummaryDto> familyMembers = new();
+    private Dictionary<int, FamilyMemberSummaryDto> memberById = new();
 
     private readonly Dictionary<int, string> quickAddDraftsByListId = new();
 
@@ -589,30 +325,93 @@
     private bool showDeleteListConfirm;
     private TodoListDto? deleteListTarget;
 
+    private bool showResetTasksConfirm;
+    private TodoListDto? resetTasksTarget;
+
+    private bool showDuplicateDialog;
+    private TodoListDto? duplicateSourceList;
+    private string duplicateListName = string.Empty;
+    private string? duplicateDialogError;
+    private string? duplicateClientOperationId;
+
+    private bool showAssignDialog;
+    private TodoItemDto? assignTargetItem;
+
     private bool showClearCompletedConfirm;
     private List<int> pendingClearCompletedIds = new();
 
-    private bool showSwitchListConfirm;
-    private int? pendingSwitchListId;
-    private bool pendingSwitchIsArchived;
+    private bool showNavigateGuardConfirm;
+    private string? pendingNavigationTarget;
 
     private readonly FeedbackState feedbackState = new();
     private DeletedTodoSnapshotDto? undoSnapshot;
     private LocalDeletedTodoUndo? undoLocalDeletedItem;
-    private string? undoActionText => (undoSnapshot != null || undoLocalDeletedItem != null) ? "Ångra" : null;
+    private CompletionUndoState? undoCompletionState;
+    private string? undoActionText =>
+        (undoSnapshot != null || undoLocalDeletedItem != null || undoCompletionState != null)
+            ? "Ångra"
+            : null;
+
+    // Drag & drop state (lists and items)
+    private int? draggedListId;
+    private int? dragOverListId;
+    private int? draggedItemId;
+    private int? dragOverItemId;
 
     private sealed record LocalDeletedTodoUndo(int TodoListId, string Title, string? Notes, bool WasCompleted);
+    private sealed record CompletionUndoState(int TodoListId, int ItemId, string? LocalItemId, bool RestoreToCompleted);
 
     private bool CanRunServerActions => state.BrowserOnline && state.ServerReachable;
+
+    private bool IsDetailRoute => ListId.HasValue;
+    private bool IsArchiveOverviewRoute => !ListId.HasValue && IsArchivedPath(Navigation.Uri);
+
+    private string BaseRoutePrefix
+    {
+        get
+        {
+            var rel = Navigation.ToBaseRelativePath(Navigation.Uri).Trim('/');
+            return rel.StartsWith("att-gora", StringComparison.OrdinalIgnoreCase) ? "/att-gora" : "/todo";
+        }
+    }
+
+    private string PageTitleText => IsDetailRoute && selectedList != null
+        ? $"{selectedList.Name} — Att göra — PHEW!"
+        : IsArchiveOverviewRoute
+            ? "Arkiverade listor — Att göra — PHEW!"
+            : "Att göra — PHEW!";
 
     private string CurrentQuickAddDraft =>
         selectedList != null && quickAddDraftsByListId.TryGetValue(selectedList.Id, out var draft)
             ? draft
             : string.Empty;
 
+    private static bool IsArchivedPath(string uri)
+    {
+        var clean = uri.Split('?', '#')[0].TrimEnd('/');
+        return clean.EndsWith("/archived", StringComparison.OrdinalIgnoreCase)
+            || clean.EndsWith("/arkiverade", StringComparison.OrdinalIgnoreCase);
+    }
+
     protected override void OnInitialized()
     {
         RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        RealtimeEvents.OnReconnected += HandleRealtimeReconnected;
+        Navigation.LocationChanged += HandleLocationChanged;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (isDisposed) return;
+        CloseAllMenus();
+        ReconcileSelection();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    protected override void OnParametersSet()
+    {
+        CloseAllMenus();
+        ReconcileSelection();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -624,11 +423,718 @@
         }
     }
 
-    private RenderFragment RenderTaskRow(TodoItemDto item, int groupIndex, int groupCount, bool isReadOnly) => __builder =>
+    private RenderFragment RenderActiveOverviewView() => __builder =>
     {
-        var isLocalMutable = item.IsLocalOnly && item.CanMutateLocally && !string.IsNullOrWhiteSpace(item.LocalItemId);
+        <div class="page-header todo-page-header">
+            <div class="todo-header-main">
+                <h1 class="page-title weekly-page-title">Att göra</h1>
+                @if (activeLists.Count > 0)
+                {
+                    <p class="todo-header-summary" aria-live="polite">
+                        @(activeLists.Count == 1 ? "1 aktiv lista" : $"{activeLists.Count} aktiva listor")
+                    </p>
+                }
+            </div>
+
+            @if (!showCreateListForm)
+            {
+                <div class="todo-header-actions">
+                    <button type="button"
+                            id="todo-new-list-toggle-btn"
+                            class="btn-primary-custom todo-new-list-btn"
+                            aria-expanded="false"
+                            disabled="@(!CanRunServerActions)"
+                            title="@(CanRunServerActions ? "Skapa ny lista" : "Kräver serveranslutning")"
+                            @onclick="OpenCreateListFormAsync">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Ny lista</span>
+                    </button>
+                </div>
+            }
+        </div>
+
+        @if (showCreateListForm)
+        {
+            @RenderCreateListForm()
+        }
+
+        @if (activeLists.Count == 0)
+        {
+            <div class="shopping-empty-state todo-empty-state-surface">
+                <img src="/images/illustrations/todo-no-lists.svg"
+                     alt=""
+                     width="152"
+                     height="120"
+                     class="shopping-empty-illustration"
+                     aria-hidden="true"
+                     decoding="async" />
+                <p class="shopping-empty-title">Vad vill ni få gjort?</p>
+                <p class="shopping-empty-desc">
+                    @(archivedLists.Count > 0
+                        ? "Alla listor är arkiverade. Skapa en ny lista eller återställ en arkiverad lista."
+                        : "Skapa er första lista och samla familjens uppgifter på ett ställe.")
+                </p>
+                @if (!showCreateListForm && CanRunServerActions)
+                {
+                    <button type="button"
+                            id="todo-empty-create-list-btn"
+                            class="btn-primary-custom"
+                            @onclick="OpenCreateListFormAsync">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Skapa lista</span>
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <ul class="todo-overview-list" aria-label="Aktiva att göra-listor">
+                @for (var listIdx = 0; listIdx < activeLists.Count; listIdx++)
+                {
+                    var list = activeLists[listIdx];
+                    var idx = listIdx;
+                    var totalCount = list.Items.Count;
+                    var doneCount = list.Items.Count(i => i.IsCompleted);
+                    var isAllDone = totalCount > 0 && doneCount == totalCount;
+                    var isMenuOpen = openMenuListId == list.Id;
+                    var progressPct = totalCount > 0 ? (int)Math.Round(doneCount * 100.0 / totalCount) : 0;
+                    var isRenaming = renamingListId == list.Id;
+                    var dragClass = GetListRowDragCssClass(list, idx);
+
+                    <li @key="list.Id"
+                        class="todo-overview-list-row @(isMenuOpen ? "has-open-menu" : "") @(isAllDone ? "is-all-done" : "") @dragClass"
+                        data-todo-list-id="@list.Id"
+                        @ondragover="@(() => HandleDragOverList(list.Id))"
+                        @ondragover:preventDefault="true"
+                        @ondragenter="@(() => HandleDragEnterList(list.Id))"
+                        @ondragleave="@(() => HandleDragLeaveList(list.Id))"
+                        @ondrop="@(() => HandleDropOnListAsync(list.Id))">
+                        @if (isRenaming)
+                        {
+                            @RenderRenameListForm()
+                        }
+                        else
+                        {
+                            <div class="todo-overview-row-drag">
+                                <button type="button"
+                                        class="shopping-drag-handle todo-list-drag-handle"
+                                        draggable="@(CanRunServerActions ? "true" : "false")"
+                                        disabled="@(!CanRunServerActions || isMutatingServer)"
+                                        title="@(CanRunServerActions ? $"Dra för att flytta {list.Name}" : "Kräver serveranslutning")"
+                                        aria-label="@($"Dra för att flytta {list.Name}")"
+                                        @ondragstart="@(() => HandleDragStartList(list.Id))"
+                                        @ondragend="HandleListDragEnd"
+                                        @onclick:stopPropagation="true">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ReOrderDotsVertical())" Color="Color.Custom" CustomColor="currentColor" />
+                                </button>
+                            </div>
+
+                            <button type="button"
+                                    class="todo-overview-row-main"
+                                    @onclick="@(() => NavigateToListAsync(list.Id))">
+                                <span class="todo-overview-row-text">
+                                    <span class="todo-overview-row-title">@list.Name</span>
+                                    <span class="todo-overview-row-summary @(isAllDone ? "is-done" : "")">
+                                        @if (isAllDone)
+                                        {
+                                            <span class="todo-overview-done-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span>Alla uppgifter klara</span>
+                                        }
+                                        else if (totalCount == 0)
+                                        {
+                                            <span>Inga uppgifter</span>
+                                        }
+                                        else
+                                        {
+                                            <span>@($"{doneCount} av {totalCount} klara")</span>
+                                        }
+                                    </span>
+                                    @if (totalCount > 0)
+                                    {
+                                        <span class="todo-overview-progress-track" aria-hidden="true">
+                                            <span class="todo-overview-progress-fill @(isAllDone ? "is-done" : "")" style="width: @($"{progressPct}%")"></span>
+                                        </span>
+                                    }
+                                </span>
+                                <span class="todo-overview-row-chevron" aria-hidden="true">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                </span>
+                            </button>
+
+                            <div class="todo-overview-row-actions">
+                                @RenderListMenu(list, idx, activeLists.Count, includeOrdering: true)
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+
+        <div class="todo-archive-entry-wrap">
+            <button type="button"
+                    id="todo-archive-entry-btn"
+                    class="todo-archive-entry-btn"
+                    @onclick="NavigateToArchiveOverviewAsync">
+                <span class="todo-archive-entry-left">
+                    <span class="todo-archive-entry-icon" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Archive())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                    <span class="todo-archive-entry-label">@(archivedLists.Count > 0 ? $"Arkiverade listor ({archivedLists.Count})" : "Arkiverade listor")</span>
+                </span>
+                <span class="todo-overview-row-chevron" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+            </button>
+        </div>
+    };
+
+    private RenderFragment RenderArchivedOverviewView() => __builder =>
+    {
+        <div class="todo-detail-nav-row">
+            <button type="button"
+                    id="todo-back-to-overview-btn"
+                    class="shopping-contextual-action-btn todo-back-btn"
+                    @onclick="NavigateToOverviewAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Alla listor</span>
+            </button>
+        </div>
+
+        <div class="page-header todo-page-header">
+            <div class="todo-header-main">
+                <h1 class="page-title weekly-page-title">Arkiverade listor</h1>
+                @if (archivedLists.Count > 0)
+                {
+                    <p class="todo-header-summary" aria-live="polite">
+                        @(archivedLists.Count == 1 ? "1 arkiverad lista" : $"{archivedLists.Count} arkiverade listor")
+                    </p>
+                }
+            </div>
+        </div>
+
+        @if (archivedLists.Count == 0)
+        {
+            <div class="shopping-empty-state">
+                <div class="shopping-empty-icon" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Archive())" Color="Color.Custom" CustomColor="currentColor" />
+                </div>
+                <p class="shopping-empty-title">Inga arkiverade listor</p>
+                <p class="shopping-empty-desc">Listor som arkiveras hamnar här och kan återställas när som helst.</p>
+            </div>
+        }
+        else
+        {
+            <ul class="todo-overview-list todo-archived-list" aria-label="Arkiverade listor">
+                @foreach (var archived in archivedLists)
+                {
+                    var totalCount = archived.Items.Count;
+                    var doneCount = archived.Items.Count(i => i.IsCompleted);
+                    var isMenuOpen = openMenuListId == archived.Id;
+                    var isRenaming = renamingListId == archived.Id;
+
+                    <li @key="archived.Id"
+                        class="todo-overview-list-row is-archived @(isMenuOpen ? "has-open-menu" : "")"
+                        data-todo-list-id="@archived.Id">
+                        @if (isRenaming)
+                        {
+                            @RenderRenameListForm()
+                        }
+                        else
+                        {
+                            <button type="button"
+                                    class="todo-overview-row-main"
+                                    @onclick="@(() => NavigateToListAsync(archived.Id))">
+                                <span class="todo-overview-row-text">
+                                    <span class="todo-overview-row-title">@archived.Name</span>
+                                    <span class="todo-overview-row-summary">
+                                        @(totalCount == 0 ? "Inga uppgifter" : $"{doneCount} av {totalCount} klara")
+                                    </span>
+                                </span>
+                                <span class="todo-overview-row-chevron" aria-hidden="true">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                </span>
+                            </button>
+
+                            <div class="todo-overview-row-actions">
+                                @RenderArchivedListMenu(archived)
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    };
+
+    private RenderFragment RenderDetailView() => __builder =>
+    {
+        if (selectedList == null)
+        {
+            <div class="todo-detail-nav-row">
+                <button type="button"
+                        id="todo-back-to-overview-btn"
+                        class="shopping-contextual-action-btn todo-back-btn"
+                        @onclick="NavigateToOverviewAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Alla listor</span>
+                </button>
+            </div>
+            <div class="shopping-empty-state">
+                <p class="shopping-empty-title">Listan hittades inte</p>
+                <p class="shopping-empty-desc">Listan kan ha tagits bort på en annan enhet.</p>
+                <button type="button" class="btn-primary-custom" @onclick="NavigateToOverviewAsync">Tillbaka till alla listor</button>
+            </div>
+            return;
+        }
+
+        var openItems = selectedList.Items.Where(i => !i.IsCompleted).ToList();
+        var completedItems = selectedList.Items.Where(i => i.IsCompleted).ToList();
+        var totalCount = selectedList.Items.Count;
+        var doneCount = completedItems.Count;
+        var progressPct = totalCount > 0 ? (int)Math.Round(doneCount * 100.0 / totalCount) : 0;
+        var isArchived = selectedList.IsArchived;
+
+        <div class="todo-detail-nav-row">
+            <button type="button"
+                    id="todo-back-to-overview-btn"
+                    class="shopping-contextual-action-btn todo-back-btn"
+                    @onclick="@(() => isArchived ? NavigateToArchiveOverviewAsync() : NavigateToOverviewAsync())">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>@(isArchived ? "Arkiverade listor" : "Alla listor")</span>
+            </button>
+        </div>
+
+        <div class="todo-detail-header @(openMenuListId == selectedList.Id ? "has-open-menu" : "")">
+            @if (renamingListId == selectedList.Id)
+            {
+                @RenderRenameListForm()
+            }
+            else
+            {
+                <div class="todo-detail-title-row">
+                    <div class="todo-detail-title-wrap">
+                        <h1 class="page-title weekly-page-title todo-detail-title">@selectedList.Name</h1>
+                        <p class="todo-detail-summary" aria-live="polite">
+                            @if (totalCount == 0)
+                            {
+                                <span>Inga uppgifter</span>
+                            }
+                            else
+                            {
+                                <span>@($"{doneCount} av {totalCount} klara · {openItems.Count} kvar")</span>
+                            }
+                        </p>
+                    </div>
+                    <div class="todo-detail-header-actions">
+                        @if (isArchived)
+                        {
+                            @RenderArchivedListMenu(selectedList)
+                        }
+                        else
+                        {
+                            @RenderListMenu(selectedList, 0, 1, includeOrdering: false)
+                        }
+                    </div>
+                </div>
+                @if (totalCount > 0)
+                {
+                    <div class="todo-detail-progress-track" aria-hidden="true">
+                        <div class="todo-detail-progress-fill @(openItems.Count == 0 ? "is-done" : "")" style="width: @($"{progressPct}%")"></div>
+                    </div>
+                }
+            }
+        </div>
+
+        @if (isArchived)
+        {
+            <div class="todo-archived-notice" role="status">
+                <div class="todo-archived-notice-text">
+                    <strong>Arkiverad lista</strong>
+                    <span>Återställ listan för att lägga till, ändra eller klarmarkera uppgifter.</span>
+                </div>
+                @if (CanRunServerActions)
+                {
+                    <button type="button"
+                            id="todo-restore-list-btn"
+                            class="btn-primary-custom todo-restore-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => RestoreListAsync(selectedList))">
+                        Återställ lista
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            <form class="shopping-quick-add-area todo-quick-add-area" @onsubmit="AddItemAsync" @onsubmit:preventDefault>
+                <div class="shopping-quick-add-row">
+                    <input id="todo-quick-add-input"
+                           type="text"
+                           class="form-input-custom shopping-manual-input"
+                           maxlength="@TodoItem.MaxTitleLength"
+                           placeholder="Lägg till uppgift…"
+                           enterkeyhint="done"
+                           aria-label="Lägg till uppgift"
+                           autocomplete="off"
+                           value="@CurrentQuickAddDraft"
+                           @oninput="HandleQuickAddInput" />
+                    <button type="submit"
+                            id="todo-quick-add-btn"
+                            class="btn-primary-custom shopping-add-btn"
+                            aria-label="Lägg till uppgift"
+                            title="Lägg till uppgift">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                    </button>
+                </div>
+            </form>
+        }
+
+        @if (totalCount == 0)
+        {
+            @if (isArchived)
+            {
+                <div class="shopping-empty-state todo-archived-empty-state">
+                    <div class="shopping-empty-icon" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Archive())" Color="Color.Custom" CustomColor="currentColor" />
+                    </div>
+                    <p class="shopping-empty-title">Inga uppgifter</p>
+                    <p class="shopping-empty-desc">Den här arkiverade listan innehåller inga uppgifter.</p>
+                </div>
+            }
+            else
+            {
+                <div class="shopping-empty-state">
+                    <img src="/images/illustrations/todo-empty-list.svg"
+                         alt=""
+                         width="152"
+                         height="120"
+                         class="shopping-empty-illustration"
+                         aria-hidden="true"
+                         decoding="async" />
+                    <p class="shopping-empty-title">Vad ska göras?</p>
+                    <p class="shopping-empty-desc">Lägg till den första uppgiften i listan.</p>
+                </div>
+            }
+        }
+        else
+        {
+            @if (openItems.Count == 0)
+            {
+                <div class="shopping-empty-state shopping-all-completed-state" role="status">
+                    <img src="/images/illustrations/todo-completed.svg"
+                         alt=""
+                         width="152"
+                         height="120"
+                         class="shopping-empty-illustration"
+                         aria-hidden="true"
+                         decoding="async" />
+                    <p class="shopping-empty-title">Allt är klart!</p>
+                    <p class="shopping-empty-desc">
+                        @(isArchived
+                            ? "Alla uppgifter i den här arkiverade listan är slutförda."
+                            : "Alla uppgifter i den här listan är slutförda.")
+                    </p>
+                </div>
+            }
+            else
+            {
+                <ul class="ingredient-list todo-items-list todo-unchecked-list" aria-label="Att göra">
+                    @for (var idx = 0; idx < openItems.Count; idx++)
+                    {
+                        var item = openItems[idx];
+                        @RenderTaskRow(item, idx, openItems.Count, isArchived, openItems)
+                    }
+                </ul>
+            }
+
+            @if (completedItems.Count > 0)
+            {
+                <div class="shopping-checked-section todo-completed-section">
+                    <div class="shopping-checked-header">
+                        <h2 class="shopping-checked-title">Klart (@completedItems.Count)</h2>
+                        @if (!isArchived && CanRunServerActions)
+                        {
+                            var serverDoneIds = completedItems.Where(i => !i.IsLocalOnly).Select(i => i.Id).ToList();
+                            if (serverDoneIds.Count > 0)
+                            {
+                                <button type="button"
+                                        id="todo-clear-completed-btn"
+                                        class="shopping-contextual-action-btn shopping-clear-checked-btn"
+                                        disabled="@isMutatingServer"
+                                        @onclick="@(() => PromptClearCompleted(serverDoneIds))">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Rensa klara</span>
+                                </button>
+                            }
+                        }
+                    </div>
+                    <ul class="ingredient-list todo-items-list todo-completed-list" aria-label="Klart">
+                        @for (var idx = 0; idx < completedItems.Count; idx++)
+                        {
+                            var item = completedItems[idx];
+                            @RenderTaskRow(item, idx, completedItems.Count, isArchived, completedItems)
+                        }
+                    </ul>
+                </div>
+            }
+        }
+    };
+
+    private RenderFragment RenderCreateListForm() => __builder =>
+    {
+        <div class="todo-create-list-panel">
+            <form class="todo-create-list-form" @onsubmit="CreateListAsync" @onsubmit:preventDefault>
+                <div class="todo-create-list-field">
+                    <label class="shopping-edit-label" for="todo-new-list-input">Listans namn</label>
+                    <input id="todo-new-list-input"
+                           type="text"
+                           class="form-input-custom"
+                           maxlength="@TodoList.MaxNameLength"
+                           placeholder="T.ex. Helgfix"
+                           @bind="newListName"
+                           @bind:event="oninput" />
+                </div>
+                <div class="todo-create-list-actions">
+                    <button type="submit"
+                            id="todo-create-list-submit-btn"
+                            class="btn-primary-custom"
+                            disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(newListName))">
+                        Skapa lista
+                    </button>
+                    <button type="button"
+                            class="shopping-contextual-action-btn"
+                            @onclick="CancelCreateList">
+                        Avbryt
+                    </button>
+                </div>
+            </form>
+            @if (!string.IsNullOrWhiteSpace(listFormError))
+            {
+                <div class="todo-inline-error" role="alert">
+                    <span>@listFormError</span>
+                    @if (conflictingArchivedListId.HasValue)
+                    {
+                        <button type="button" class="shopping-contextual-action-btn" @onclick="ShowConflictingArchivedListAsync">
+                            Visa arkiverad lista
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderRenameListForm() => __builder =>
+    {
+        <div class="todo-rename-list-panel">
+            <form class="todo-rename-list-form"
+                  @onsubmit="SaveRenameListAsync"
+                  @onsubmit:preventDefault
+                  @onkeydown="HandleRenameListKeyDown">
+                <div class="todo-create-list-field">
+                    <label class="shopping-edit-label" for="todo-rename-list-input">Listans namn</label>
+                    <input id="todo-rename-list-input"
+                           type="text"
+                           class="form-input-custom"
+                           maxlength="@TodoList.MaxNameLength"
+                           @bind="renameListText"
+                           @bind:event="oninput" />
+                </div>
+                <div class="todo-create-list-actions">
+                    <button type="submit"
+                            id="todo-rename-list-save-btn"
+                            class="btn-primary-custom"
+                            disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(renameListText))">
+                        Spara
+                    </button>
+                    <button type="button"
+                            class="shopping-contextual-action-btn"
+                            @onclick="CancelRenameList">
+                        Avbryt
+                    </button>
+                </div>
+            </form>
+            @if (!string.IsNullOrWhiteSpace(renameError))
+            {
+                <div class="todo-inline-error" role="alert">@renameError</div>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderListMenu(TodoListDto list, int index, int count, bool includeOrdering) => __builder =>
+    {
+        var isMenuOpen = openMenuListId == list.Id;
+        var canMoveUp = includeOrdering && index > 0;
+        var canMoveDown = includeOrdering && index < count - 1;
+        var hasCompleted = list.Items.Any(i => i.IsCompleted);
+
+        <div class="ingredient-row-menu-anchor todo-list-menu-anchor @(isMenuOpen ? "is-open" : "")"
+             @onkeydown="@(e => HandleMenuKeyDown(e))">
+            <button type="button"
+                    id="@($"todo-list-menu-btn-{list.Id}")"
+                    class="btn-secondary-custom ingredient-row-menu-btn todo-row-menu-btn todo-list-menu-btn @(isMenuOpen ? "is-active" : "")"
+                    disabled="@(!CanRunServerActions)"
+                    title="@(CanRunServerActions ? "Åtgärder för lista" : "Kräver serveranslutning")"
+                    aria-label="@($"Åtgärder för {list.Name}")"
+                    aria-haspopup="menu"
+                    aria-expanded="@(isMenuOpen ? "true" : "false")"
+                    @onclick="@(() => ToggleListMenu(list.Id))"
+                    @onclick:stopPropagation="true">
+                <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+
+            @if (isMenuOpen && CanRunServerActions)
+            {
+                <div class="ingredient-row-menu-popover todo-list-menu-popover"
+                     role="menu"
+                     aria-label="@($"Åtgärder för {list.Name}")"
+                     @onclick:stopPropagation="true">
+                    @if (includeOrdering)
+                    {
+                        <button type="button"
+                                role="menuitem"
+                                class="ingredient-row-menu-item todo-list-move-up-btn"
+                                disabled="@(!canMoveUp || isMutatingServer)"
+                                @onclick="@(() => MoveListAsync(list, -1))">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Flytta upp</span>
+                        </button>
+                        <button type="button"
+                                role="menuitem"
+                                class="ingredient-row-menu-item todo-list-move-down-btn"
+                                disabled="@(!canMoveDown || isMutatingServer)"
+                                @onclick="@(() => MoveListAsync(list, 1))">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Flytta ned</span>
+                        </button>
+                        <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                    }
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-rename-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => BeginRenameListAsync(list))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Byt namn</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-duplicate-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => OpenDuplicateDialogAsync(list))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Duplicera lista</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-reset-btn"
+                            disabled="@(!hasCompleted || isMutatingServer)"
+                            @onclick="@(() => PromptResetListTasks(list))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUndo())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Återställ uppgifter</span>
+                    </button>
+                    <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-archive-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => ArchiveListAsync(list))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Arkivera lista</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item is-danger todo-list-delete-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => PromptDeleteList(list))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Ta bort lista</span>
+                    </button>
+                </div>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderArchivedListMenu(TodoListDto archived) => __builder =>
+    {
+        var isMenuOpen = openMenuListId == archived.Id;
+        <div class="ingredient-row-menu-anchor todo-list-menu-anchor @(isMenuOpen ? "is-open" : "")"
+             @onkeydown="@(e => HandleMenuKeyDown(e))">
+            <button type="button"
+                    id="@($"todo-list-menu-btn-{archived.Id}")"
+                    class="btn-secondary-custom ingredient-row-menu-btn todo-row-menu-btn todo-list-menu-btn @(isMenuOpen ? "is-active" : "")"
+                    disabled="@(!CanRunServerActions)"
+                    title="@(CanRunServerActions ? "Åtgärder för arkiverad lista" : "Kräver serveranslutning")"
+                    aria-label="@($"Åtgärder för {archived.Name}")"
+                    aria-haspopup="menu"
+                    aria-expanded="@(isMenuOpen ? "true" : "false")"
+                    @onclick="@(() => ToggleListMenu(archived.Id))"
+                    @onclick:stopPropagation="true">
+                <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+
+            @if (isMenuOpen && CanRunServerActions)
+            {
+                <div class="ingredient-row-menu-popover todo-list-menu-popover"
+                     role="menu"
+                     aria-label="@($"Åtgärder för {archived.Name}")"
+                     @onclick:stopPropagation="true">
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-rename-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => BeginRenameListAsync(archived))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Byt namn</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item todo-list-restore-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => RestoreListAsync(archived))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUndo())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Återställ lista</span>
+                    </button>
+                    <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item is-danger todo-list-delete-btn"
+                            disabled="@isMutatingServer"
+                            @onclick="@(() => PromptDeleteList(archived))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
+                        <span>Ta bort lista</span>
+                    </button>
+                </div>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderTaskRow(TodoItemDto item, int groupIndex, int groupCount, bool isReadOnly, List<TodoItemDto> groupItems) => __builder =>
+    {
+        var isLocalMutable = !string.IsNullOrWhiteSpace(item.LocalItemId) && item.CanMutateLocally;
         var isServerMutable = !item.IsLocalOnly && CanRunServerActions;
-        var isEditing = !isReadOnly && (isLocalMutable
+        var showLocalBadge = item.IsOfflinePending || (item.IsLocalOnly && !CanRunServerActions);
+        var isEditing = !isReadOnly && (isLocalMutable && (!CanRunServerActions || item.IsLocalOnly)
             ? editingLocalItemId == item.LocalItemId
             : (!item.IsLocalOnly && editingItemId == item.Id));
         var canShowMenu = !isReadOnly && !isEditing && (isServerMutable || isLocalMutable);
@@ -636,30 +1142,36 @@
         var isMenuOpen = canShowMenu && openTaskMenuKey == rowKey;
         var canMoveUp = groupIndex > 0;
         var canMoveDown = groupIndex < groupCount - 1;
+        var dragClass = !item.IsCompleted ? GetItemRowDragCssClass(item, groupIndex, groupItems) : string.Empty;
 
-        <div @key="rowKey"
-             class="todo-task-row @(item.IsCompleted ? "is-completed" : "") @(isEditing ? "is-editing" : "")"
-             data-todo-item-id="@item.Id">
-            <button type="button"
-                    class="todo-check-btn @(item.IsCompleted ? "is-checked" : "")"
-                    disabled="@(isReadOnly || isMutatingServer)"
-                    aria-label="@(item.IsCompleted ? $"Återöppna {item.Title}" : $"Markera {item.Title} som klar")"
-                    aria-pressed="@(item.IsCompleted ? "true" : "false")"
-                    @onclick="@(() => ToggleCompletedAsync(item, !item.IsCompleted))">
-                @if (item.IsCompleted)
-                {
-                    <span class="todo-check-mark" aria-hidden="true">✓</span>
-                }
-            </button>
+        var assignee = item.AssignedFamilyMemberId.HasValue && memberById.TryGetValue(item.AssignedFamilyMemberId.Value, out var m)
+            ? m
+            : null;
+        var assigneeColorHex = assignee != null ? FamilyMemberColorPalette.ResolveOrDefault(assignee.ColorKey).Hex : null;
 
-            <div class="todo-task-content">
-                @if (isEditing)
-                {
-                    <form class="todo-inline-edit-form"
-                          @onsubmit="SaveEditItemAsync"
-                          @onsubmit:preventDefault
-                          @onkeydown="HandleEditKeyDown">
-                        <div class="todo-inline-edit-primary">
+        <li @key="rowKey"
+            class="ingredient-item todo-task-row @(item.IsCompleted ? "is-completed" : "") @(isEditing ? "is-editing" : "") @(isMenuOpen ? "has-open-menu" : "") @(showLocalBadge ? "is-local-only" : "") @(assignee != null ? "has-assignee" : "") @dragClass"
+            data-todo-item-id="@item.Id"
+            @ondragover="@(() => { if (!item.IsCompleted) HandleDragOverItem(item.Id); })"
+            @ondragover:preventDefault="true"
+            @ondragenter="@(() => { if (!item.IsCompleted) HandleDragEnterItem(item.Id); })"
+            @ondragleave="@(() => { if (!item.IsCompleted) HandleDragLeaveItem(item.Id); })"
+            @ondrop="@(() => { if (!item.IsCompleted) return HandleDropOnItemAsync(item.Id); return Task.CompletedTask; })">
+
+            @if (assigneeColorHex != null && !isEditing)
+            {
+                <span class="todo-assignee-rail" style="@($"background-color: {assigneeColorHex};")" aria-hidden="true"></span>
+            }
+
+            @if (isEditing)
+            {
+                <form class="todo-edit-panel"
+                      @onsubmit="SaveEditItemAsync"
+                      @onsubmit:preventDefault
+                      @onkeydown="HandleEditKeyDown">
+                    <div class="todo-edit-fields">
+                        <div class="shopping-edit-field">
+                            <label class="shopping-edit-label" for="todo-edit-task-title-input">Uppgift</label>
                             <input id="todo-edit-task-title-input"
                                    type="text"
                                    class="form-input-custom todo-inline-edit-title"
@@ -667,134 +1179,223 @@
                                    aria-label="Uppgiftens titel"
                                    @bind="editItemTitle"
                                    @bind:event="oninput" />
-                            <div class="todo-inline-edit-actions">
-                                <button type="submit"
-                                        class="btn-primary-custom todo-edit-save-btn"
-                                        disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(editItemTitle))">
-                                    Spara
-                                </button>
-                                <button type="button"
-                                        class="btn-secondary-custom todo-edit-cancel-btn"
-                                        @onclick="CancelEditItem">
-                                    Avbryt
-                                </button>
-                            </div>
                         </div>
                         @if (showEditItemNotes)
                         {
-                            <input id="todo-edit-task-notes-input"
-                                   type="text"
-                                   class="form-input-custom todo-inline-edit-notes"
-                                   maxlength="@TodoItem.MaxNotesLength"
-                                   placeholder="Anteckning (valfri)"
-                                   aria-label="Anteckning"
-                                   @bind="editItemNotes"
-                                   @bind:event="oninput" />
-                            <div class="todo-inline-edit-secondary">
-                                <button type="button"
-                                        class="todo-edit-notes-collapse"
-                                        aria-expanded="true"
-                                        @onclick="@(() => showEditItemNotes = false)">
-                                    Dölj anteckning
-                                </button>
+                            <div class="shopping-edit-field">
+                                <label class="shopping-edit-label" for="todo-edit-task-notes-input">Anteckning</label>
+                                <input id="todo-edit-task-notes-input"
+                                       type="text"
+                                       class="form-input-custom todo-inline-edit-notes"
+                                       maxlength="@TodoItem.MaxNotesLength"
+                                       placeholder="Anteckning (valfri)"
+                                       aria-label="Anteckning"
+                                       @bind="editItemNotes"
+                                       @bind:event="oninput" />
                             </div>
+                        }
+                    </div>
+                    <div class="todo-edit-footer">
+                        <div class="shopping-edit-actions">
+                            <button type="submit"
+                                    class="btn-primary-custom shopping-save-edit-btn"
+                                    disabled="@(isMutatingServer || string.IsNullOrWhiteSpace(editItemTitle))">
+                                Spara
+                            </button>
+                            <button type="button"
+                                    class="shopping-contextual-action-btn shopping-cancel-edit-btn"
+                                    @onclick="CancelEditItem">
+                                Avbryt
+                            </button>
+                        </div>
+                        @if (showEditItemNotes)
+                        {
+                            <button type="button"
+                                    class="todo-edit-notes-collapse"
+                                    aria-expanded="true"
+                                    @onclick="@(() => showEditItemNotes = false)">
+                                Dölj anteckning
+                            </button>
                         }
                         else
                         {
-                            <div class="todo-inline-edit-secondary">
-                                <button type="button"
-                                        class="todo-edit-notes-toggle"
-                                        aria-expanded="false"
-                                        @onclick="ExpandEditNotesAsync">
-                                    @(string.IsNullOrWhiteSpace(editItemNotes) ? "+ Lägg till anteckning" : "+ Visa anteckning")
-                                </button>
-                            </div>
-                        }
-                        @if (!string.IsNullOrWhiteSpace(editItemError))
-                        {
-                            <div class="todo-inline-error" role="alert">@editItemError</div>
-                        }
-                    </form>
-                }
-                else
-                {
-                    <div class="todo-task-title">
-                        @item.Title
-                        @if (item.IsLocalOnly)
-                        {
-                            <span class="shopping-local-badge" title="Väntar på synkronisering">Lokal</span>
+                            <button type="button"
+                                    class="todo-edit-notes-toggle"
+                                    aria-expanded="false"
+                                    @onclick="ExpandEditNotesAsync">
+                                @(string.IsNullOrWhiteSpace(editItemNotes) ? "+ Anteckning" : "+ Visa anteckning")
+                            </button>
                         }
                     </div>
-                    @if (!string.IsNullOrWhiteSpace(item.Notes))
+                    @if (!string.IsNullOrWhiteSpace(editItemError))
                     {
-                        <div class="todo-task-notes">@item.Notes</div>
+                        <div class="todo-inline-error" role="alert">@editItemError</div>
                     }
-                }
-            </div>
-
-            @if (canShowMenu)
+                </form>
+            }
+            else
             {
-                <div class="ingredient-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
-                     @onkeydown="@(e => HandleMenuKeyDown(e))">
-                    <button type="button"
-                            id="@($"todo-task-menu-btn-{item.Id}")"
-                            class="btn-secondary-custom ingredient-row-menu-btn todo-task-menu-btn @(isMenuOpen ? "is-active" : "")"
-                            title="Åtgärder"
-                            aria-label="@($"Åtgärder för {item.Title}")"
-                            aria-haspopup="menu"
-                            aria-expanded="@(isMenuOpen ? "true" : "false")"
-                            @onclick="@(() => ToggleTaskMenu(rowKey))"
-                            @onclick:stopPropagation="true">
-                        <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
-                    </button>
-
-                    @if (isMenuOpen)
+                <div class="todo-row-main-line">
+                    @if (!item.IsCompleted && !isReadOnly)
                     {
-                        <div class="ingredient-row-menu-popover"
-                             role="menu"
-                             aria-label="@($"Åtgärder för {item.Title}")"
-                             @onclick:stopPropagation="true">
-                            @if (isServerMutable)
+                        <div class="todo-row-drag">
+                            <button type="button"
+                                    class="shopping-drag-handle todo-task-drag-handle"
+                                    draggable="@(isServerMutable ? "true" : "false")"
+                                    disabled="@(!isServerMutable || isMutatingServer)"
+                                    title="@(isServerMutable ? $"Dra för att flytta {item.Title}" : "Kräver serveranslutning och synkad uppgift")"
+                                    aria-label="@($"Dra för att flytta {item.Title}")"
+                                    @ondragstart="@(() => HandleDragStartItem(item.Id))"
+                                    @ondragend="HandleItemDragEnd"
+                                    @onclick:stopPropagation="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ReOrderDotsVertical())" Color="Color.Custom" CustomColor="currentColor" />
+                            </button>
+                        </div>
+                    }
+
+                    @if (isReadOnly)
+                    {
+                        <div class="todo-row-content is-readonly">
+                            <div class="todo-task-title">
+                                <span class="todo-task-title-text">@item.Title</span>
+                            </div>
+                            @if (assignee != null || !string.IsNullOrWhiteSpace(item.Notes))
                             {
-                                <button type="button"
-                                        role="menuitem"
-                                        class="ingredient-row-menu-item todo-move-up-btn"
-                                        disabled="@(!canMoveUp || isMutatingServer)"
-                                        @onclick="@(() => MoveItemAsync(item, groupIndex - 1))">
-                                    <span class="ingredient-row-menu-icon" aria-hidden="true">↑</span>
-                                    <span>Flytta upp</span>
-                                </button>
-                                <button type="button"
-                                        role="menuitem"
-                                        class="ingredient-row-menu-item todo-move-down-btn"
-                                        disabled="@(!canMoveDown || isMutatingServer)"
-                                        @onclick="@(() => MoveItemAsync(item, groupIndex + 1))">
-                                    <span class="ingredient-row-menu-icon" aria-hidden="true">↓</span>
-                                    <span>Flytta ned</span>
-                                </button>
-                                <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                                <div class="todo-task-meta">
+                                    @if (assignee != null)
+                                    {
+                                        <span class="todo-task-assignee">@assignee.Name</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.Notes))
+                                    {
+                                        <span class="todo-task-notes">@item.Notes</span>
+                                    }
+                                </div>
                             }
-                            <button type="button"
-                                    role="menuitem"
-                                    class="ingredient-row-menu-item todo-edit-task-btn"
-                                    disabled="@isMutatingServer"
-                                    @onclick="@(() => BeginEditItemAsync(item))">
-                                <span class="ingredient-row-menu-icon" aria-hidden="true">✏️</span>
-                                <span>Redigera</span>
-                            </button>
-                            <button type="button"
-                                    role="menuitem"
-                                    class="ingredient-row-menu-item todo-delete-task-btn"
-                                    disabled="@isMutatingServer"
-                                    @onclick="@(() => DeleteItemAsync(item))">
-                                <span class="ingredient-row-menu-icon" aria-hidden="true">🗑️</span>
-                                <span>Ta bort</span>
-                            </button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="todo-row-check-target"
+                             role="checkbox"
+                             aria-checked="@(item.IsCompleted ? "true" : "false")"
+                             tabindex="0"
+                             aria-label="@(item.IsCompleted ? $"Återställ {item.Title} till att göra" : $"Markera {item.Title} som klar")"
+                             @onclick="@(() => ToggleCompletedAsync(item, !item.IsCompleted))"
+                             @onkeydown="@(e => HandleTaskRowKeyDown(e, item, !item.IsCompleted))">
+                            <div class="todo-row-content">
+                                <div class="todo-task-title">
+                                    <span class="todo-task-title-text">@item.Title</span>
+                                    @if (showLocalBadge)
+                                    {
+                                        <span class="shopping-local-badge" title="Väntar på synkronisering">Lokal</span>
+                                    }
+                                </div>
+                                @if (assignee != null || !string.IsNullOrWhiteSpace(item.Notes))
+                                {
+                                    <div class="todo-task-meta">
+                                        @if (assignee != null)
+                                        {
+                                            <span class="todo-task-assignee">@assignee.Name</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(item.Notes))
+                                        {
+                                            <span class="todo-task-notes">@item.Notes</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (!isReadOnly)
+                    {
+                        <div class="todo-row-actions">
+                            <div class="ingredient-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
+                                 @onkeydown="@(e => HandleMenuKeyDown(e))">
+                                <button type="button"
+                                        id="@($"todo-task-menu-btn-{item.Id}")"
+                                        class="btn-secondary-custom ingredient-row-menu-btn todo-row-menu-btn todo-task-menu-btn @(isMenuOpen ? "is-active" : "")"
+                                        disabled="@(!canShowMenu)"
+                                        title="@(canShowMenu ? "Åtgärder" : "Kräver serveranslutning")"
+                                        aria-label="@($"Åtgärder för {item.Title}")"
+                                        aria-haspopup="menu"
+                                        aria-expanded="@(isMenuOpen ? "true" : "false")"
+                                        @onclick="@(() => ToggleTaskMenu(rowKey))"
+                                        @onclick:stopPropagation="true">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                                </button>
+
+                                @if (isMenuOpen && canShowMenu)
+                                {
+                                    <div class="ingredient-row-menu-popover"
+                                         role="menu"
+                                         aria-label="@($"Åtgärder för {item.Title}")"
+                                         @onclick:stopPropagation="true">
+                                        @if (isServerMutable && !item.IsCompleted)
+                                        {
+                                            <button type="button"
+                                                    role="menuitem"
+                                                    class="ingredient-row-menu-item todo-move-up-btn"
+                                                    disabled="@(!canMoveUp || isMutatingServer)"
+                                                    @onclick="@(() => MoveItemAsync(item, -1))">
+                                                <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                                                </span>
+                                                <span>Flytta upp</span>
+                                            </button>
+                                            <button type="button"
+                                                    role="menuitem"
+                                                    class="ingredient-row-menu-item todo-move-down-btn"
+                                                    disabled="@(!canMoveDown || isMutatingServer)"
+                                                    @onclick="@(() => MoveItemAsync(item, 1))">
+                                                <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                                                </span>
+                                                <span>Flytta ned</span>
+                                            </button>
+                                            <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                                        }
+                                        <button type="button"
+                                                role="menuitem"
+                                                class="ingredient-row-menu-item todo-edit-task-btn"
+                                                disabled="@isMutatingServer"
+                                                @onclick="@(() => BeginEditItemAsync(item))">
+                                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span>Redigera</span>
+                                        </button>
+                                        <button type="button"
+                                                role="menuitem"
+                                                class="ingredient-row-menu-item todo-assign-task-btn"
+                                                disabled="@(!isServerMutable || isMutatingServer)"
+                                                title="@(isServerMutable ? "Tilldela person" : "Kräver serveranslutning och synkad uppgift")"
+                                                @onclick="@(() => OpenAssignDialog(item))">
+                                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Person())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span>Tilldela person</span>
+                                        </button>
+                                        <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
+                                        <button type="button"
+                                                role="menuitem"
+                                                class="ingredient-row-menu-item is-danger todo-delete-task-btn"
+                                                disabled="@isMutatingServer"
+                                                @onclick="@(() => DeleteItemAsync(item))">
+                                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                            <span>Ta bort</span>
+                                        </button>
+                                    </div>
+                                }
+                            </div>
                         </div>
                     }
                 </div>
             }
-        </div>
+        </li>
     };
 
     private async Task InitializeBridgeAsync()
@@ -812,9 +1413,11 @@
                 // Ignore in test environments where ESM dynamic import is not mocked
             }
 
+            await LoadFamilyMembersAsync();
             var initial = await JSRuntime.InvokeAsync<TodoWasmStateDto>("phewTodoWasm.init", _dotNetRef);
             await ApplyStateAsync(initial, isInitialLoad: true);
             await JSRuntime.InvokeVoidAsync("phew.registerRowMenuHost", _dotNetRef);
+            await JSRuntime.InvokeVoidAsync("phew.registerTodoTouchDrag", _dotNetRef);
         }
         catch (Exception)
         {
@@ -826,6 +1429,32 @@
             isInitializing = false;
             StateHasChanged();
         }
+    }
+
+    private async Task LoadFamilyMembersAsync()
+    {
+        try
+        {
+            var (members, _) = await AdminClient.GetFamilyMembersWithCacheAsync(includeInactive: true);
+            if (members != null)
+            {
+                familyMembers = members;
+                memberById = members.ToDictionary(m => m.Id);
+            }
+        }
+        catch
+        {
+            // Family members are optional metadata; fallback gracefully without blocking Todo.
+        }
+    }
+
+    private List<FamilyMemberSummaryDto> GetAssignableMembers(int? currentAssignedId)
+    {
+        return familyMembers
+            .Where(m => m.IsActive || (currentAssignedId.HasValue && m.Id == currentAssignedId.Value))
+            .OrderBy(m => m.SortOrder)
+            .ThenBy(m => m.Id)
+            .ToList();
     }
 
     private Task RetryInitializeAsync() => InitializeBridgeAsync();
@@ -871,25 +1500,34 @@
 
     private void HandleMenuKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape")
-        {
-            CloseAllMenus();
-        }
+        if (e.Key == "Escape") CloseAllMenus();
     }
 
     private void HandleRenameListKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape")
-        {
-            CancelRenameList();
-        }
+        if (e.Key == "Escape") CancelRenameList();
     }
 
     private void HandleEditKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape")
+        if (e.Key == "Escape") CancelEditItem();
+    }
+
+    private void HandleDuplicateDialogKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseDuplicateDialog();
+    }
+
+    private void HandleAssignDialogKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseAssignDialog();
+    }
+
+    private void HandleTaskRowKeyDown(KeyboardEventArgs e, TodoItemDto item, bool isCompleted)
+    {
+        if (e.Key == "Enter" || e.Key == " ")
         {
-            CancelEditItem();
+            _ = ToggleCompletedAsync(item, isCompleted);
         }
     }
 
@@ -901,7 +1539,7 @@
             await ApplyStateAsync(updated, isInitialLoad: false);
             feedbackState.ShowSuccess("Att göra-listorna har hämtats på nytt från servern.");
         }
-        catch (Exception)
+        catch
         {
             feedbackState.ShowError("Kunde inte hämta nya listor från servern.");
         }
@@ -914,7 +1552,7 @@
             var updated = await JSRuntime.InvokeAsync<TodoWasmStateDto>("phewTodoWasm.retryConflict", reviewId);
             await ApplyStateAsync(updated, isInitialLoad: false);
         }
-        catch (Exception)
+        catch
         {
             feedbackState.ShowError("Kunde inte skicka om offline-ändringen.");
         }
@@ -927,7 +1565,7 @@
             var updated = await JSRuntime.InvokeAsync<TodoWasmStateDto>("phewTodoWasm.dismissConflict", reviewId);
             await ApplyStateAsync(updated, isInitialLoad: false);
         }
-        catch (Exception)
+        catch
         {
             feedbackState.ShowError("Kunde inte stänga konfliktmeddelandet.");
         }
@@ -945,48 +1583,55 @@
         activeLists = state.Lists.Where(l => !l.IsArchived).OrderBy(l => l.SortOrder).ThenBy(l => l.Id).ToList();
         archivedLists = state.Lists.Where(l => l.IsArchived).OrderBy(l => l.SortOrder).ThenBy(l => l.Id).ToList();
 
-        if (isInitialLoad && !hasInitializedSelection)
-        {
-            hasInitializedSelection = true;
-            try
-            {
-                var savedId = await JSRuntime.InvokeAsync<int?>("phew.getTodoSelectedListId");
-                if (savedId.HasValue && activeLists.Any(l => l.Id == savedId.Value))
-                {
-                    selectedActiveListId = savedId.Value;
-                }
-            }
-            catch
-            {
-            }
-        }
-
         ReconcileSelection();
+
+        if (!isInitialLoad && CanRunServerActions && familyMembers.Count == 0)
+        {
+            await LoadFamilyMembersAsync();
+        }
     }
 
     private void ReconcileSelection()
     {
-        if (viewingArchivedList)
+        if (ListId.HasValue)
         {
-            selectedList = archivedLists.FirstOrDefault(l => l.Id == selectedList?.Id);
-            if (selectedList != null) return;
-            viewingArchivedList = false;
+            selectedList = activeLists.FirstOrDefault(l => l.Id == ListId.Value)
+                ?? archivedLists.FirstOrDefault(l => l.Id == ListId.Value);
         }
-
-        if (selectedActiveListId.HasValue)
+        else
         {
-            selectedList = activeLists.FirstOrDefault(l => l.Id == selectedActiveListId.Value);
-            if (selectedList != null) return;
+            selectedList = null;
         }
-
-        selectedList = activeLists.FirstOrDefault();
-        selectedActiveListId = selectedList?.Id;
     }
 
     private void HandleRealtimeModuleChanged(string module, long version)
     {
-        if (isDisposed || !string.Equals(module, "todo", StringComparison.OrdinalIgnoreCase)) return;
-        _ = InvokeAsync(SyncNowAsync);
+        if (isDisposed) return;
+        if (string.Equals(module, "todo", StringComparison.OrdinalIgnoreCase))
+        {
+            if (version > 0 && version <= state.Version && state.PendingCount == 0)
+            {
+                return;
+            }
+            _ = InvokeAsync(SyncNowAsync);
+        }
+        else if (string.Equals(module, "family-members", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadFamilyMembersAsync();
+                StateHasChanged();
+            });
+        }
+    }
+
+    private void HandleRealtimeReconnected()
+    {
+        if (isDisposed) return;
+        if (state.PendingCount > 0 || !state.ServerReachable)
+        {
+            _ = InvokeAsync(SyncNowAsync);
+        }
     }
 
     private async Task SyncNowAsync()
@@ -1000,6 +1645,41 @@
         }
         catch
         {
+        }
+    }
+
+    private bool HasUnsavedEditState() =>
+        renamingListId.HasValue || editingItemId.HasValue || !string.IsNullOrWhiteSpace(editingLocalItemId) || showCreateListForm;
+
+    private Task NavigateToOverviewAsync() => RequestNavigateAsync(BaseRoutePrefix);
+    private Task NavigateToArchiveOverviewAsync() => RequestNavigateAsync(BaseRoutePrefix == "/att-gora" ? "/att-gora/arkiverade" : "/todo/archived");
+    private Task NavigateToListAsync(int listId) => RequestNavigateAsync($"{BaseRoutePrefix}/{listId}");
+
+    private Task RequestNavigateAsync(string targetUri)
+    {
+        CloseAllMenus();
+        if (HasUnsavedEditState())
+        {
+            pendingNavigationTarget = targetUri;
+            showNavigateGuardConfirm = true;
+            return Task.CompletedTask;
+        }
+        Navigation.NavigateTo(targetUri);
+        return Task.CompletedTask;
+    }
+
+    private void ConfirmNavigateWithUnsavedAsync()
+    {
+        showNavigateGuardConfirm = false;
+        renamingListId = null;
+        editingItemId = null;
+        editingLocalItemId = null;
+        showCreateListForm = false;
+        var target = pendingNavigationTarget;
+        pendingNavigationTarget = null;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            Navigation.NavigateTo(target);
         }
     }
 
@@ -1025,6 +1705,7 @@
                 null,
                 state.RestoreGeneration);
             await ApplyStateAsync(updated, isInitialLoad: false);
+            await FocusByIdAsync("todo-quick-add-input");
         }
         catch
         {
@@ -1046,72 +1727,22 @@
                 isCompleted,
                 state.RestoreGeneration);
             await ApplyStateAsync(updated, isInitialLoad: false);
+
+            ClearUndoState();
+            if (isCompleted)
+            {
+                undoCompletionState = new CompletionUndoState(item.TodoListId, item.Id, item.LocalItemId, RestoreToCompleted: false);
+                feedbackState.ShowSuccess($"{item.Title} markerad som klar.");
+            }
+            else
+            {
+                undoCompletionState = new CompletionUndoState(item.TodoListId, item.Id, item.LocalItemId, RestoreToCompleted: true);
+                feedbackState.ShowSuccess($"{item.Title} återställd.");
+            }
         }
         catch
         {
             feedbackState.ShowError("Kunde inte uppdatera uppgiften.");
-        }
-    }
-
-    private bool HasUnsavedEditState() =>
-        renamingListId.HasValue || editingItemId.HasValue || !string.IsNullOrWhiteSpace(editingLocalItemId) || showCreateListForm;
-
-    private async Task RequestSelectListAsync(int listId, bool isArchived)
-    {
-        CloseAllMenus();
-        if (HasUnsavedEditState())
-        {
-            pendingSwitchListId = listId;
-            pendingSwitchIsArchived = isArchived;
-            showSwitchListConfirm = true;
-            return;
-        }
-
-        await SelectListInternalAsync(listId, isArchived);
-    }
-
-    private async Task ConfirmSwitchListAsync()
-    {
-        showSwitchListConfirm = false;
-        renamingListId = null;
-        editingItemId = null;
-        editingLocalItemId = null;
-        showCreateListForm = false;
-        if (pendingSwitchListId.HasValue)
-        {
-            await SelectListInternalAsync(pendingSwitchListId.Value, pendingSwitchIsArchived);
-            pendingSwitchListId = null;
-        }
-    }
-
-    private async Task SelectListInternalAsync(int listId, bool isArchived)
-    {
-        viewingArchivedList = isArchived;
-        if (!isArchived)
-        {
-            selectedActiveListId = listId;
-            selectedList = activeLists.FirstOrDefault(l => l.Id == listId);
-            try
-            {
-                await JSRuntime.InvokeVoidAsync("phew.setTodoSelectedListId", listId);
-            }
-            catch
-            {
-            }
-        }
-        else
-        {
-            selectedList = archivedLists.FirstOrDefault(l => l.Id == listId);
-        }
-    }
-
-    private void ToggleArchivedSection()
-    {
-        showArchivedSection = !showArchivedSection;
-        if (!showArchivedSection && viewingArchivedList)
-        {
-            viewingArchivedList = false;
-            ReconcileSelection();
         }
     }
 
@@ -1152,8 +1783,8 @@
         {
             var created = await TodoClient.CreateListAsync(newListName.Trim());
             showCreateListForm = false;
-            await SelectListInternalAsync(created.Id, isArchived: false);
             await SyncNowAsync();
+            Navigation.NavigateTo($"{BaseRoutePrefix}/{created.Id}");
         }
         catch (TodoApiException ex)
         {
@@ -1170,12 +1801,11 @@
         }
     }
 
-    private async Task ShowConflictingArchivedListAsync()
+    private void ShowConflictingArchivedListAsync()
     {
         if (!conflictingArchivedListId.HasValue) return;
         showCreateListForm = false;
-        showArchivedSection = true;
-        await SelectListInternalAsync(conflictingArchivedListId.Value, isArchived: true);
+        Navigation.NavigateTo($"{BaseRoutePrefix}/{conflictingArchivedListId.Value}");
     }
 
     private async Task BeginRenameListAsync(TodoListDto list)
@@ -1243,6 +1873,91 @@
         }
     }
 
+    private async Task OpenDuplicateDialogAsync(TodoListDto list)
+    {
+        CloseAllMenus();
+        duplicateSourceList = list;
+        duplicateListName = $"{list.Name} – kopia";
+        duplicateDialogError = null;
+        duplicateClientOperationId = $"dup_{Guid.NewGuid():N}";
+        showDuplicateDialog = true;
+        await FocusByIdAsync("todo-duplicate-list-name-input");
+    }
+
+    private void CloseDuplicateDialog()
+    {
+        showDuplicateDialog = false;
+        duplicateSourceList = null;
+        duplicateDialogError = null;
+        duplicateClientOperationId = null;
+    }
+
+    private async Task ConfirmDuplicateListAsync()
+    {
+        if (duplicateSourceList == null || isMutatingServer || string.IsNullOrWhiteSpace(duplicateListName)) return;
+        isMutatingServer = true;
+        duplicateDialogError = null;
+        try
+        {
+            var created = await TodoClient.DuplicateListAsync(
+                duplicateSourceList.Id,
+                duplicateListName.Trim(),
+                state.RestoreGeneration,
+                duplicateClientOperationId);
+            CloseDuplicateDialog();
+            await SyncNowAsync();
+            Navigation.NavigateTo($"{BaseRoutePrefix}/{created.Id}");
+        }
+        catch (TodoApiException ex)
+        {
+            duplicateDialogError = ex.Message;
+        }
+        catch
+        {
+            duplicateDialogError = "Kunde inte duplicera listan.";
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private void PromptResetListTasks(TodoListDto list)
+    {
+        CloseAllMenus();
+        resetTasksTarget = list;
+        showResetTasksConfirm = true;
+    }
+
+    private async Task ConfirmResetListTasksAsync()
+    {
+        showResetTasksConfirm = false;
+        var target = resetTasksTarget;
+        resetTasksTarget = null;
+        if (target == null || isMutatingServer) return;
+
+        isMutatingServer = true;
+        try
+        {
+            var count = await TodoClient.ResetListTasksAsync(target.Id, state.RestoreGeneration);
+            ClearUndoState();
+            feedbackState.ShowSuccess(count > 0 ? $"Återställde {count} uppgifter." : "Inga uppgifter att återställa.");
+            await SyncNowAsync();
+        }
+        catch (TodoApiException ex)
+        {
+            feedbackState.ShowError(ex.Message);
+        }
+        catch
+        {
+            feedbackState.ShowError("Kunde inte återställa uppgifterna.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
     private async Task ArchiveListAsync(TodoListDto list)
     {
         CloseAllMenus();
@@ -1252,8 +1967,13 @@
         {
             await TodoClient.ArchiveListAsync(list.Id, state.RestoreGeneration);
             quickAddDraftsByListId.Remove(list.Id);
+            ClearUndoState();
             feedbackState.ShowSuccess($"Arkiverade \"{list.Name}\".");
             await SyncNowAsync();
+            if (IsDetailRoute && ListId == list.Id)
+            {
+                Navigation.NavigateTo(BaseRoutePrefix);
+            }
         }
         catch (TodoApiException ex)
         {
@@ -1277,10 +1997,13 @@
         try
         {
             await TodoClient.RestoreListAsync(list.Id, state.RestoreGeneration);
-            viewingArchivedList = false;
-            await SelectListInternalAsync(list.Id, isArchived: false);
+            ClearUndoState();
             feedbackState.ShowSuccess($"Återställde \"{list.Name}\".");
             await SyncNowAsync();
+            if (IsArchiveOverviewRoute)
+            {
+                Navigation.NavigateTo($"{BaseRoutePrefix}/{list.Id}");
+            }
         }
         catch (TodoApiException ex)
         {
@@ -1315,8 +2038,15 @@
         {
             await TodoClient.DeleteListAsync(target.Id, state.RestoreGeneration);
             quickAddDraftsByListId.Remove(target.Id);
+            ClearUndoState();
             feedbackState.ShowSuccess($"Tog bort listan \"{target.Name}\".");
             await SyncNowAsync();
+            if (IsDetailRoute && ListId == target.Id)
+            {
+                Navigation.NavigateTo(target.IsArchived
+                    ? (BaseRoutePrefix == "/att-gora" ? "/att-gora/arkiverade" : "/todo/archived")
+                    : BaseRoutePrefix);
+            }
         }
         catch (TodoApiException ex)
         {
@@ -1335,7 +2065,7 @@
     private async Task BeginEditItemAsync(TodoItemDto item)
     {
         CloseAllMenus();
-        if (item.IsLocalOnly)
+        if (item.IsLocalOnly || (!CanRunServerActions && !string.IsNullOrWhiteSpace(item.LocalItemId)))
         {
             if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
             editingItemId = null;
@@ -1419,6 +2149,46 @@
         }
     }
 
+    private void OpenAssignDialog(TodoItemDto item)
+    {
+        CloseAllMenus();
+        assignTargetItem = item;
+        showAssignDialog = true;
+    }
+
+    private void CloseAssignDialog()
+    {
+        showAssignDialog = false;
+        assignTargetItem = null;
+    }
+
+    private async Task SelectAssigneeAsync(int? memberId)
+    {
+        var target = assignTargetItem;
+        if (target == null || isMutatingServer) return;
+        isMutatingServer = true;
+        try
+        {
+            await TodoClient.AssignItemAsync(target.Id, memberId, state.RestoreGeneration);
+            CloseAssignDialog();
+            await SyncNowAsync();
+        }
+        catch (TodoApiException ex)
+        {
+            CloseAssignDialog();
+            feedbackState.ShowError(ex.Message);
+        }
+        catch
+        {
+            CloseAssignDialog();
+            feedbackState.ShowError("Kunde inte tilldela person.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
     private async Task MoveItemAsync(TodoItemDto item, int targetIndex)
     {
         CloseAllMenus();
@@ -1448,7 +2218,7 @@
         CloseAllMenus();
         if (isMutatingServer) return;
 
-        if (item.IsLocalOnly)
+        if (item.IsLocalOnly || (!CanRunServerActions && !string.IsNullOrWhiteSpace(item.LocalItemId)))
         {
             if (!item.CanMutateLocally || string.IsNullOrWhiteSpace(item.LocalItemId)) return;
             isMutatingServer = true;
@@ -1460,7 +2230,7 @@
                 await ApplyStateAsync(result.State, isInitialLoad: false);
                 if (result.Success)
                 {
-                    undoSnapshot = null;
+                    ClearUndoState();
                     undoLocalDeletedItem = new LocalDeletedTodoUndo(
                         result.TodoListId > 0 ? result.TodoListId : item.TodoListId,
                         string.IsNullOrWhiteSpace(result.Title) ? item.Title : result.Title,
@@ -1490,7 +2260,7 @@
             var resp = await TodoClient.DeleteItemWithSnapshotAsync(item.Id, state.RestoreGeneration);
             if (resp is { Deleted: true, Snapshot: not null })
             {
-                undoLocalDeletedItem = null;
+                ClearUndoState();
                 undoSnapshot = resp.Snapshot;
                 feedbackState.ShowSuccess($"Tog bort \"{item.Title}\".");
             }
@@ -1510,13 +2280,35 @@
         }
     }
 
-    private async Task HandleUndoDeleteAsync()
+    private async Task HandleUndoActionAsync()
     {
+        if (undoCompletionState != null)
+        {
+            var compUndo = undoCompletionState;
+            ClearUndoState();
+            try
+            {
+                var updated = await JSRuntime.InvokeAsync<TodoWasmStateDto>(
+                    "phewTodoWasm.enqueueSetCompleted",
+                    compUndo.TodoListId,
+                    compUndo.ItemId,
+                    compUndo.LocalItemId,
+                    compUndo.RestoreToCompleted,
+                    state.RestoreGeneration);
+                feedbackState.Clear();
+                await ApplyStateAsync(updated, isInitialLoad: false);
+            }
+            catch
+            {
+                feedbackState.ShowError("Kunde inte ångra ändringen.");
+            }
+            return;
+        }
+
         if (undoLocalDeletedItem != null)
         {
             var localUndo = undoLocalDeletedItem;
-            undoLocalDeletedItem = null;
-            undoSnapshot = null;
+            ClearUndoState();
             if (isMutatingServer) return;
             isMutatingServer = true;
             try
@@ -1543,7 +2335,7 @@
         }
 
         var snap = undoSnapshot;
-        undoSnapshot = null;
+        ClearUndoState();
         if (snap == null || isMutatingServer) return;
         isMutatingServer = true;
         try
@@ -1553,6 +2345,7 @@
             {
                 feedbackState.ShowWarning("Uppgiften kunde inte återställas.");
             }
+            feedbackState.Clear();
             await SyncNowAsync();
         }
         catch
@@ -1565,10 +2358,11 @@
         }
     }
 
-    private void ClearUndoSnapshot()
+    private void ClearUndoState()
     {
         undoSnapshot = null;
         undoLocalDeletedItem = null;
+        undoCompletionState = null;
     }
 
     private void PromptClearCompleted(List<int> ids)
@@ -1586,7 +2380,7 @@
         try
         {
             var cleared = await TodoClient.ClearCompletedItemsAsync(selectedList.Id, pendingClearCompletedIds, state.RestoreGeneration);
-            undoSnapshot = null;
+            ClearUndoState();
             feedbackState.ShowSuccess($"Rensade {cleared} avklarade uppgifter.");
             await SyncNowAsync();
         }
@@ -1603,6 +2397,218 @@
             pendingClearCompletedIds.Clear();
             isMutatingServer = false;
         }
+    }
+
+    // --- List Drag & Drop ---
+    private void HandleDragStartList(int listId)
+    {
+        draggedListId = listId;
+        dragOverListId = null;
+    }
+
+    private void HandleDragOverList(int listId)
+    {
+        if (draggedListId.HasValue && draggedListId.Value != listId)
+            dragOverListId = listId;
+    }
+
+    private void HandleDragEnterList(int listId)
+    {
+        if (draggedListId.HasValue && draggedListId.Value != listId)
+            dragOverListId = listId;
+    }
+
+    private void HandleDragLeaveList(int listId)
+    {
+        if (dragOverListId == listId)
+            dragOverListId = null;
+    }
+
+    private async Task HandleDropOnListAsync(int targetListId)
+    {
+        if (!draggedListId.HasValue || draggedListId.Value == targetListId)
+        {
+            HandleListDragEnd();
+            return;
+        }
+
+        var sourceId = draggedListId.Value;
+        HandleListDragEnd();
+
+        var sourceIndex = activeLists.FindIndex(l => l.Id == sourceId);
+        var targetIndex = activeLists.FindIndex(l => l.Id == targetListId);
+        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex == targetIndex) return;
+
+        var step = sourceIndex < targetIndex ? 1 : -1;
+        var sourceList = activeLists[sourceIndex];
+        isMutatingServer = true;
+        try
+        {
+            for (var i = sourceIndex; i != targetIndex; i += step)
+            {
+                await TodoClient.MoveListAsync(sourceList.Id, step, state.RestoreGeneration);
+            }
+            await SyncNowAsync();
+        }
+        catch
+        {
+            feedbackState.ShowError("Kunde inte flytta listan.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private void HandleListDragEnd()
+    {
+        draggedListId = null;
+        dragOverListId = null;
+    }
+
+    private string GetListRowDragCssClass(TodoListDto list, int index)
+    {
+        var classes = new List<string>();
+        if (draggedListId == list.Id) classes.Add("is-dragging");
+        if (dragOverListId == list.Id && draggedListId.HasValue && draggedListId.Value != list.Id)
+        {
+            classes.Add("drag-over");
+            var sourceIdx = activeLists.FindIndex(l => l.Id == draggedListId.Value);
+            if (sourceIdx >= 0)
+            {
+                classes.Add(sourceIdx > index ? "drag-over-above" : "drag-over-below");
+            }
+        }
+        return string.Join(" ", classes);
+    }
+
+    [JSInvokable]
+    public Task OnTodoListTouchDragStartAsync(int listId)
+    {
+        draggedListId = listId;
+        dragOverListId = null;
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnTodoListTouchDropAsync(int sourceListId, int targetListId)
+    {
+        draggedListId = sourceListId;
+        return HandleDropOnListAsync(targetListId);
+    }
+
+    [JSInvokable]
+    public Task OnTodoListTouchDragCancelAsync()
+    {
+        HandleListDragEnd();
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    // --- Task Drag & Drop ---
+    private void HandleDragStartItem(int itemId)
+    {
+        draggedItemId = itemId;
+        dragOverItemId = null;
+    }
+
+    private void HandleDragOverItem(int itemId)
+    {
+        if (draggedItemId.HasValue && draggedItemId.Value != itemId)
+            dragOverItemId = itemId;
+    }
+
+    private void HandleDragEnterItem(int itemId)
+    {
+        if (draggedItemId.HasValue && draggedItemId.Value != itemId)
+            dragOverItemId = itemId;
+    }
+
+    private void HandleDragLeaveItem(int itemId)
+    {
+        if (dragOverItemId == itemId)
+            dragOverItemId = null;
+    }
+
+    private async Task HandleDropOnItemAsync(int targetItemId)
+    {
+        if (!draggedItemId.HasValue || draggedItemId.Value == targetItemId || selectedList == null)
+        {
+            HandleItemDragEnd();
+            return;
+        }
+
+        var sourceId = draggedItemId.Value;
+        HandleItemDragEnd();
+
+        var openItems = selectedList.Items.Where(i => !i.IsCompleted).ToList();
+        var sourceIndex = openItems.FindIndex(i => i.Id == sourceId);
+        var targetIndex = openItems.FindIndex(i => i.Id == targetItemId);
+        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex == targetIndex) return;
+
+        var step = sourceIndex < targetIndex ? 1 : -1;
+        isMutatingServer = true;
+        try
+        {
+            for (var i = sourceIndex; i != targetIndex; i += step)
+            {
+                await TodoClient.MoveItemAsync(sourceId, step, state.RestoreGeneration);
+            }
+            await SyncNowAsync();
+        }
+        catch
+        {
+            feedbackState.ShowError("Kunde inte flytta uppgiften.");
+        }
+        finally
+        {
+            isMutatingServer = false;
+        }
+    }
+
+    private void HandleItemDragEnd()
+    {
+        draggedItemId = null;
+        dragOverItemId = null;
+    }
+
+    private string GetItemRowDragCssClass(TodoItemDto item, int index, List<TodoItemDto> openItems)
+    {
+        var classes = new List<string>();
+        if (draggedItemId == item.Id) classes.Add("is-dragging");
+        if (dragOverItemId == item.Id && draggedItemId.HasValue && draggedItemId.Value != item.Id)
+        {
+            classes.Add("drag-over");
+            var sourceIdx = openItems.FindIndex(i => i.Id == draggedItemId.Value);
+            if (sourceIdx >= 0)
+            {
+                classes.Add(sourceIdx > index ? "drag-over-above" : "drag-over-below");
+            }
+        }
+        return string.Join(" ", classes);
+    }
+
+    [JSInvokable]
+    public Task OnTodoItemTouchDragStartAsync(int itemId)
+    {
+        draggedItemId = itemId;
+        dragOverItemId = null;
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnTodoItemTouchDropAsync(int sourceItemId, int targetItemId)
+    {
+        draggedItemId = sourceItemId;
+        return HandleDropOnItemAsync(targetItemId);
+    }
+
+    [JSInvokable]
+    public Task OnTodoItemTouchDragCancelAsync()
+    {
+        HandleItemDragEnd();
+        StateHasChanged();
+        return Task.CompletedTask;
     }
 
     private async Task FocusByIdAsync(string elementId)
@@ -1622,11 +2628,14 @@
         if (isDisposed) return;
         isDisposed = true;
         RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        RealtimeEvents.OnReconnected -= HandleRealtimeReconnected;
+        Navigation.LocationChanged -= HandleLocationChanged;
         var unresolvedConflicts = state.Conflicts.Count + (state.HasConflict && state.Conflicts.Count == 0 ? 1 : 0);
         Connectivity.UpdateModuleSyncState("todo", isSyncing: false, pendingCount: state.PendingCount, lastSyncError: null, unresolvedConflictCount: unresolvedConflicts);
         try
         {
             await JSRuntime.InvokeVoidAsync("phew.unregisterRowMenuHost");
+            await JSRuntime.InvokeVoidAsync("phew.unregisterTodoTouchDrag");
             await JSRuntime.InvokeVoidAsync("phewTodoWasm.dispose");
         }
         catch

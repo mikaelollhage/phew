@@ -170,7 +170,13 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 
 ---
 
-## Sist i UI-spåret — `TODO-UX-1` & Fas 2/3 UI-översyn
+## Sist i UI-spåret — `TODO-UX` & Fas 2/3 UI-översyn
 
-- [ ] **`TODO-UX-1` (`Planerad / Ej påbörjad` — sist bland aktiva mobila UI-projekt):** Samlad *Mobile First*-omdesign av Att göra-listorna enligt *Prototype First*, inklusive samordning av `TODO-AUD-15` (`>= 44 × 44 px` tryckytor), `TODO-AUD-16` (modal `Escape`/fokusfälla), `TODO-AUD-17` (ARIA/tablist-semantik), `TODO-AUD-18` (Fluent-ikoner & `.is-danger`) och `TODO-AUD-19` (harmoniserad mobil menypresentation).
+- [ ] **`TODO-UX-1`–`TODO-UX-6`, `TODO-FIX-1`–`TODO-FIX-8`, `TODO-ASSIGN-1`, `TODO-REUSE-1`, `TODO-OFFLINE-1` — Komplett omdesign, funktionsutökning och fysiska Android-korrigeringar för Att göra (`Implementerad lokalt (inväntar ägarverifiering)`):**
+  - *Genomförd implementation:* Separata rutter (`/todo`, `/todo/{ListId}`, `/todo/archived` samt svenska alias) med `LocationChanged`-hantering (`TODO-FIX-6`/`TODO-FIX-7`: en-trycks-navigering mellan översikt och arkiv samt fungerande bakåthistorik); `POST /api/v1/todo/sync/operations` batchsynk + `AbortController`-timeouts + `navigator.connection` `change` + `RealtimeEvents.OnReconnected` (`TODO-FIX-8`); kompakt sidhuvud utan dubblett-`"Avbryt"`; listöversikt med draghandtag, progressindikatorer, `Arkiverade listor (N)` och kantlösa `44 × 44 px` menyer (`z-index: 120`); detaljvy med sammanhållna uppgiftslistor (`gap: 0`, `border: none; border-radius: 0`, enhetlig `46 px` höjd för första/mellersta/sista rad, `16 px` `500`-rubrik, fullhöjds `4 px` `FamilyMemberColorPalette`-räls med konsekvent vänsterjustering, ej genomstruken `Lokal`-badge på slutförda offline-uppgifter, skrivskyddat arkiv-tomtillstånd `Inga uppgifter` / `Den här arkiverade listan innehåller inga uppgifter.`); radtryck utan kryssrutor + `Ångra`-toast; korrigerad `-1`/`+1`-omordning; `Återställ uppgifter`; idempotent `Duplicera lista`; precacheade SVG-illustrationer; `IsOfflinePending` utan blinkande `"Lokal"`; samt `SHOP-OFFLINE-1`-paritet för lokala uppgifter. Tilldelning, återställning, duplicering, listhantering och manuell omordning förblir online-exklusiva.
+  - *Automatiserade & webbläsartester:* Verifierad med `987` `.NET`-tester, `88` JS-tester och cachefri headless Edge med touch-emulering över `320`–`1280 px` och Ljust/Mörkt tema.
+  - *WebKit-webbläsarverifiering:* Ej utförd (ingen WebKit-/Safari-motor tillgänglig i Windows-utvecklingsmiljön).
+  - *Fysisk Android-PWA-verifiering:* **Återstår**.
+  - *Fysisk iPhone-PWA-verifiering (iOS):* **Återstår**.
+  - *Slutlig ägaracceptans i produktion:* **Återstår**.
 - [ ] **Övriga mobila sidomdesigner (Fas 1) & Desktop Refinement (Fas 2) & Audit (Fas 3):** Enligt sidinventeringen i [`DESIGN.md`](DESIGN.md).

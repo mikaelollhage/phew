@@ -154,6 +154,40 @@ public sealed class TodoClient
         return result?.Cleared ?? 0;
     }
 
+    public async Task<TodoItemDto> AssignItemAsync(int itemId, int? assignedFamilyMemberId, long? expectedRestoreGeneration, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync($"/api/v1/todo/items/{itemId}/assign", new AssignTodoItemRequest
+        {
+            AssignedFamilyMemberId = assignedFamilyMemberId,
+            ExpectedRestoreGeneration = expectedRestoreGeneration
+        }, ct);
+        await EnsureSuccessOrThrowTodoErrorAsync(resp, ct);
+        return (await resp.Content.ReadFromJsonAsync<TodoItemDto>(ct))!;
+    }
+
+    public async Task<int> ResetListTasksAsync(int listId, long? expectedRestoreGeneration, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync($"/api/v1/todo/lists/{listId}/reset-tasks", new TodoRestoreGenRequest
+        {
+            ExpectedRestoreGeneration = expectedRestoreGeneration
+        }, ct);
+        await EnsureSuccessOrThrowTodoErrorAsync(resp, ct);
+        var result = await resp.Content.ReadFromJsonAsync<ResetResponse>(ct);
+        return result?.ResetCount ?? 0;
+    }
+
+    public async Task<TodoListDto> DuplicateListAsync(int listId, string name, long? expectedRestoreGeneration, string? clientOperationId, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync($"/api/v1/todo/lists/{listId}/duplicate", new DuplicateTodoListRequest
+        {
+            Name = name,
+            ExpectedRestoreGeneration = expectedRestoreGeneration,
+            ClientOperationId = clientOperationId
+        }, ct);
+        await EnsureSuccessOrThrowTodoErrorAsync(resp, ct);
+        return (await resp.Content.ReadFromJsonAsync<TodoListDto>(ct))!;
+    }
+
     private static async Task EnsureSuccessOrThrowTodoErrorAsync(HttpResponseMessage resp, CancellationToken ct)
     {
         if (resp.IsSuccessStatusCode) return;
@@ -177,4 +211,5 @@ public sealed class TodoClient
     private sealed class MovedResponse { public bool Moved { get; set; } }
     private sealed class RestoredResponse { public bool Restored { get; set; } }
     private sealed class ClearedResponse { public int Cleared { get; set; } }
+    private sealed class ResetResponse { public int ResetCount { get; set; } }
 }
