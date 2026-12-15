@@ -1,0 +1,146 @@
+@inject ShoppingListClient ShoppingListClient
+
+<ShoppingProposalDialog IsVisible="IsVisible"
+                        IsLoading="isLoadingPreview"
+                        IsSubmitting="isSubmitting"
+                        Proposal="proposal"
+                        FallbackContext="fallbackContext"
+                        Feedback="previewFeedback"
+                        OnCancel="HandleCancelClicked"
+                        OnConfirm="HandleConfirmAsync" />
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public int RecipeId { get; set; }
+    [Parameter] public int Servings { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback<RecipeShoppingConfirmResult> OnConfirmed { get; set; }
+
+    private static readonly ShoppingProposalContext fallbackContext = new()
+    {
+        Origin = ShoppingProposalOrigin.Recipe
+    };
+
+    private RecipeShoppingPreview? preview;
+    private ShoppingProposalModel? proposal;
+    private readonly FeedbackState previewFeedback = new();
+    private bool isLoadingPreview;
+    private bool isSubmitting;
+    private bool wasVisible;
+    private int lastLoadedRecipeId;
+    private int lastLoadedServings;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsVisible && (!wasVisible || lastLoadedRecipeId != RecipeId || lastLoadedServings != Servings))
+        {
+            wasVisible = true;
+            lastLoadedRecipeId = RecipeId;
+            lastLoadedServings = Servings;
+            await LoadPreviewAsync();
+        }
+        else if (!IsVisible && wasVisible)
+        {
+            wasVisible = false;
+            isSubmitting = false;
+            previewFeedback.Clear();
+        }
+    }
+
+    private async Task LoadPreviewAsync()
+    {
+        if (RecipeId <= 0)
+        {
+            preview = null;
+            proposal = ShoppingProposalAdapters.FromRecipePreview(null);
+            return;
+        }
+
+        isLoadingPreview = true;
+        previewFeedback.Clear();
+
+        try
+        {
+            preview = await ShoppingListClient.GetRecipePreviewAsync(RecipeId, Servings > 0 ? Servings : null);
+            proposal = ShoppingProposalAdapters.FromRecipePreview(preview);
+        }
+        catch (Exception)
+        {
+            preview = null;
+            proposal = null;
+            previewFeedback.ShowError("Kunde inte läsa in ingredienser för förhandsgranskning.");
+        }
+        finally
+        {
+            isLoadingPreview = false;
+        }
+    }
+
+    private async Task HandleConfirmAsync(ShoppingProposalConfirmSelection selection)
+    {
+        if (isSubmitting || isLoadingPreview || preview == null || selection.SelectedPreviewItemKeys.Count == 0)
+            return;
+
+        isSubmitting = true;
+        previewFeedback.Clear();
+
+        try
+        {
+            var result = await ShoppingListClient.ConfirmRecipeImportAsync(new ConfirmRecipeShoppingRequest
+            {
+                RecipeId = preview.RecipeId,
+                TargetServings = preview.TargetServings,
+                ExpectedPreviewStamp = preview.PreviewStamp,
+                SelectedPreviewItemKeys = selection.SelectedPreviewItemKeys.ToList(),
+                QuantityFreePreviewItemKeys = selection.QuantityFreePreviewItemKeys.ToList()
+            });
+
+            if (result == null)
+            {
+                previewFeedback.ShowError("Ett oväntat fel uppstod när ingredienserna skulle läggas till.");
+                return;
+            }
+
+            if (result.IsConflict)
+            {
+                preview = result.UpdatedPreview;
+                proposal = ShoppingProposalAdapters.FromRecipePreview(preview);
+                previewFeedback.ShowWarning(result.Message ?? "Inköpslistan eller receptet har ändrats. Förhandsgranskningen har uppdaterats.");
+                return;
+            }
+
+            if (result.Status == RecipeShoppingConfirmStatus.RecipeNotFound)
+            {
+                preview = result.UpdatedPreview;
+                proposal = ShoppingProposalAdapters.FromRecipePreview(null);
+                previewFeedback.ShowError(result.Message ?? "Receptet hittades inte längre.");
+                return;
+            }
+
+            if (OnConfirmed.HasDelegate)
+            {
+                await OnConfirmed.InvokeAsync(result);
+            }
+        }
+        catch (Exception)
+        {
+            previewFeedback.ShowError("Ett oväntat fel uppstod när ingredienserna skulle läggas till.");
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private async Task HandleCancelClicked()
+    {
+        if (isSubmitting)
+            return;
+
+        previewFeedback.Clear();
+        if (OnCancel.HasDelegate)
+        {
+            await OnCancel.InvokeAsync();
+        }
+    }
+}

@@ -112,12 +112,12 @@
                    OnConfirm="ConfirmClearAllAsync"
                    OnCancel="@(() => showClearAllConfirm = false)" />
 
-    <WeeklyMenuShoppingPreview IsVisible="showWeeklyMenuPreview"
-                               InitialWeekDate="weeklyMenuPreviewDate"
-                               ReferenceToday="LocalDateSyncService.CurrentDate"
-                               AllowWeekNavigation="true"
-                               OnCancel="@(() => showWeeklyMenuPreview = false)"
-                               OnConfirmed="HandleWeeklyMenuAdditionsConfirmedAsync" />
+    <WeeklyMenuShoppingProposal IsVisible="showWeeklyMenuPreview"
+                                InitialWeekDate="weeklyMenuPreviewDate"
+                                ReferenceToday="LocalDateSyncService.CurrentDate"
+                                AllowWeekNavigation="true"
+                                OnCancel="@(() => showWeeklyMenuPreview = false)"
+                                OnConfirmed="HandleWeeklyMenuAdditionsConfirmedAsync" />
 
     <RecipePickerModal IsVisible="showRecipePicker"
                        Recipes="pickerRecipes"
@@ -128,11 +128,11 @@
                        OnSelected="HandleRecipePicked"
                        OnCancel="CloseRecipePicker" />
 
-    <RecipeShoppingPreviewModal IsVisible="showRecipePreview"
-                                RecipeId="@(selectedRecipe?.Id ?? 0)"
-                                Servings="selectedRecipeServings"
-                                OnCancel="@(() => showRecipePreview = false)"
-                                OnConfirmed="HandleRecipeShoppingAdditionsConfirmedAsync" />
+    <RecipeShoppingProposal IsVisible="showRecipePreview"
+                            RecipeId="@(selectedRecipe?.Id ?? 0)"
+                            Servings="selectedRecipeServings"
+                            OnCancel="@(() => showRecipePreview = false)"
+                            OnConfirmed="HandleRecipeShoppingAdditionsConfirmedAsync" />
 
     @if (state.HasIdentityMismatch)
     {

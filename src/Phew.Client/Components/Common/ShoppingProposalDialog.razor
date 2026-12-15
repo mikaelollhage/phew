@@ -1,13 +1,14 @@
 @using Phew.Client.Components.Calendar
-@inject ShoppingListClient ShoppingListClient
 @inject IServiceProvider ServiceProvider
 
 @if (IsVisible)
 {
+    var effectiveContext = Proposal?.Context ?? FallbackContext;
+
     <div class="modal-backdrop-custom weekly-shopping-preview-backdrop"
          role="dialog"
          aria-modal="true"
-         aria-labelledby="weekly-shopping-preview-title">
+         aria-labelledby="shopping-proposal-title">
         <div class="modal-dialog-custom weekly-shopping-preview-dialog">
             <div class="weekly-shopping-preview-header">
                 <div class="weekly-shopping-preview-title-block">
@@ -15,13 +16,13 @@
                         <span class="weekly-shopping-preview-title-icon" aria-hidden="true">
                             <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
                         </span>
-                        <h2 id="weekly-shopping-preview-title" class="weekly-shopping-preview-title">
+                        <h2 id="shopping-proposal-title" class="weekly-shopping-preview-title">
                             Inköpsförslag
                         </h2>
 
-                        @if (preview is { HasSavedMenu: true })
+                        @if (effectiveContext?.Origin == ShoppingProposalOrigin.WeeklyMenu && effectiveContext.HasSavedMenu)
                         {
-                            @if (preview.Status == WeeklyMenuStatus.Confirmed)
+                            @if (effectiveContext.MenuStatus == WeeklyMenuStatus.Confirmed)
                             {
                                 <span class="weekly-status-indicator is-confirmed">
                                     <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
@@ -37,53 +38,69 @@
                             }
                         }
                     </div>
-                    <p class="weekly-shopping-preview-subtitle">
-                        <span>Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
-                        <span class="weekly-shopping-preview-subtitle-sep" aria-hidden="true">·</span>
-                        <span>@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
-                    </p>
+
+                    @if (effectiveContext?.Origin == ShoppingProposalOrigin.Recipe && !string.IsNullOrWhiteSpace(effectiveContext.RecipeTitle))
+                    {
+                        <p class="weekly-shopping-preview-subtitle shopping-proposal-context-title">
+                            @effectiveContext.RecipeTitle
+                        </p>
+                        <p class="weekly-shopping-preview-subtitle">
+                            Skalat för @effectiveContext.TargetServings @effectiveContext.ServingsUnit (grundrecept: @effectiveContext.BaseServings @effectiveContext.ServingsUnit)
+                        </p>
+                    }
+                    else if (effectiveContext?.Origin == ShoppingProposalOrigin.WeeklyMenu && effectiveContext.CalendarWeek is { } week)
+                    {
+                        <p class="weekly-shopping-preview-subtitle">
+                            <span>Vecka @week.IsoWeek, @week.IsoYear</span>
+                            <span class="weekly-shopping-preview-subtitle-sep" aria-hidden="true">·</span>
+                            <span>@CalendarDisplayHelper.FormatCompactDateRangeSwedish(week)</span>
+                        </p>
+                    }
                 </div>
 
                 <button type="button"
                         class="weekly-preview-close-btn"
                         aria-label="Stäng förhandsgranskning"
                         title="Stäng"
-                        disabled="@isSubmitting"
+                        disabled="@IsSubmitting"
                         @onclick="HandleCancelClicked">
                     <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
                 </button>
             </div>
 
-            @if (AllowWeekNavigation)
+            @if (effectiveContext is { Origin: ShoppingProposalOrigin.WeeklyMenu, AllowWeekNavigation: true, CalendarWeek: { } navWeek })
             {
                 <div class="weekly-preview-week-nav" role="navigation" aria-label="Välj vecka för inköpsförslag">
                     <button type="button"
                             class="btn-secondary-custom weekly-preview-prev-week-btn"
-                            disabled="@(isLoadingPreview || isSubmitting)"
-                            @onclick="NavigatePreviousWeekAsync">
+                            disabled="@(IsLoading || IsSubmitting)"
+                            @onclick="@(() => OnNavigateWeek.InvokeAsync(navWeek.PreviousWeek().WeekStartDate))">
                         ← Föregående vecka
                     </button>
-                    @if (currentWeek.WeekStartDate != CalendarWeek.FromDate(ReferenceToday).WeekStartDate)
+                    @if (navWeek.WeekStartDate != CalendarWeek.FromDate(effectiveContext.ReferenceToday).WeekStartDate)
                     {
                         <button type="button"
                                 class="btn-secondary-custom weekly-preview-this-week-btn"
-                                disabled="@(isLoadingPreview || isSubmitting)"
-                                @onclick="NavigateCurrentWeekAsync">
+                                disabled="@(IsLoading || IsSubmitting)"
+                                @onclick="@(() => OnNavigateWeek.InvokeAsync(CalendarWeek.FromDate(effectiveContext.ReferenceToday).WeekStartDate))">
                             Denna vecka
                         </button>
                     }
                     <button type="button"
                             class="btn-secondary-custom weekly-preview-next-week-btn"
-                            disabled="@(isLoadingPreview || isSubmitting)"
-                            @onclick="NavigateNextWeekAsync">
+                            disabled="@(IsLoading || IsSubmitting)"
+                            @onclick="@(() => OnNavigateWeek.InvokeAsync(navWeek.NextWeek().WeekStartDate))">
                         Nästa vecka →
                     </button>
                 </div>
             }
 
-            <ContextualFeedback State="previewFeedback" CssClass="weekly-preview-feedback" />
+            @if (Feedback != null)
+            {
+                <ContextualFeedback State="Feedback" CssClass="weekly-preview-feedback" />
+            }
 
-            @if (preview is { HasSavedMenu: true, Status: WeeklyMenuStatus.Draft })
+            @if (effectiveContext?.ShowDraftBanner == true)
             {
                 <div id="weekly-preview-draft-hint" class="weekly-preview-draft-banner" role="status">
                     <span class="weekly-preview-draft-icon" aria-hidden="true">
@@ -98,66 +115,72 @@
             }
 
             <div class="weekly-shopping-preview-body">
-                @if (isLoadingPreview)
+                @if (IsLoading)
                 {
                     <div class="weekly-preview-loading">
                         <FluentProgressRing />
                     </div>
                 }
-                else if (preview == null || !preview.HasSavedMenu)
+                else if (Proposal == null || !string.IsNullOrWhiteSpace(Proposal.EmptyStateTitle))
                 {
                     <div class="weekly-preview-empty" role="status">
-                        <p class="weekly-preview-empty-title">Ingen sparad veckomeny för vecka @currentWeek.IsoWeek, @currentWeek.IsoYear.</p>
-                        <p class="weekly-preview-empty-desc">Planera och spara en veckomeny under Veckomeny för att kunna lägga till dess ingredienser härifrån.</p>
-                    </div>
-                }
-                else if (preview.PlannedMeals.Count == 0)
-                {
-                    <div class="weekly-preview-empty" role="status">
-                        <p class="weekly-preview-empty-title">Inga planerade recept under vecka @currentWeek.IsoWeek.</p>
-                        <p class="weekly-preview-empty-desc">Alla sju dagar i veckomenyn är tomma.</p>
+                        <p class="weekly-preview-empty-title">@(Proposal?.EmptyStateTitle ?? "Kunde inte läsa in förhandsgranskning.")</p>
+                        @if (!string.IsNullOrWhiteSpace(Proposal?.EmptyStateDescription))
+                        {
+                            <p class="weekly-preview-empty-desc">@Proposal.EmptyStateDescription</p>
+                        }
                     </div>
                 }
                 else
                 {
-                    <div class="weekly-preview-meals-section">
-                        <button type="button"
-                                class="weekly-preview-collapse-toggle weekly-preview-meals-toggle"
-                                aria-expanded="@isMealsExpanded.ToString().ToLowerInvariant()"
-                                aria-controls="weekly-preview-meals-panel"
-                                @onclick="ToggleMealsExpanded">
-                            <span>@preview.PlannedMeals.Count @(preview.PlannedMeals.Count == 1 ? "planerad middag" : "planerade middagar")</span>
-                            <span class="weekly-preview-chevron @(isMealsExpanded ? "is-expanded" : "")" aria-hidden="true">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
-                            </span>
-                        </button>
+                    @if (Proposal.PlannedMeals.Count > 0)
+                    {
+                        <div class="weekly-preview-meals-section">
+                            <button type="button"
+                                    class="weekly-preview-collapse-toggle weekly-preview-meals-toggle"
+                                    aria-expanded="@isMealsExpanded.ToString().ToLowerInvariant()"
+                                    aria-controls="weekly-preview-meals-panel"
+                                    @onclick="ToggleMealsExpanded">
+                                <span class="weekly-preview-meals-toggle-label">
+                                    <span class="weekly-preview-meals-icon" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                    <span>@Proposal.PlannedMeals.Count @(Proposal.PlannedMeals.Count == 1 ? "planerad middag" : "planerade middagar")</span>
+                                </span>
+                                <span class="weekly-preview-chevron @(isMealsExpanded ? "is-expanded" : "")" aria-hidden="true">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                                </span>
+                            </button>
 
-                        @if (isMealsExpanded)
-                        {
-                            <ul id="weekly-preview-meals-panel" class="weekly-preview-meals-list" aria-label="Planerade middagar">
-                                @foreach (var meal in preview.PlannedMeals)
-                                {
-                                    <li class="weekly-preview-meal-row @(meal.IsFullyAdded ? "meal-added" : meal.IsPartiallyAdded ? "meal-partial" : "")"
-                                        data-meal-day="@meal.DayIndex">
-                                        <span class="weekly-preview-meal-day">@meal.DayName</span>
-                                        <span class="weekly-preview-meal-info">
+                            @if (isMealsExpanded)
+                            {
+                                <ul id="weekly-preview-meals-panel" class="weekly-preview-meals-list" aria-label="Planerade middagar">
+                                    @foreach (var meal in Proposal.PlannedMeals)
+                                    {
+                                        <li class="weekly-preview-meal-row @(meal.IsFullyAdded ? "meal-added" : meal.IsPartiallyAdded ? "meal-partial" : "")"
+                                            data-meal-day="@meal.DayIndex">
+                                            <span class="weekly-preview-meal-day">@GetAbbreviatedSwedishDay(meal.DayIndex, meal.DayName)</span>
                                             <span class="weekly-preview-meal-title">@meal.RecipeTitle</span>
-                                            <span class="weekly-preview-meal-sep" aria-hidden="true">·</span>
-                                            <span class="weekly-preview-meal-servings">@meal.PlannedServings @meal.ServingsUnit</span>
-                                        </span>
-                                        @if (meal.IsFullyAdded)
-                                        {
-                                            <span class="weekly-preview-meal-status" title="Redan tillagd" aria-label="Redan tillagd" role="img">
-                                                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                            <span class="weekly-preview-meal-right">
+                                                <span class="weekly-preview-meal-servings" aria-label="@($"{meal.PlannedServings} {meal.ServingsUnit}")">
+                                                    <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+                                                    <span>@meal.PlannedServings</span>
+                                                </span>
+                                                @if (meal.IsFullyAdded)
+                                                {
+                                                    <span class="weekly-preview-meal-status" title="Redan tillagd" aria-label="Redan tillagd" role="img">
+                                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                                    </span>
+                                                }
                                             </span>
-                                        }
-                                    </li>
-                                }
-                            </ul>
-                        }
-                    </div>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    }
 
-                    @if (preview.HasReplacedOrClearedMealsWithPriorAdditions)
+                    @if (Proposal.ShowReplacedMealsNotice)
                     {
                         <div class="weekly-preview-prior-meals-notice" role="status">
                             <span class="weekly-preview-notice-icon" aria-hidden="true">
@@ -167,10 +190,10 @@
                         </div>
                     }
 
-                    @if (preview.Items.Count == 0)
+                    @if (Proposal.Items.Count == 0)
                     {
                         <div class="weekly-preview-empty" role="status">
-                            <p class="weekly-preview-empty-title">De valda recepten innehåller inga ingredienser.</p>
+                            <p class="weekly-preview-empty-title">@(Proposal.EmptyItemsTitle ?? "Inga ingredienser att lägga till.")</p>
                         </div>
                     }
                     else
@@ -178,41 +201,58 @@
                         var pendingRows = PendingDisplayRows;
                         var alreadyAddedRows = AlreadyAddedDisplayRows;
                         var selectedRowCount = pendingRows.Count(IsRowSelected) + alreadyAddedRows.Count(IsRowSelected);
-                        var newDisplayCount = pendingRows.Count;
 
                         <ShoppingImportQuantityModeControl Mode="quantityMode"
-                                                           Disabled="@isSubmitting"
+                                                           Disabled="@IsSubmitting"
                                                            ModeChanged="HandleQuantityModeChanged" />
+
+                        @if (!(pendingRows.Count == 0 && Proposal.SupportsAlreadyAddedSection))
+                        {
+                            <p class="weekly-preview-selection-hint">Avmarkera det ni redan har hemma. Tryck på vågen för att inkludera eller ta bort mängden.</p>
+                        }
 
                         <div class="weekly-preview-summary-bar" aria-live="polite">
                             <span class="weekly-preview-summary-counts">
                                 <strong>@selectedRowCount @(selectedRowCount == 1 ? "vara att lägga till" : "varor att lägga till")</strong>
-                                <span class="weekly-preview-summary-sep" aria-hidden="true">·</span>
-                                <span class="weekly-preview-summary-added">@alreadyAddedRows.Count redan tillagda</span>
+                                @if (Proposal.SupportsAlreadyAddedSection)
+                                {
+                                    <span class="weekly-preview-summary-sep" aria-hidden="true">·</span>
+                                    <span class="weekly-preview-summary-added">@alreadyAddedRows.Count redan tillagda</span>
+                                }
                             </span>
                             <div class="weekly-preview-selection-actions">
-                                @if (newDisplayCount > 0)
+                                @if (Proposal.SupportsAlreadyAddedSection && pendingRows.Count > 0 && alreadyAddedRows.Count > 0 && !IsSelectionAtDefault)
                                 {
                                     <button type="button"
                                             class="weekly-preview-link-btn weekly-preview-select-new-btn"
-                                            disabled="@(isSubmitting || IsSelectionAtDefault)"
+                                            disabled="@IsSubmitting"
                                             title="Markerar endast de nya varorna och avmarkerar övriga"
-                                            @onclick="SelectOnlyNewItems">
-                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
-                                        <span>Markera endast nya</span>
+                                            @onclick="SelectDefaultItems">
+                                        Markera endast nya
                                     </button>
                                 }
-                                <button type="button"
-                                        class="weekly-preview-link-btn weekly-preview-deselect-all-btn"
-                                        disabled="@(isSubmitting || selectedRowCount == 0)"
-                                        @onclick="DeselectAllItems">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
-                                    <span>Avmarkera alla</span>
-                                </button>
+                                @if (selectedRowCount > 0)
+                                {
+                                    <button type="button"
+                                            class="weekly-preview-link-btn weekly-preview-deselect-all-btn"
+                                            disabled="@IsSubmitting"
+                                            @onclick="DeselectAllItems">
+                                        Avmarkera alla
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button"
+                                            class="weekly-preview-link-btn weekly-preview-select-all-btn"
+                                            disabled="@IsSubmitting"
+                                            @onclick="SelectAllItems">
+                                        Markera alla
+                                    </button>
+                                }
                             </div>
                         </div>
 
-                        @if (pendingRows.Count == 0)
+                        @if (pendingRows.Count == 0 && Proposal.SupportsAlreadyAddedSection)
                         {
                             <div class="weekly-preview-all-handled" role="status">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" />
@@ -221,17 +261,15 @@
                         }
                         else
                         {
-                            <p class="weekly-preview-selection-hint">Avmarkera det ni redan har hemma. Tryck på vågen för att inkludera eller ta bort mängden.</p>
-
                             <ul class="weekly-preview-items-list weekly-preview-pending-list" aria-label="Varor att lägga till">
                                 @foreach (var row in pendingRows)
                                 {
                                     <ShoppingImportPreviewRow Row="row"
                                                               IsSelected="@IsRowSelected(row)"
-                                                              IsSubmitting="isSubmitting"
+                                                              IsSubmitting="IsSubmitting"
                                                               IsDetailsOpen="@expandedDetailKeys.Contains(row.RowKey)"
                                                               IsGroupExpanded="@expandedGroupKeys.Contains(row.RowKey)"
-                                                              IncludeWeeklyMenuDetails="true"
+                                                              IncludeWeeklyMenuDetails="@Proposal.SupportsAlreadyAddedSection"
                                                               OnToggleSelection="HandleToggleSelection"
                                                               OnToggleRowQuantity="HandleToggleRowQuantity"
                                                               OnKeepSourceQuantity="HandleKeepSourceQuantity"
@@ -241,7 +279,7 @@
                             </ul>
                         }
 
-                        @if (alreadyAddedRows.Count > 0)
+                        @if (Proposal.SupportsAlreadyAddedSection && alreadyAddedRows.Count > 0)
                         {
                             <div class="weekly-preview-already-added-section">
                                 <button type="button"
@@ -264,7 +302,7 @@
                                         {
                                             <ShoppingImportPreviewRow Row="row"
                                                                       IsSelected="@IsRowSelected(row)"
-                                                                      IsSubmitting="isSubmitting"
+                                                                      IsSubmitting="IsSubmitting"
                                                                       IsDetailsOpen="@expandedDetailKeys.Contains(row.RowKey)"
                                                                       IsGroupExpanded="@expandedGroupKeys.Contains(row.RowKey)"
                                                                       IncludeWeeklyMenuDetails="true"
@@ -282,24 +320,26 @@
                 }
             </div>
 
+            @{
+                var footerSelectedCount = SelectedRowCount;
+                var canSubmit = !IsSubmitting
+                    && !IsLoading
+                    && Proposal is { CanConfirm: true }
+                    && footerSelectedCount > 0;
+            }
             <div class="modal-actions-custom weekly-shopping-preview-footer">
                 <button type="button"
                         class="weekly-preview-cancel-btn"
-                        disabled="@isSubmitting"
+                        disabled="@IsSubmitting"
                         @onclick="HandleCancelClicked">
                     Avbryt
                 </button>
-                @{
-                    var footerSelectedCount = preview == null
-                        ? 0
-                        : PendingDisplayRows.Count(IsRowSelected) + AlreadyAddedDisplayRows.Count(IsRowSelected);
-                }
                 <button type="button"
                         class="btn-primary-custom weekly-preview-confirm-btn"
-                        disabled="@(isSubmitting || isLoadingPreview || preview == null || !preview.HasSavedMenu || preview.Status != WeeklyMenuStatus.Confirmed || footerSelectedCount == 0)"
-                        aria-describedby="@(preview is { HasSavedMenu: true, Status: WeeklyMenuStatus.Draft } ? "weekly-preview-draft-hint" : null)"
+                        disabled="@(!canSubmit)"
+                        aria-describedby="@(effectiveContext?.ShowDraftBanner == true ? "weekly-preview-draft-hint" : null)"
                         @onclick="HandleConfirmClickedAsync">
-                    @if (isSubmitting)
+                    @if (IsSubmitting)
                     {
                         <span>Lägger till…</span>
                     }
@@ -316,126 +356,120 @@
 
 @code {
     [Parameter] public bool IsVisible { get; set; }
-    [Parameter] public DateOnly InitialWeekDate { get; set; }
-    [Parameter] public DateOnly ReferenceToday { get; set; } = DateOnly.FromDateTime(DateTime.Today);
-    [Parameter] public bool AllowWeekNavigation { get; set; }
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public bool IsSubmitting { get; set; }
+    [Parameter] public ShoppingProposalModel? Proposal { get; set; }
+    [Parameter] public ShoppingProposalContext? FallbackContext { get; set; }
+    [Parameter] public FeedbackState? Feedback { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnNavigateWeek { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
-    [Parameter] public EventCallback<WeeklyMenuShoppingConfirmResult> OnConfirmed { get; set; }
+    [Parameter] public EventCallback<ShoppingProposalConfirmSelection> OnConfirm { get; set; }
 
-    private CalendarWeek currentWeek;
-    private Phew.Core.Models.WeeklyMenuShoppingPreview? preview;
     private readonly HashSet<string> selectedKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> quantityAwareKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> expandedDetailKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> expandedGroupKeys = new(StringComparer.Ordinal);
-    private readonly FeedbackState previewFeedback = new();
     private ShoppingImportQuantityMode quantityMode = ShoppingImportQuantityMode.QuantityFree;
-    private bool isLoadingPreview;
-    private bool isSubmitting;
     private bool wasVisible;
     private bool isMealsExpanded;
     private bool isAlreadyAddedExpanded;
-    private DateOnly lastLoadedInitialDate;
+    private ShoppingProposalModel? lastAppliedProposal;
 
     private IReadOnlyList<ShoppingImportDisplayRow> PendingDisplayRows =>
-        preview == null
+        Proposal == null
             ? []
             : ShoppingImportPreviewHelper.BuildDisplayRows(
-                preview.Items
-                    .Where(i => !i.IsAlreadyAdded)
-                    .Select(i => ShoppingImportPreviewHelper.FromWeeklyMenuItem(i, GetShortItemStatus(i))),
+                Proposal.Items
+                    .Where(i => !Proposal.SupportsAlreadyAddedSection || !i.Entry.IsAlreadyAdded)
+                    .Select(i => i.Entry),
                 quantityAwareKeys,
                 ResolveAggregator());
 
     private IReadOnlyList<ShoppingImportDisplayRow> AlreadyAddedDisplayRows =>
-        preview == null
+        Proposal == null || !Proposal.SupportsAlreadyAddedSection
             ? []
             : ShoppingImportPreviewHelper.BuildDisplayRows(
-                preview.Items
-                    .Where(i => i.IsAlreadyAdded)
-                    .Select(i => ShoppingImportPreviewHelper.FromWeeklyMenuItem(i, GetShortItemStatus(i))),
+                Proposal.Items
+                    .Where(i => i.Entry.IsAlreadyAdded)
+                    .Select(i => i.Entry),
                 quantityAwareKeys,
                 ResolveAggregator());
 
     private bool IsRowSelected(ShoppingImportDisplayRow row) =>
         row.Sources.Any(s => selectedKeys.Contains(s.PreviewItemKey));
 
-    private bool IsSelectionAtDefault => preview != null
-        && selectedKeys.SetEquals(preview.Items.Where(i => i.IsSelectedByDefault).Select(i => i.PreviewItemKey));
+    private bool IsSelectionAtDefault => Proposal != null
+        && selectedKeys.SetEquals(Proposal.Items.Where(i => i.IsSelectedByDefault).Select(i => i.Entry.PreviewItemKey));
 
-    private int SelectedCount => preview == null
+    private int SelectedRowCount => Proposal == null
         ? 0
         : PendingDisplayRows.Count(IsRowSelected) + AlreadyAddedDisplayRows.Count(IsRowSelected);
 
-    protected override async Task OnParametersSetAsync()
+    protected override void OnParametersSet()
     {
-        if (IsVisible && (!wasVisible || InitialWeekDate != lastLoadedInitialDate))
+        if (IsVisible && !wasVisible)
         {
             wasVisible = true;
-            lastLoadedInitialDate = InitialWeekDate;
             isMealsExpanded = false;
             isAlreadyAddedExpanded = false;
             expandedDetailKeys.Clear();
             expandedGroupKeys.Clear();
             quantityMode = ShoppingImportQuantityMode.QuantityFree;
             quantityAwareKeys.Clear();
-            var targetDate = InitialWeekDate == default ? ReferenceToday : InitialWeekDate;
-            currentWeek = CalendarWeek.FromDate(targetDate);
-            previewFeedback.Clear();
-            await LoadPreviewForWeekAsync(currentWeek.WeekStartDate);
+            selectedKeys.Clear();
+            lastAppliedProposal = null;
         }
         else if (!IsVisible && wasVisible)
         {
             wasVisible = false;
-            isSubmitting = false;
             isMealsExpanded = false;
             isAlreadyAddedExpanded = false;
             expandedDetailKeys.Clear();
             expandedGroupKeys.Clear();
             quantityAwareKeys.Clear();
-            previewFeedback.Clear();
+            selectedKeys.Clear();
+            lastAppliedProposal = null;
         }
-    }
 
-    private async Task LoadPreviewForWeekAsync(DateOnly dateInWeek)
-    {
-        isLoadingPreview = true;
-        currentWeek = CalendarWeek.FromDate(dateInWeek);
-        expandedDetailKeys.Clear();
-        expandedGroupKeys.Clear();
-        try
+        if (IsVisible && !ReferenceEquals(Proposal, lastAppliedProposal))
         {
-            preview = await ShoppingListClient.GetWeeklyMenuPreviewAsync(currentWeek.WeekStartDate);
-            ApplyDefaultSelection(preview);
+            lastAppliedProposal = Proposal;
+            expandedDetailKeys.Clear();
+            expandedGroupKeys.Clear();
+            ApplyDefaultSelection(Proposal);
             ApplyQuantityModeToAll(quantityMode);
         }
-        catch (Exception)
-        {
-            previewFeedback.ShowError("Kunde inte läsa in veckomenyns inköpsförslag. Försök igen.");
-        }
-        finally
-        {
-            isLoadingPreview = false;
-        }
     }
 
-    private void ApplyDefaultSelection(Phew.Core.Models.WeeklyMenuShoppingPreview? loadedPreview)
+    private void ApplyDefaultSelection(ShoppingProposalModel? proposal)
     {
         selectedKeys.Clear();
-        if (loadedPreview == null)
+        if (proposal == null)
             return;
 
-        foreach (var item in loadedPreview.Items)
+        foreach (var item in proposal.Items)
         {
             if (item.IsSelectedByDefault)
             {
-                selectedKeys.Add(item.PreviewItemKey);
+                selectedKeys.Add(item.Entry.PreviewItemKey);
             }
         }
     }
 
     private void ToggleMealsExpanded() => isMealsExpanded = !isMealsExpanded;
     private void ToggleAlreadyAddedExpanded() => isAlreadyAddedExpanded = !isAlreadyAddedExpanded;
+
+    private static string GetAbbreviatedSwedishDay(int dayIndex, string fallback) => dayIndex switch
+    {
+        0 => "Mån",
+        1 => "Tis",
+        2 => "Ons",
+        3 => "Tor",
+        4 => "Fre",
+        5 => "Lör",
+        6 => "Sön",
+        _ => fallback
+    };
 
     private void ToggleItemDetails(string rowKey)
     {
@@ -462,11 +496,11 @@
     private void ApplyQuantityModeToAll(ShoppingImportQuantityMode mode)
     {
         quantityAwareKeys.Clear();
-        if (mode == ShoppingImportQuantityMode.WithQuantity && preview != null)
+        if (mode == ShoppingImportQuantityMode.WithQuantity && Proposal != null)
         {
-            foreach (var item in preview.Items)
+            foreach (var item in Proposal.Items)
             {
-                quantityAwareKeys.Add(item.PreviewItemKey);
+                quantityAwareKeys.Add(item.Entry.PreviewItemKey);
             }
         }
     }
@@ -496,7 +530,7 @@
 
     private void HandleToggleRowQuantity(ShoppingImportDisplayRow row)
     {
-        if (!IsRowSelected(row) || isSubmitting || !row.HasSourceQuantityOrUnit)
+        if (!IsRowSelected(row) || IsSubmitting || !row.HasSourceQuantityOrUnit)
             return;
 
         if (row.IncludeQuantity)
@@ -517,157 +551,48 @@
 
     private void HandleKeepSourceQuantity(string sourcePreviewKey)
     {
-        if (!isSubmitting)
+        if (!IsSubmitting)
         {
             quantityAwareKeys.Add(sourcePreviewKey);
         }
     }
 
-    private static string? GetShortItemStatus(WeeklyMenuPreviewItemDto row)
+    private void SelectDefaultItems() => ApplyDefaultSelection(Proposal);
+
+    private void SelectAllItems()
     {
-        if (row.IsAlreadyAdded)
+        if (Proposal == null) return;
+        foreach (var item in Proposal.Items)
         {
-            return row.WasRemovedFromShoppingList
-                ? "Borttagen ur inköpslistan · Kryssa i för att lägga till på nytt"
-                : "Redan tillagd";
+            selectedKeys.Add(item.Entry.PreviewItemKey);
         }
-
-        var deltaDays = row.SourceContributions
-            .Where(c => c.IsPortionIncreaseDelta)
-            .Select(c => GetSwedishDayNameLower(c.DayIndex))
-            .Distinct()
-            .ToList();
-
-        if (deltaDays.Count > 0)
-        {
-            return $"Komplettering för {string.Join(", ", deltaDays)}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(row.AlreadyAddedSummary))
-        {
-            var allDays = row.SourceContributions
-                .Select(c => GetSwedishDayNameLower(c.DayIndex))
-                .Distinct()
-                .ToList();
-            return allDays.Count > 0
-                ? $"Komplettering för {string.Join(", ", allDays)}"
-                : "Komplettering";
-        }
-
-        return null;
     }
 
-    private static string GetSwedishDayNameLower(int dayIndex) => dayIndex switch
-    {
-        0 => "måndag",
-        1 => "tisdag",
-        2 => "onsdag",
-        3 => "torsdag",
-        4 => "fredag",
-        5 => "lördag",
-        6 => "söndag",
-        _ => $"dag {dayIndex + 1}"
-    };
-
-    private void SelectOnlyNewItems() => ApplyDefaultSelection(preview);
     private void DeselectAllItems() => selectedKeys.Clear();
-
-    private Task NavigatePreviousWeekAsync()
-    {
-        previewFeedback.Clear();
-        return LoadPreviewForWeekAsync(currentWeek.PreviousWeek().WeekStartDate);
-    }
-
-    private Task NavigateNextWeekAsync()
-    {
-        previewFeedback.Clear();
-        return LoadPreviewForWeekAsync(currentWeek.NextWeek().WeekStartDate);
-    }
-
-    private Task NavigateCurrentWeekAsync()
-    {
-        previewFeedback.Clear();
-        return LoadPreviewForWeekAsync(CalendarWeek.FromDate(ReferenceToday).WeekStartDate);
-    }
 
     private async Task HandleConfirmClickedAsync()
     {
-        if (isSubmitting || isLoadingPreview || preview == null || !preview.HasSavedMenu || preview.Status != WeeklyMenuStatus.Confirmed || SelectedCount == 0)
+        if (IsSubmitting || IsLoading || Proposal == null || !Proposal.CanConfirm || SelectedRowCount == 0)
             return;
 
-        isSubmitting = true;
-        previewFeedback.Clear();
+        var keysToConfirm = Proposal.Items
+            .Where(i => selectedKeys.Contains(i.Entry.PreviewItemKey))
+            .Select(i => i.Entry.PreviewItemKey)
+            .ToList();
 
-        try
+        var quantityFreeKeysToConfirm = keysToConfirm
+            .Where(k => !quantityAwareKeys.Contains(k))
+            .ToList();
+
+        if (OnConfirm.HasDelegate)
         {
-            var keysToConfirm = preview.Items
-                .Where(i => selectedKeys.Contains(i.PreviewItemKey))
-                .Select(i => i.PreviewItemKey)
-                .ToList();
-
-            var quantityFreeKeysToConfirm = keysToConfirm
-                .Where(k => !quantityAwareKeys.Contains(k))
-                .ToList();
-
-            var result = await ShoppingListClient.ConfirmWeeklyMenuImportAsync(new ConfirmWeeklyMenuShoppingRequest
-            {
-                DateInWeek = currentWeek.WeekStartDate,
-                ExpectedPreviewStamp = preview.PreviewStamp,
-                SelectedPreviewItemKeys = keysToConfirm,
-                QuantityFreePreviewItemKeys = quantityFreeKeysToConfirm
-            });
-
-            if (result == null)
-            {
-                previewFeedback.ShowError("Det gick inte att lägga till varorna i inköpslistan. Inga ändringar har sparats – försök igen.");
-                return;
-            }
-
-            if (result.IsConflict)
-            {
-                preview = result.UpdatedPreview;
-                ApplyDefaultSelection(preview);
-                previewFeedback.ShowWarning(result.Message ?? "Förhandsgranskningen har uppdaterats eftersom underlaget ändrades på en annan enhet.");
-                return;
-            }
-
-            if (result.Status == WeeklyMenuConfirmStatus.MenuNotFound)
-            {
-                preview = result.UpdatedPreview;
-                ApplyDefaultSelection(preview);
-                previewFeedback.ShowError(result.Message ?? "Veckomenyn hittades inte längre i databasen.");
-                return;
-            }
-
-            if (result.Status == WeeklyMenuConfirmStatus.MenuNotConfirmed)
-            {
-                preview = result.UpdatedPreview;
-                ApplyDefaultSelection(preview);
-                previewFeedback.ShowWarning(result.Message ?? "Endast spikade veckomenyer kan användas som underlag för inköpslistan. Spika menyn först.");
-                return;
-            }
-
-            preview = result.UpdatedPreview;
-            ApplyDefaultSelection(preview);
-
-            if (OnConfirmed.HasDelegate)
-            {
-                await OnConfirmed.InvokeAsync(result);
-            }
-        }
-        catch (Exception)
-        {
-            previewFeedback.ShowError("Det gick inte att lägga till varorna i inköpslistan. Inga ändringar har sparats – försök igen.");
-        }
-        finally
-        {
-            isSubmitting = false;
+            await OnConfirm.InvokeAsync(new ShoppingProposalConfirmSelection(keysToConfirm, quantityFreeKeysToConfirm));
         }
     }
 
     private async Task HandleCancelClicked()
     {
-        if (isSubmitting)
+        if (IsSubmitting)
             return;
 
         if (OnCancel.HasDelegate)

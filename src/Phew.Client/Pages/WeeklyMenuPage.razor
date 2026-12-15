@@ -258,7 +258,7 @@
                         disabled="@(!canMutate || isDraft)"
                         @onclick="HandleCreateShoppingListClickedAsync">
                     <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
-                    <span>Inköpslista</span>
+                    <span>Inköpsförslag</span>
                 </button>
             }
 
@@ -419,12 +419,12 @@ else
                OnConfirm="ConfirmSaveAndOpenShoppingPreviewAsync"
                OnCancel="@(() => showSaveBeforeShoppingConfirm = false)" />
 
-<WeeklyMenuShoppingPreview IsVisible="showShoppingPreview"
-                           InitialWeekDate="currentWeek.WeekStartDate"
-                           ReferenceToday="localToday"
-                           AllowWeekNavigation="false"
-                           OnCancel="@(() => showShoppingPreview = false)"
-                           OnConfirmed="HandleShoppingPreviewConfirmed" />
+<WeeklyMenuShoppingProposal IsVisible="showShoppingPreview"
+                            InitialWeekDate="currentWeek.WeekStartDate"
+                            ReferenceToday="localToday"
+                            AllowWeekNavigation="false"
+                            OnCancel="@(() => showShoppingPreview = false)"
+                            OnConfirmed="HandleShoppingPreviewConfirmed" />
 
 @code {
     [SupplyParameterFromQuery(Name = "datum")] public string? DateQuery { get; set; }

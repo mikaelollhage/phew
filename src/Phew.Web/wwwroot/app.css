@@ -6204,6 +6204,11 @@ html.phew-circuit-disconnected .app-content {
   gap: 2px 6px;
 }
 
+.shopping-proposal-context-title {
+  font-weight: 600;
+  color: var(--rb-text-primary);
+}
+
 .weekly-preview-close-btn {
   background: transparent;
   border: 1px solid transparent;
@@ -6323,6 +6328,30 @@ html.phew-circuit-disconnected .app-content {
   outline-offset: 2px;
 }
 
+.weekly-preview-meals-toggle {
+  background-color: transparent;
+  border: none;
+  padding: 4px 2px;
+}
+
+.weekly-preview-meals-toggle:hover,
+.weekly-preview-meals-toggle:focus-visible {
+  background-color: var(--rb-bg-surface);
+}
+
+.weekly-preview-meals-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.weekly-preview-meals-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--rb-accent);
+  flex-shrink: 0;
+}
+
 .weekly-preview-chevron {
   display: inline-flex;
   align-items: center;
@@ -6351,10 +6380,10 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-preview-meal-row {
   display: grid;
-  grid-template-columns: 5.25rem minmax(0, 1fr) auto;
+  grid-template-columns: 2.35rem minmax(0, 1fr) auto;
   align-items: start;
   column-gap: 8px;
-  padding: 6px 0;
+  padding: 7px 0;
   font-size: 13px;
   color: var(--rb-text-primary);
 }
@@ -6365,29 +6394,32 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-preview-meal-day {
   color: var(--rb-text-secondary);
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.weekly-preview-meal-info {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  font-weight: 400;
   line-height: 1.35;
 }
 
 .weekly-preview-meal-title {
-  font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 400;
   color: var(--rb-text-primary);
+  line-height: 1.35;
 }
 
-.weekly-preview-meal-sep {
-  color: var(--rb-text-muted);
-  margin: 0 3px;
+.weekly-preview-meal-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .weekly-preview-meal-servings {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--rb-text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
@@ -6395,21 +6427,9 @@ html.phew-circuit-disconnected .app-content {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: #6ee7b7;
-}
-
-@media (max-width: 359px) {
-  .weekly-preview-meal-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 2px;
-  }
-
-  .weekly-preview-meal-day {
-    grid-column: 1 / -1;
-    font-size: 12px;
-  }
+  width: 18px;
+  height: 18px;
+  color: var(--rb-accent);
 }
 
 .weekly-preview-prior-meals-notice {
@@ -6467,26 +6487,27 @@ html.phew-circuit-disconnected .app-content {
 .weekly-preview-selection-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  align-items: center;
+  gap: 2px 10px;
 }
 
 .weekly-preview-link-btn {
   background: transparent;
-  border: 1px solid transparent;
+  border: none;
   color: var(--rb-accent);
-  border-radius: 10px;
-  padding: 6px 8px;
+  border-radius: 6px;
+  padding: 0 4px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   -webkit-tap-highlight-color: transparent;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
 }
 
 .weekly-preview-link-btn:hover:not(:disabled) {
@@ -6505,15 +6526,15 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-link-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.38;
   color: var(--rb-text-muted);
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .weekly-preview-selection-hint {
   font-size: 12px;
   color: var(--rb-text-secondary);
-  margin: 0 0 6px 0;
+  margin: 0 0 2px 0;
   line-height: 1.35;
 }
 
@@ -6617,20 +6638,6 @@ html.phew-circuit-disconnected .app-content {
   -webkit-tap-highlight-color: transparent;
 }
 
-.weekly-preview-checkbox {
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--rb-checkbox-accent);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.weekly-preview-checkbox:focus-visible {
-  outline: 2px solid var(--rb-focus-ring);
-  outline-offset: 2px;
-}
-
 .weekly-preview-item-content {
   flex: 1;
   min-width: 0;
@@ -6652,7 +6659,7 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-item-name {
-  font-weight: 500;
+  font-weight: 400;
   color: var(--rb-text-primary);
 }
 
@@ -6665,13 +6672,13 @@ html.phew-circuit-disconnected .app-content {
 
 .weekly-preview-item-short-status {
   font-size: 12px;
-  color: #93c5fd;
+  color: var(--rb-text-secondary);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 .weekly-preview-item-short-status.status-removed {
-  color: #fcd34d;
+  color: var(--rb-accent-gold);
 }
 
 .weekly-preview-inline-warning {
@@ -6680,7 +6687,7 @@ html.phew-circuit-disconnected .app-content {
   gap: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: #fca5a5;
+  color: var(--rb-accent-gold);
 }
 
 .weekly-preview-inline-checked {
@@ -6725,7 +6732,7 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-info-btn.has-warning {
-  color: #fca5a5;
+  color: var(--rb-accent-gold);
 }
 
 /* Expandable details panel per row */
@@ -6751,7 +6758,7 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-detail-line.detail-warning {
-  color: #fca5a5;
+  color: var(--rb-accent-gold);
   font-weight: 600;
 }
 
@@ -6944,15 +6951,21 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-qty-icon-btn.is-with-qty {
-  background-color: var(--rb-accent-subtle);
-  border-color: var(--rb-accent-border);
+  background-color: transparent;
+  border-color: transparent;
   color: var(--rb-accent);
 }
 
+.weekly-preview-qty-icon-btn.is-qty-free {
+  color: var(--rb-text-muted);
+  opacity: 0.72;
+}
+
 .weekly-preview-qty-icon-btn:hover:not(:disabled) {
-  color: var(--rb-text-primary);
-  border-color: var(--rb-accent-border);
+  color: var(--rb-accent-hover);
+  border-color: transparent;
   background-color: var(--rb-accent-subtle);
+  opacity: 1;
 }
 
 .weekly-preview-qty-icon-btn:active:not(:disabled),
@@ -6981,13 +6994,18 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-warning-btn {
-  color: #fca5a5;
+  color: var(--rb-accent-gold);
 }
 
 .weekly-preview-warning-btn:hover,
 .weekly-preview-warning-btn.is-open {
-  background-color: rgba(252, 165, 165, 0.14);
-  border-color: rgba(252, 165, 165, 0.55);
+  background-color: var(--rb-accent-gold-subtle);
+  border-color: rgba(242, 166, 90, 0.45);
+}
+
+[data-theme="light"] .weekly-preview-warning-btn:hover,
+[data-theme="light"] .weekly-preview-warning-btn.is-open {
+  border-color: rgba(154, 68, 6, 0.35);
 }
 
 .weekly-preview-group-badge {
@@ -10676,18 +10694,18 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 [data-theme="light"] .weekly-preview-item-short-status {
-  color: #1d4ed8;
+  color: var(--rb-text-secondary);
 }
 
 [data-theme="light"] .weekly-preview-item-short-status.status-removed {
-  color: #9a4406;
+  color: var(--rb-accent-gold);
 }
 
 [data-theme="light"] .weekly-preview-inline-warning,
 [data-theme="light"] .weekly-preview-info-btn.has-warning,
 [data-theme="light"] .weekly-preview-detail-line.detail-warning,
 [data-theme="light"] .weekly-preview-warning-btn {
-  color: #b91c1c;
+  color: var(--rb-accent-gold);
 }
 
 [data-theme="light"] .weekly-preview-collapse-toggle,
@@ -10698,6 +10716,10 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 [data-theme="light"] .rating-modal-empty,
 [data-theme="light"] .rating-member-row {
   background-color: var(--rb-bg-surface);
+}
+
+[data-theme="light"] .weekly-preview-meals-toggle {
+  background-color: transparent;
 }
 
 [data-theme="light"] .weekly-preview-collapse-toggle:hover,
@@ -13053,7 +13075,8 @@ fluent-dialog.rating-modal-dialog::part(control) {
   }
 }
 
-.recipe-ingredient-checkbox {
+.recipe-ingredient-checkbox,
+.weekly-preview-checkbox {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -13071,12 +13094,14 @@ fluent-dialog.rating-modal-dialog::part(control) {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.recipe-ingredient-checkbox:checked {
+.recipe-ingredient-checkbox:checked,
+.weekly-preview-checkbox:checked {
   background-color: var(--rb-accent);
   border-color: var(--rb-accent);
 }
 
-.recipe-ingredient-checkbox:checked::after {
+.recipe-ingredient-checkbox:checked::after,
+.weekly-preview-checkbox:checked::after {
   content: "";
   position: absolute;
   left: 6px;
@@ -13088,12 +13113,14 @@ fluent-dialog.rating-modal-dialog::part(control) {
   transform: rotate(45deg);
 }
 
-.recipe-ingredient-checkbox:focus-visible {
+.recipe-ingredient-checkbox:focus-visible,
+.weekly-preview-checkbox:focus-visible {
   outline: 2px solid var(--rb-focus-ring);
   outline-offset: 2px;
 }
 
-.recipe-ingredient-checkbox:disabled {
+.recipe-ingredient-checkbox:disabled,
+.weekly-preview-checkbox:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }

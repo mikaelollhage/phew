@@ -248,7 +248,7 @@ Samtliga 27 `DbSet`-tabeller i `AppDbContext`:
   - Normaliserar och summerar kompatibla viktmått (`g`, `kg`, `hg` → `g`) och volymmått (`ml`, `cl`, `dl`, `l`, `krm`, `tsk`, `msk`), inklusive intervall (`Quantity`–`QuantityMax`). `FormatTotalForDisplay` föredrar befintlig rads enhet vid exakt omvandling inom två decimaler.
   - Inkompatibla enheter (t.ex. `st` vs `g`) eller motstridiga förpackningsstorlekar behålls som separata poster.
   - Poster med `IsChecked == true` ignoreras av `FindCompatibleMatch` och muteras aldrig vid nya tillägg.
-- **Enhetlig importförhandsgranskning**: `RecipeShoppingPreviewModal` (används från både `/shopping-list` och `RecipeDetailPage.razor`) samt `WeeklyMenuShoppingPreview` (från `/weekly-menu`) använder `ShoppingImportQuantityModeControl` med **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval**.
+- **Enhetlig importförhandsgranskning (`SHOP-UX`)**: Både receptimport (`RecipeShoppingProposal` från `/shopping-list` och `RecipeDetailPage.razor`) och veckomenyimport (`WeeklyMenuShoppingProposal` från `/shopping-list` och `WeeklyMenuPage.razor`) använder samma delade dialogkomponent (`ShoppingProposalDialog.razor`) och `ShoppingImportQuantityModeControl` med **`ShoppingImportQuantityMode.QuantityFree` ("Utan mängd och enhet") som standardval**.
 - **Röst-API (`POST /api/voice/shopping-list/add`)**: Tar emot `VoiceShoppingListRequest` (`items`, max `50` fraser, max `200` tecken per fras), tolkar svenska antal/enheter via `VoiceShoppingListParser`, lägger till via `ShoppingListService.AddVoiceItemsAsync` och publicerar via `ShoppingListNotifier`.
 
 ---

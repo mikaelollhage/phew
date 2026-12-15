@@ -1,0 +1,173 @@
+@inject ShoppingListClient ShoppingListClient
+
+<ShoppingProposalDialog IsVisible="IsVisible"
+                        IsLoading="isLoadingPreview"
+                        IsSubmitting="isSubmitting"
+                        Proposal="proposal"
+                        FallbackContext="BuildFallbackContext()"
+                        Feedback="previewFeedback"
+                        OnNavigateWeek="NavigateToWeekAsync"
+                        OnCancel="HandleCancelClicked"
+                        OnConfirm="HandleConfirmAsync" />
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public DateOnly InitialWeekDate { get; set; }
+    [Parameter] public DateOnly ReferenceToday { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+    [Parameter] public bool AllowWeekNavigation { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback<WeeklyMenuShoppingConfirmResult> OnConfirmed { get; set; }
+
+    private CalendarWeek currentWeek;
+    private WeeklyMenuShoppingPreview? preview;
+    private ShoppingProposalModel? proposal;
+    private readonly FeedbackState previewFeedback = new();
+    private bool isLoadingPreview;
+    private bool isSubmitting;
+    private bool wasVisible;
+    private DateOnly lastLoadedInitialDate;
+
+    private ShoppingProposalContext BuildFallbackContext() => new()
+    {
+        Origin = ShoppingProposalOrigin.WeeklyMenu,
+        CalendarWeek = currentWeek,
+        HasSavedMenu = false,
+        AllowWeekNavigation = AllowWeekNavigation,
+        ReferenceToday = ReferenceToday
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsVisible && (!wasVisible || InitialWeekDate != lastLoadedInitialDate))
+        {
+            wasVisible = true;
+            lastLoadedInitialDate = InitialWeekDate;
+            var targetDate = InitialWeekDate == default ? ReferenceToday : InitialWeekDate;
+            currentWeek = CalendarWeek.FromDate(targetDate);
+            previewFeedback.Clear();
+            await LoadPreviewForWeekAsync(currentWeek.WeekStartDate);
+        }
+        else if (!IsVisible && wasVisible)
+        {
+            wasVisible = false;
+            isSubmitting = false;
+            previewFeedback.Clear();
+        }
+    }
+
+    private async Task LoadPreviewForWeekAsync(DateOnly dateInWeek)
+    {
+        isLoadingPreview = true;
+        currentWeek = CalendarWeek.FromDate(dateInWeek);
+
+        try
+        {
+            preview = await ShoppingListClient.GetWeeklyMenuPreviewAsync(currentWeek.WeekStartDate);
+            proposal = ShoppingProposalAdapters.FromWeeklyMenuPreview(
+                preview,
+                currentWeek,
+                ReferenceToday,
+                AllowWeekNavigation);
+        }
+        catch (Exception)
+        {
+            preview = null;
+            proposal = null;
+            previewFeedback.ShowError("Kunde inte läsa in veckomenyns inköpsförslag. Försök igen.");
+        }
+        finally
+        {
+            isLoadingPreview = false;
+        }
+    }
+
+    private Task NavigateToWeekAsync(DateOnly weekStartDate)
+    {
+        previewFeedback.Clear();
+        return LoadPreviewForWeekAsync(weekStartDate);
+    }
+
+    private async Task HandleConfirmAsync(ShoppingProposalConfirmSelection selection)
+    {
+        if (isSubmitting || isLoadingPreview || preview == null || !preview.HasSavedMenu || preview.Status != WeeklyMenuStatus.Confirmed || selection.SelectedPreviewItemKeys.Count == 0)
+            return;
+
+        isSubmitting = true;
+        previewFeedback.Clear();
+
+        try
+        {
+            var result = await ShoppingListClient.ConfirmWeeklyMenuImportAsync(new ConfirmWeeklyMenuShoppingRequest
+            {
+                DateInWeek = currentWeek.WeekStartDate,
+                ExpectedPreviewStamp = preview.PreviewStamp,
+                SelectedPreviewItemKeys = selection.SelectedPreviewItemKeys.ToList(),
+                QuantityFreePreviewItemKeys = selection.QuantityFreePreviewItemKeys.ToList()
+            });
+
+            if (result == null)
+            {
+                previewFeedback.ShowError("Det gick inte att lägga till varorna i inköpslistan. Inga ändringar har sparats – försök igen.");
+                return;
+            }
+
+            if (result.IsConflict)
+            {
+                UpdatePreview(result.UpdatedPreview);
+                previewFeedback.ShowWarning(result.Message ?? "Förhandsgranskningen har uppdaterats eftersom underlaget ändrades på en annan enhet.");
+                return;
+            }
+
+            if (result.Status == WeeklyMenuConfirmStatus.MenuNotFound)
+            {
+                UpdatePreview(result.UpdatedPreview);
+                previewFeedback.ShowError(result.Message ?? "Veckomenyn hittades inte längre i databasen.");
+                return;
+            }
+
+            if (result.Status == WeeklyMenuConfirmStatus.MenuNotConfirmed)
+            {
+                UpdatePreview(result.UpdatedPreview);
+                previewFeedback.ShowWarning(result.Message ?? "Endast spikade veckomenyer kan användas som underlag för inköpslistan. Spika menyn först.");
+                return;
+            }
+
+            UpdatePreview(result.UpdatedPreview);
+
+            if (OnConfirmed.HasDelegate)
+            {
+                await OnConfirmed.InvokeAsync(result);
+            }
+        }
+        catch (Exception)
+        {
+            previewFeedback.ShowError("Det gick inte att lägga till varorna i inköpslistan. Inga ändringar har sparats – försök igen.");
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private void UpdatePreview(WeeklyMenuShoppingPreview updatedPreview)
+    {
+        preview = updatedPreview;
+        proposal = ShoppingProposalAdapters.FromWeeklyMenuPreview(
+            preview,
+            currentWeek,
+            ReferenceToday,
+            AllowWeekNavigation);
+    }
+
+    private async Task HandleCancelClicked()
+    {
+        if (isSubmitting)
+            return;
+
+        previewFeedback.Clear();
+        if (OnCancel.HasDelegate)
+        {
+            await OnCancel.InvokeAsync();
+        }
+    }
+}

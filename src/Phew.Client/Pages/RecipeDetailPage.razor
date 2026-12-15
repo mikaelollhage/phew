@@ -222,11 +222,11 @@
                            OnClose="@(() => showRatingModal = false)"
                            OnRatingChanged="HandleRatingChanged" />
 
-        <RecipeShoppingPreviewModal IsVisible="showShoppingPreview"
-                                    RecipeId="recipe.Id"
-                                    Servings="currentServings"
-                                    OnCancel="@(() => showShoppingPreview = false)"
-                                    OnConfirmed="HandleShoppingPreviewConfirmed" />
+        <RecipeShoppingProposal IsVisible="showShoppingPreview"
+                                RecipeId="recipe.Id"
+                                Servings="currentServings"
+                                OnCancel="@(() => showShoppingPreview = false)"
+                                OnConfirmed="HandleShoppingPreviewConfirmed" />
 
         <div class="recipe-detail-grid">
             <div class="recipe-detail-ingredients-col">
