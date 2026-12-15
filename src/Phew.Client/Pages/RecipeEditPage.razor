@@ -43,10 +43,11 @@ else
             <h1 class="page-title">@(IsEditing ? "Redigera recept" : "Skapa nytt recept")</h1>
             <p class="page-subtitle">Fyll i ingredienser, tillagningstid och instruktioner.</p>
         </div>
-        <div style="display: flex; gap: 12px;">
+        <div class="recipe-edit-header-actions">
             <button type="button" class="btn-secondary-custom" @onclick="Cancel">Avbryt</button>
             <button type="button" class="btn-primary-custom" @onclick="() => SaveRecipe(FeedbackPlacement.Top)" disabled="@isSaving">
-                @(isSaving ? "Sparar..." : (IsEditing ? "Spara ändringar" : "Spara recept"))
+                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                <span>@(isSaving ? "Sparar..." : (IsEditing ? "Spara ändringar" : "Spara recept"))</span>
             </button>
         </div>
     </div>
@@ -151,9 +152,10 @@ else
         }
 
         <div class="recipe-edit-bottom-actions">
-            <button type="button" class="btn-secondary-custom" @onclick="Cancel">Avbryt</button>
-            <button type="button" class="btn-primary-custom" @onclick="() => SaveRecipe(FeedbackPlacement.Bottom)" disabled="@isSaving">
-                @(isSaving ? "Sparar..." : (IsEditing ? "Spara ändringar" : "Spara recept"))
+            <button type="button" class="btn-secondary-custom recipe-edit-cancel-btn" @onclick="Cancel">Avbryt</button>
+            <button type="button" class="btn-primary-custom recipe-edit-save-btn" @onclick="() => SaveRecipe(FeedbackPlacement.Bottom)" disabled="@isSaving">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                <span>@(isSaving ? "Sparar..." : (IsEditing ? "Spara ändringar" : "Spara recept"))</span>
             </button>
         </div>
     </div>
@@ -240,7 +242,8 @@ else
                             {
                                 Id = s.Id,
                                 StepNumber = idx + 1,
-                                InstructionText = s.Text
+                                InstructionText = s.Text,
+                                GroupHeader = s.GroupHeader
                             })
                             .ToList()
                     };
@@ -409,7 +412,8 @@ else
             Instructions = cleanedInstructions.Select((s, idx) => new InstructionStepDto
             {
                 StepNumber = idx + 1,
-                Text = s.InstructionText
+                Text = s.InstructionText,
+                GroupHeader = s.GroupHeader
             }).ToList()
         };
 

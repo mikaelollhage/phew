@@ -2,24 +2,70 @@
 
 @if (Step != null)
 {
-    <div class="instruction-editor-row" data-step-number="@StepNumber">
-        <div class="step-number">@StepNumber</div>
-        <div class="instruction-editor-fields">
-            <FluentTextField @bind-Value="Step.GroupHeader"
-                             Immediate="true"
-                             ImmediateDelay="250"
-                             Placeholder="Sektionsrubrik (valfritt)"
-                             AriaLabel="@($"Sektionsrubrik för steg {StepNumber}")"
-                             Style="width: 100%;" />
-            <FluentTextArea Id="@TextAreaId"
-                            @bind-Value="Step.InstructionText"
-                            Immediate="true"
-                            ImmediateDelay="250"
-                            Placeholder="Beskriv vad som ska göras i detta steg..."
-                            AriaLabel="@($"Instruktion för steg {StepNumber}")"
-                            Style="width: 100%;"
-                            Rows="2" />
-        </div>
+    var canToggleExpand = OnToggleExpand.HasDelegate;
+    var hasGroupHeader = !string.IsNullOrWhiteSpace(Step.GroupHeader);
+    var hasText = !string.IsNullOrWhiteSpace(Step.InstructionText);
+
+    <div class="instruction-editor-row @(IsExpanded ? "is-expanded" : "is-collapsed")" data-step-number="@StepNumber">
+        @if (!IsExpanded && canToggleExpand)
+        {
+            <button type="button"
+                    id="@SummaryButtonId"
+                    class="instruction-summary-trigger"
+                    aria-expanded="false"
+                    aria-label="@($"Redigera steg {StepNumber}")"
+                    @onclick="HandleToggleExpand">
+                <div class="step-number">@StepNumber</div>
+                <div class="instruction-summary-content">
+                    @if (hasGroupHeader)
+                    {
+                        <span class="instruction-summary-group">@Step.GroupHeader!.Trim()</span>
+                    }
+                    <span class="instruction-summary-text @(hasText ? "" : "is-placeholder")">
+                        @(hasText ? Step.InstructionText : "Beskriv vad som ska göras i detta steg...")
+                    </span>
+                </div>
+            </button>
+        }
+        else
+        {
+            <div class="step-number">@StepNumber</div>
+            <div class="instruction-editor-fields">
+                @if (canToggleExpand)
+                {
+                    <div class="instruction-expanded-header">
+                        <span class="instruction-expanded-label">Steg @StepNumber</span>
+                        <button type="button"
+                                class="instruction-collapse-btn"
+                                aria-expanded="true"
+                                aria-label="@($"Fäll ihop steg {StepNumber}")"
+                                @onclick="HandleToggleExpand">
+                            <span class="ingredient-summary-collapse-hint">Klar</span>
+                            <span class="ingredient-summary-chevron" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                        </button>
+                    </div>
+                }
+                <div class="instruction-editor-inputs">
+                    <FluentTextField @bind-Value="Step.GroupHeader"
+                                     Immediate="true"
+                                     ImmediateDelay="250"
+                                     Placeholder="Sektionsrubrik (valfritt)"
+                                     AriaLabel="@($"Sektionsrubrik för steg {StepNumber}")"
+                                     Style="width: 100%;" />
+                    <FluentTextArea Id="@TextAreaId"
+                                    Class="instruction-auto-textarea"
+                                    @bind-Value="Step.InstructionText"
+                                    Immediate="true"
+                                    ImmediateDelay="250"
+                                    Placeholder="Beskriv vad som ska göras i detta steg..."
+                                    AriaLabel="@($"Instruktion för steg {StepNumber}")"
+                                    Style="width: 100%;"
+                                    Rows="2" />
+                </div>
+            </div>
+        }
         <div class="instruction-row-actions">
             @if (RowActions != null)
             {
@@ -47,10 +93,27 @@
     public string? TextAreaId { get; set; }
 
     [Parameter]
+    public string? SummaryButtonId { get; set; }
+
+    [Parameter]
+    public bool IsExpanded { get; set; } = true;
+
+    [Parameter]
+    public EventCallback OnToggleExpand { get; set; }
+
+    [Parameter]
     public RenderFragment? RowActions { get; set; }
 
     [Parameter]
     public EventCallback OnRemove { get; set; }
+
+    private async Task HandleToggleExpand()
+    {
+        if (OnToggleExpand.HasDelegate)
+        {
+            await OnToggleExpand.InvokeAsync();
+        }
+    }
 
     private async Task HandleRemove()
     {

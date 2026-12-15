@@ -36,11 +36,16 @@
             var stepNumber = index + 1;
             var stepKey = GetStepKey(step);
             var textAreaId = GetTextAreaId(stepKey);
+            var summaryButtonId = GetSummaryButtonId(stepKey);
+            var isExpanded = ReferenceEquals(expandedStep, step);
 
             <RecipeInstructionRow @key="step"
                                   Step="step"
                                   StepNumber="@stepNumber"
                                   TextAreaId="@textAreaId"
+                                  SummaryButtonId="@summaryButtonId"
+                                  IsExpanded="@isExpanded"
+                                  OnToggleExpand="@(() => ToggleExpandStep(step))"
                                   OnRemove="@(() => RemoveInstruction(index))">
                 <RowActions>
                     @RenderRowMenu(step, stepKey, index, stepNumber)
@@ -104,6 +109,7 @@
 
     private IList<InstructionStep>? _lastInstructionsRef;
     private InstructionStep? openMenuStep;
+    private InstructionStep? expandedStep;
     private string newStepText = string.Empty;
     private string? _pendingFocusElementId;
     private DotNetObjectReference<RecipeInstructionEditor>? _dotNetRef;
@@ -122,6 +128,7 @@
         {
             _lastInstructionsRef = Instructions;
             openMenuStep = null;
+            expandedStep = null;
             _pendingFocusElementId = null;
         }
     }
@@ -154,6 +161,18 @@
                 // Ignore when JS runtime is unavailable (e.g. unit tests)
             }
         }
+
+        if (expandedStep != null)
+        {
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.autoResizeInstructionTextareas");
+            }
+            catch
+            {
+                // Ignore when JS runtime is unavailable (e.g. unit tests)
+            }
+        }
     }
 
     private int GetStepKey(InstructionStep step)
@@ -168,7 +187,24 @@
 
     private string GetTextAreaId(int stepKey) => $"instruction-step-text-{_editorInstanceId}-{stepKey}";
 
+    private string GetSummaryButtonId(int stepKey) => $"instruction-step-summary-{_editorInstanceId}-{stepKey}";
+
     private string GetMenuButtonId(int stepKey) => $"instruction-menu-btn-{_editorInstanceId}-{stepKey}";
+
+    private void ToggleExpandStep(InstructionStep step)
+    {
+        openMenuStep = null;
+        if (ReferenceEquals(expandedStep, step))
+        {
+            expandedStep = null;
+        }
+        else
+        {
+            expandedStep = step;
+            var stepKey = GetStepKey(step);
+            _pendingFocusElementId = GetTextAreaId(stepKey);
+        }
+    }
 
     private RenderFragment RenderRowMenu(InstructionStep step, int stepKey, int index, int stepNumber) => __builder =>
     {
@@ -316,6 +352,7 @@
         Instructions.Insert(clampedIndex, newStep);
         RenumberSteps();
 
+        expandedStep = newStep;
         var stepKey = GetStepKey(newStep);
         _pendingFocusElementId = GetTextAreaId(stepKey);
 
@@ -364,15 +401,30 @@
             return;
         }
 
+        var removedStep = Instructions[index];
+        var wasExpanded = ReferenceEquals(expandedStep, removedStep);
         openMenuStep = null;
+        if (wasExpanded)
+        {
+            expandedStep = null;
+        }
         Instructions.RemoveAt(index);
         RenumberSteps();
 
         if (Instructions.Count > 0)
         {
             var nextFocusIndex = Math.Min(index, Instructions.Count - 1);
-            var nextKey = GetStepKey(Instructions[nextFocusIndex]);
-            _pendingFocusElementId = GetTextAreaId(nextKey);
+            var nextStep = Instructions[nextFocusIndex];
+            var nextKey = GetStepKey(nextStep);
+            if (wasExpanded)
+            {
+                expandedStep = nextStep;
+                _pendingFocusElementId = GetTextAreaId(nextKey);
+            }
+            else
+            {
+                _pendingFocusElementId = GetSummaryButtonId(nextKey);
+            }
         }
         else
         {

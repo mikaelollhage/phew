@@ -2420,6 +2420,7 @@ window.phew = {
         const vvHeight = vv ? vv.height : window.innerHeight;
 
         let top = vvTop + margin;
+        let bottom = vvTop + vvHeight - margin;
         const isInDialog = Boolean(popover && popover.closest('.modal-dialog-custom, [role="dialog"]'));
         if (!isInDialog) {
             const topChrome = document.querySelector('.app-top-chrome');
@@ -2436,13 +2437,20 @@ window.phew = {
                     top = Math.max(top, r.bottom + margin);
                 }
             }
+            const stickySaveBar = document.querySelector('.recipe-edit-bottom-actions');
+            if (stickySaveBar && getComputedStyle(stickySaveBar).position === 'fixed') {
+                const r = stickySaveBar.getBoundingClientRect();
+                if (r.height > 0 && r.top < bottom) {
+                    bottom = Math.min(bottom, r.top - margin);
+                }
+            }
         }
 
         return {
             left: vvLeft + margin,
             top,
             right: vvLeft + vvWidth - margin,
-            bottom: vvTop + vvHeight - margin
+            bottom: Math.max(top + 44, bottom)
         };
     },
 
@@ -2571,6 +2579,38 @@ window.phew = {
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', this._contextualMenuRepositionHandler, { passive: true });
             window.visualViewport.addEventListener('scroll', this._contextualMenuRepositionHandler, { passive: true });
+        }
+    },
+
+    autoResizeInstructionTextareas: function () {
+        if (typeof document === 'undefined') return;
+        try {
+            const hosts = document.querySelectorAll('fluent-text-area.instruction-auto-textarea, textarea.instruction-auto-textarea, fluent-text-area.phew-auto-textarea, textarea.phew-auto-textarea');
+            hosts.forEach(host => {
+                const textarea = host.tagName === 'TEXTAREA'
+                    ? host
+                    : (host.shadowRoot && host.shadowRoot.querySelector('textarea')) || host.querySelector('textarea');
+                if (!textarea) return;
+
+                const resize = () => {
+                    textarea.style.height = 'auto';
+                    textarea.style.overflowY = 'hidden';
+                    const nextHeight = Math.max(60, textarea.scrollHeight);
+                    textarea.style.height = nextHeight + 'px';
+                };
+
+                if (!textarea.dataset.phewAutoResizeBound) {
+                    textarea.dataset.phewAutoResizeBound = 'true';
+                    textarea.addEventListener('input', resize);
+                }
+
+                resize();
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(resize);
+                }
+            });
+        } catch (err) {
+            console.debug('autoResizeInstructionTextareas misslyckades:', err);
         }
     }
 };

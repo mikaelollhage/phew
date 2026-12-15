@@ -856,4 +856,66 @@ public class IngredientSectionReorderingTests : TestContext
         items.ElementAt(0).QuerySelector(".ingredient-row-menu-btn")!.ClassList.Should().Contain("is-active");
         items.ElementAt(1).QuerySelector(".ingredient-row-menu-btn")!.ClassList.Should().NotContain("is-active");
     }
+
+    [Fact]
+    public void RecipeIngredientEditor_ProgressiveDisclosure_ShouldCollapseByDefault_ExpandOneAtATime_AndEditOptionalFields()
+    {
+        var ingredients = new List<Ingredient>
+        {
+            new() { OrderIndex = 1, Quantity = 3m, Unit = "dl", Name = "ris" },
+            new() { OrderIndex = 2, Quantity = 1m, Name = "gul lök", Comment = "stor", Preparation = "finhackad" }
+        };
+
+        var cut = RenderComponent<RecipeIngredientEditor>(parameters => parameters
+            .Add(p => p.Ingredients, ingredients)
+            .Add(p => p.Title, "Ingredienser"));
+
+        // Collapsed by default: readable summaries visible with accent qty+unit, no editable inputs rendered yet
+        var summaries = cut.FindAll(".ingredient-summary-trigger");
+        summaries.Should().HaveCount(2);
+        summaries.ElementAt(0).QuerySelector(".recipe-ingredient-qty")!.TextContent.Should().Be("3 dl");
+        summaries.ElementAt(0).QuerySelector(".ingredient-summary-name")!.TextContent.Should().Be("ris");
+        summaries.ElementAt(1).TextContent.Should().Contain("1");
+        summaries.ElementAt(1).TextContent.Should().Contain("gul lök");
+        summaries.ElementAt(1).TextContent.Should().Contain("(stor)");
+        summaries.ElementAt(1).TextContent.Should().Contain("finhackad");
+        cut.FindAll(".ingredient-editor-inputs").Should().BeEmpty();
+
+        // Tap first ingredient -> expands only first ingredient, preserves persistent summary header, and shows all 5 fields immediately
+        summaries.ElementAt(0).Click();
+        cut.FindAll(".ingredient-editor-inputs").Should().ContainSingle();
+        cut.FindAll(".ingredient-editor-row.is-expanded").Should().ContainSingle();
+        cut.Find(".ingredient-summary-trigger.is-expanded .recipe-ingredient-qty").TextContent.Should().Be("3 dl");
+        cut.Find(".ingredient-summary-trigger.is-expanded .ingredient-summary-name").TextContent.Should().Be("ris");
+        cut.Find(".ingredient-summary-trigger.is-expanded .ingredient-summary-collapse-hint").TextContent.Should().Be("Klar");
+        cut.FindAll(".ingredient-optional-toggle").Should().BeEmpty();
+        cut.FindAll(".ingredient-optional-fields fluent-text-field").Should().HaveCount(2);
+
+        // Tap second ingredient -> collapses first, expands second with all 5 fields immediately visible
+        cut.FindAll(".ingredient-summary-trigger").ElementAt(1).Click();
+        cut.FindAll(".ingredient-editor-inputs").Should().ContainSingle();
+        cut.FindAll(".ingredient-optional-toggle").Should().BeEmpty();
+        var optionalInputs = cut.FindAll(".ingredient-optional-fields fluent-text-field");
+        optionalInputs.Should().HaveCount(2);
+        optionalInputs.ElementAt(0).Input("medelstor");
+        optionalInputs.ElementAt(1).Input("skivad");
+
+        cut.WaitForAssertion(() =>
+        {
+            ingredients[1].Comment.Should().Be("medelstor");
+            ingredients[1].Preparation.Should().Be("skivad");
+        });
+
+        // Collapse second ingredient -> summary reflects updated optional metadata
+        cut.Find(".ingredient-summary-trigger.is-expanded").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".ingredient-editor-inputs").Should().BeEmpty());
+        cut.FindAll(".ingredient-summary-trigger").ElementAt(1).TextContent
+            .Should().Contain("1 gul lök (medelstor), skivad");
+
+        // Adding a new ingredient auto-expands it and collapses any previous one
+        cut.Find(".ingredient-add-btn").Click();
+        ingredients.Should().HaveCount(3);
+        cut.FindAll(".ingredient-editor-inputs").Should().ContainSingle();
+        cut.FindAll(".ingredient-editor-row.is-expanded").Should().ContainSingle();
+    }
 }

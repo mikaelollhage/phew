@@ -2,37 +2,77 @@
 
 @if (Ingredient != null)
 {
-    <div class="ingredient-editor-row @(DragHandle != null ? "has-drag-handle" : "") @(RowActions != null ? "has-row-actions" : "")">
+    var canToggleExpand = OnToggleExpand.HasDelegate;
+    <div class="ingredient-editor-row @(DragHandle != null ? "has-drag-handle" : "") @(RowActions != null ? "has-row-actions" : "") @(IsExpanded ? "is-expanded" : "is-collapsed")">
         @if (DragHandle != null)
         {
             <div class="ingredient-row-drag">
                 @DragHandle
             </div>
         }
-        <div class="ingredient-editor-fields @(showOptionalFields ? "has-optional-expanded" : "")">
-            <FluentTextField Id="@FirstInputId" @bind-Value="QuantityDisplay" Placeholder="Mängd" Title="Mängd" Style="width: 100%;" />
-            <FluentTextField @bind-Value="Ingredient.Unit" Immediate="true" ImmediateDelay="250" Placeholder="Enhet" Title="Enhet" Style="width: 100%;" />
-            <FluentTextField @bind-Value="Ingredient.Name" Immediate="true" ImmediateDelay="250" Placeholder="Råvara *" Title="Råvara" Style="width: 100%;" />
-            <button type="button"
-                    class="ingredient-optional-toggle @(HasOptionalValues && !showOptionalFields ? "has-values" : "")"
-                    aria-expanded="@(showOptionalFields ? "true" : "false")"
-                    aria-label="@OptionalToggleAriaLabel"
-                    title="@OptionalToggleTitle"
-                    @onclick="ToggleOptionalFields">
-                <span class="ingredient-optional-chevron" aria-hidden="true">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
-                </span>
-                <span>@(showOptionalFields ? "Dölj fält" : "Fler fält")</span>
-                @if (!showOptionalFields && HasOptionalValues)
-                {
-                    <span class="ingredient-optional-indicator" aria-hidden="true">•</span>
-                }
-            </button>
-            @if (showOptionalFields)
+        <div class="ingredient-editor-fields @(IsExpanded ? "is-expanded" : "is-collapsed")">
+            @if (canToggleExpand)
             {
-                <div class="ingredient-optional-fields">
-                    <FluentTextField @bind-Value="Ingredient.Comment" Immediate="true" ImmediateDelay="250" Placeholder="Kommentar (t.ex. à 200 g)" Title="Kommentar" Style="width: 100%;" />
-                    <FluentTextField @bind-Value="Ingredient.Preparation" Immediate="true" ImmediateDelay="250" Placeholder="Beredning (t.ex. hackad)" Title="Beredning" Style="width: 100%;" />
+                <button type="button"
+                        class="ingredient-summary-trigger @(IsExpanded ? "is-expanded" : "") @(HasAnySummaryContent ? "" : "is-placeholder")"
+                        aria-expanded="@(IsExpanded ? "true" : "false")"
+                        aria-label="@(IsExpanded ? $"Fäll ihop {(string.IsNullOrEmpty(IngredientSummary) ? "ny ingrediens" : IngredientSummary)}" : $"Redigera {(string.IsNullOrEmpty(IngredientSummary) ? "ny ingrediens" : IngredientSummary)}")"
+                        @onclick="HandleToggleExpand">
+                    <span class="ingredient-summary-text">
+                        @if (!HasAnySummaryContent)
+                        {
+                            @("Ny ingrediens (tryck för att redigera)")
+                        }
+                        else if (!string.IsNullOrWhiteSpace(QuantityAndUnitDisplay) || !string.IsNullOrWhiteSpace(Ingredient.Name))
+                        {
+                            @if (!string.IsNullOrWhiteSpace(QuantityAndUnitDisplay))
+                            {
+                                <span class="recipe-ingredient-qty">@QuantityAndUnitDisplay</span>@(" ")
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Ingredient.Name))
+                            {
+                                <span class="ingredient-summary-name">@Ingredient.Name.Trim()</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Ingredient.Comment))
+                            {
+                                <span class="recipe-ingredient-comment"> (@Ingredient.Comment.Trim())</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Ingredient.Preparation))
+                            {
+                                <span class="recipe-ingredient-prep">, @Ingredient.Preparation.Trim()</span>
+                            }
+                        }
+                        else
+                        {
+                            @IngredientSummary
+                        }
+                    </span>
+                    @if (IsExpanded)
+                    {
+                        <span class="ingredient-summary-collapse-hint">Klar</span>
+                    }
+                    <span class="ingredient-summary-chevron" aria-hidden="true">
+                        @if (IsExpanded)
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                        else
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                    </span>
+                </button>
+            }
+            @if (IsExpanded)
+            {
+                <div class="ingredient-editor-inputs">
+                    <FluentTextField Id="@FirstInputId" @bind-Value="QuantityDisplay" Placeholder="Mängd" Title="Mängd" Style="width: 100%;" />
+                    <FluentTextField @bind-Value="Ingredient.Unit" Immediate="true" ImmediateDelay="250" Placeholder="Enhet" Title="Enhet" Style="width: 100%;" />
+                    <FluentTextField @bind-Value="Ingredient.Name" Immediate="true" ImmediateDelay="250" Placeholder="Råvara *" Title="Råvara" Style="width: 100%;" />
+                    <div class="ingredient-optional-fields">
+                        <FluentTextField @bind-Value="Ingredient.Comment" Immediate="true" ImmediateDelay="250" Placeholder="Kommentar (t.ex. à 200 g)" Title="Kommentar" Style="width: 100%;" />
+                        <FluentTextField @bind-Value="Ingredient.Preparation" Immediate="true" ImmediateDelay="250" Placeholder="Beredning (t.ex. hackad)" Title="Beredning" Style="width: 100%;" />
+                    </div>
                 </div>
             }
         </div>
@@ -58,41 +98,68 @@
     [Parameter]
     public RenderFragment? DragHandle { get; set; }
 
-    private Ingredient? _lastIngredientRef;
-    private bool showOptionalFields;
+    [Parameter]
+    public bool IsExpanded { get; set; } = true;
 
-    private bool HasOptionalValues =>
-        !string.IsNullOrWhiteSpace(Ingredient?.Comment) ||
-        !string.IsNullOrWhiteSpace(Ingredient?.Preparation);
+    [Parameter]
+    public EventCallback OnToggleExpand { get; set; }
 
-    private string OptionalToggleAriaLabel =>
-        showOptionalFields
-            ? "Dölj kommentar och beredning"
-            : (HasOptionalValues
-                ? "Visa fler fält (innehåller kommentar eller beredning)"
-                : "Visa fler fält (kommentar och beredning)");
-
-    private string OptionalToggleTitle =>
-        showOptionalFields
-            ? "Dölj kommentar och beredning"
-            : (HasOptionalValues
-                ? "Visa kommentar och beredning (innehåller sparade värden)"
-                : "Visa kommentar och beredning");
-
-    protected override void OnParametersSet()
+    private string QuantityAndUnitDisplay
     {
-        // Only initialize expansion state when the Ingredient reference changes so parent rerenders
-        // do not collapse fields the user has opened or reset manual toggle choices.
-        if (!ReferenceEquals(Ingredient, _lastIngredientRef))
+        get
         {
-            _lastIngredientRef = Ingredient;
-            showOptionalFields = HasOptionalValues;
+            if (Ingredient == null) return string.Empty;
+            var parts = new List<string>(2);
+            var qty = QuantityDisplay;
+            if (!string.IsNullOrWhiteSpace(qty)) parts.Add(qty);
+            if (!string.IsNullOrWhiteSpace(Ingredient.Unit)) parts.Add(Ingredient.Unit.Trim());
+            return string.Join(" ", parts);
         }
     }
 
-    private void ToggleOptionalFields()
+    private bool HasAnySummaryContent => !string.IsNullOrWhiteSpace(IngredientSummary);
+
+    private string IngredientSummary
     {
-        showOptionalFields = !showOptionalFields;
+        get
+        {
+            if (Ingredient == null) return string.Empty;
+
+            var parts = new List<string>(3);
+            var qty = QuantityDisplay;
+            if (!string.IsNullOrWhiteSpace(qty)) parts.Add(qty);
+            if (!string.IsNullOrWhiteSpace(Ingredient.Unit)) parts.Add(Ingredient.Unit.Trim());
+            if (!string.IsNullOrWhiteSpace(Ingredient.Name)) parts.Add(Ingredient.Name.Trim());
+
+            var main = string.Join(" ", parts);
+            if (!string.IsNullOrWhiteSpace(Ingredient.Comment))
+            {
+                main = string.IsNullOrEmpty(main)
+                    ? $"({Ingredient.Comment.Trim()})"
+                    : $"{main} ({Ingredient.Comment.Trim()})";
+            }
+            if (!string.IsNullOrWhiteSpace(Ingredient.Preparation))
+            {
+                main = string.IsNullOrEmpty(main)
+                    ? Ingredient.Preparation.Trim()
+                    : $"{main}, {Ingredient.Preparation.Trim()}";
+            }
+
+            if (string.IsNullOrWhiteSpace(main) && !string.IsNullOrWhiteSpace(Ingredient.RawText))
+            {
+                return Ingredient.RawText.Trim();
+            }
+
+            return main;
+        }
+    }
+
+    private async Task HandleToggleExpand()
+    {
+        if (OnToggleExpand.HasDelegate)
+        {
+            await OnToggleExpand.InvokeAsync();
+        }
     }
 
     private string QuantityDisplay

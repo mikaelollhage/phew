@@ -1,4 +1,5 @@
 @namespace Phew.Client.Components.Recipes
+@inject IJSRuntime JSRuntime
 
 @if (Recipe != null)
 {
@@ -19,14 +20,15 @@
         </div>
 
         <FluentTextArea @bind-Value="Recipe.Description" Label="Beskrivning"
-                        Placeholder="Beskriv rätten med några meningar..." Style="width: 100%;" Rows="3" />
+                        Class="phew-auto-textarea"
+                        Placeholder="Beskriv rätten med några meningar..." Style="width: 100%;" Rows="2" />
 
         <div class="recipe-meta-fields">
             <div class="recipe-meta-row">
                 <label class="recipe-meta-label" for="@PrepTimeId">Förberedelsetid</label>
                 <div class="recipe-meta-control">
                     <FluentNumberField Id="@PrepTimeId" @bind-Value="Recipe.PrepTimeMinutes"
-                                       Min="0" Max="1440" Class="recipe-meta-field" Style="width: 160px;" />
+                                       Min="0" Max="1440" Class="recipe-meta-field" />
                     <span class="recipe-meta-suffix">min</span>
                 </div>
             </div>
@@ -34,7 +36,7 @@
                 <label class="recipe-meta-label" for="@CookTimeId">Tillagningstid</label>
                 <div class="recipe-meta-control">
                     <FluentNumberField Id="@CookTimeId" @bind-Value="Recipe.CookTimeMinutes"
-                                       Min="0" Max="1440" Class="recipe-meta-field" Style="width: 160px;" />
+                                       Min="0" Max="1440" Class="recipe-meta-field" />
                     <span class="recipe-meta-suffix">min</span>
                 </div>
             </div>
@@ -47,7 +49,7 @@
                 </label>
                 <div class="recipe-meta-control">
                     <FluentNumberField Id="@ServingsId" @bind-Value="ServingsModel" Immediate="true"
-                                       Max="100" Class="recipe-meta-field" Style="width: 160px;" />
+                                       Max="100" Class="recipe-meta-field" />
                 </div>
                 @if (ShowValidationErrors && !RecipeFormValidator.IsServingsValid(Recipe))
                 {
@@ -58,7 +60,7 @@
                 <label class="recipe-meta-label" for="@ServingsUnitId">Portionsenhet</label>
                 <div class="recipe-meta-control">
                     <FluentTextField Id="@ServingsUnitId" @bind-Value="Recipe.ServingsUnit"
-                                     Placeholder="portioner" Class="recipe-meta-field" Style="width: 160px;" />
+                                     Placeholder="portioner" Class="recipe-meta-field" />
                 </div>
             </div>
         </div>
@@ -105,6 +107,7 @@
     private Recipe? _trackedRecipe;
     private int _lastSyncedServings;
     private int? _servingsInput;
+    private bool _needsDescriptionResize;
 
     protected override void OnParametersSet()
     {
@@ -113,11 +116,28 @@
             _trackedRecipe = Recipe;
             _lastSyncedServings = Recipe?.Servings ?? 0;
             _servingsInput = Recipe != null && Recipe.Servings != 0 ? Recipe.Servings : null;
+            _needsDescriptionResize = Recipe != null;
         }
         else if (Recipe != null && Recipe.Servings != _lastSyncedServings)
         {
             _lastSyncedServings = Recipe.Servings;
             _servingsInput = Recipe.Servings != 0 ? Recipe.Servings : null;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender || _needsDescriptionResize)
+        {
+            _needsDescriptionResize = false;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("phew.autoResizeInstructionTextareas");
+            }
+            catch
+            {
+                // Ignore when JS runtime is unavailable (e.g. unit tests)
+            }
         }
     }
 

@@ -98,7 +98,9 @@
                     var ingLabel = string.IsNullOrWhiteSpace(item.Ingredient.Name) ? "ingrediens" : item.Ingredient.Name;
 
                     <RecipeIngredientRow Ingredient="item.Ingredient"
-                                         FirstInputId="@($"ingredient-qty-input-{itemKey}")">
+                                         FirstInputId="@($"ingredient-qty-input-{itemKey}")"
+                                         IsExpanded="@(expandedIngredientKey == itemKey)"
+                                         OnToggleExpand="@(() => ToggleExpandIngredient(itemKey))">
                         <DragHandle>
                             @RenderDragHandle(itemKey, ingLabel)
                         </DragHandle>
@@ -166,6 +168,7 @@
     private int? draggedItemKey;
     private int? dragOverItemKey;
     private int? openMenuKey;
+    private int? expandedIngredientKey;
     private string? _pendingFocusElementId;
 
     private string HeadingText => TitleFormatter != null
@@ -183,6 +186,7 @@
             draggedItemKey = null;
             dragOverItemKey = null;
             openMenuKey = null;
+            expandedIngredientKey = null;
         }
     }
 
@@ -221,11 +225,18 @@
         openMenuKey = null;
         var newIng = new Ingredient { Name = string.Empty };
         var addedItem = _sectionList.AddIngredient(newIng, Ingredients);
+        expandedIngredientKey = addedItem.Key;
         _pendingFocusElementId = $"ingredient-qty-input-{addedItem.Key}";
         if (OnIngredientAdded.HasDelegate)
         {
             await OnIngredientAdded.InvokeAsync(newIng);
         }
+    }
+
+    private void ToggleExpandIngredient(int itemKey)
+    {
+        openMenuKey = null;
+        expandedIngredientKey = expandedIngredientKey == itemKey ? null : itemKey;
     }
 
     private void AddSection()
@@ -356,6 +367,10 @@
         int ingredientIndex = item?.Ingredient != null ? Ingredients.IndexOf(item.Ingredient) : -1;
 
         openMenuKey = null;
+        if (expandedIngredientKey == ingredientKey)
+        {
+            expandedIngredientKey = null;
+        }
 
         if (_sectionList.RemoveIngredient(ingredientKey, Ingredients) &&
             ingredientIndex >= 0 &&
@@ -368,6 +383,10 @@
     private void ConvertIngredientToSection(int ingredientKey)
     {
         openMenuKey = null;
+        if (expandedIngredientKey == ingredientKey)
+        {
+            expandedIngredientKey = null;
+        }
 
         _sectionList.ConvertIngredientToSection(ingredientKey, Ingredients);
     }

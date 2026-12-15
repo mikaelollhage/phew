@@ -287,4 +287,119 @@ public class RecipeInstructionEditorTests : TestContext
         cut.Find("fluent-text-area").Input(multiline);
         cut.WaitForAssertion(() => step.InstructionText.Should().Be(multiline));
     }
+
+    [Fact]
+    public void InstructionCards_ShouldCollapseByDefault_ExpandOneAtATime_AndPreserveGroupHeader()
+    {
+        var instructions = new List<InstructionStep>
+        {
+            new() { StepNumber = 1, InstructionText = "Koka riset enligt anvisningarna." },
+            new() { StepNumber = 2, GroupHeader = "Sås", InstructionText = "Vispa ihop såsen." }
+        };
+
+        var cut = RenderComponent<RecipeInstructionEditor>(parameters => parameters
+            .Add(p => p.Instructions, instructions));
+
+        // Collapsed by default: readable previews, no textareas rendered yet
+        var summaries = cut.FindAll(".instruction-summary-trigger");
+        summaries.Should().HaveCount(2);
+        summaries.ElementAt(0).TextContent.Should().Contain("Koka riset enligt anvisningarna.");
+        summaries.ElementAt(0).QuerySelector(".instruction-summary-group").Should().BeNull();
+        summaries.ElementAt(1).QuerySelector(".instruction-summary-group")!.TextContent.Trim().Should().Be("Sås");
+        summaries.ElementAt(1).TextContent.Should().Contain("Vispa ihop såsen.");
+        cut.FindAll("fluent-text-area").Should().BeEmpty();
+
+        // Expand step 1 -> only step 1 is expanded and auto-resize is invoked
+        summaries.ElementAt(0).Click();
+        cut.FindAll("fluent-text-area").Should().ContainSingle();
+        cut.FindAll(".instruction-editor-row.is-expanded").Should().ContainSingle();
+        JSInterop.VerifyInvoke("phew.autoResizeInstructionTextareas");
+
+        // Edit group header and text in step 1
+        cut.Find("fluent-text-field").Input("Ris");
+        cut.Find("fluent-text-area").Input("Koka riset i 20 minuter.");
+        cut.WaitForAssertion(() =>
+        {
+            instructions[0].GroupHeader.Should().Be("Ris");
+            instructions[0].InstructionText.Should().Be("Koka riset i 20 minuter.");
+        });
+
+        // Collapse via "Klar" button -> summary shows updated heading and text
+        cut.Find(".instruction-collapse-btn").Click();
+        cut.WaitForAssertion(() => cut.FindAll("fluent-text-area").Should().BeEmpty());
+        cut.FindAll(".instruction-summary-trigger").ElementAt(0)
+            .QuerySelector(".instruction-summary-group")!.TextContent.Trim().Should().Be("Ris");
+        cut.FindAll(".instruction-summary-trigger").ElementAt(0)
+            .TextContent.Should().Contain("Koka riset i 20 minuter.");
+    }
+
+    [Fact]
+    public async Task SaveAndReloadRecipe_ShouldPreserveAllMetadataIngredientsSectionsAndInstructionGroupHeaders()
+    {
+        using var dbFactory = new TestDbContextFactory();
+        var service = new RecipeService(dbFactory, new MockImageStorageService(), NullLogger<RecipeService>.Instance);
+
+        var created = await service.CreateRecipeAsync(new Recipe
+        {
+            Title = "Kycklingkebabgryta med curry",
+            Description = "Krämig gryta",
+            PrepTimeMinutes = 15,
+            CookTimeMinutes = 25,
+            Servings = 4,
+            ServingsUnit = "port",
+            SourceUrl = "https://recept.se/kyckling",
+            SourceHost = "recept.se",
+            Notes = "Servera med ris",
+            ImagePath = "images/recipes/test.webp",
+            Ingredients = new List<Ingredient>
+            {
+                new() { OrderIndex = 1, Quantity = 3m, Unit = "dl", Name = "ris", GroupHeader = "Tillbehör" },
+                new() { OrderIndex = 2, Quantity = 1m, QuantityMax = 2m, Unit = "tsk", Name = "curry", Comment = "mild", Preparation = "pudrad", GroupHeader = "Sås" }
+            },
+            Instructions = new List<InstructionStep>
+            {
+                new() { StepNumber = 1, GroupHeader = "Ris", InstructionText = "Koka riset." },
+                new() { StepNumber = 2, GroupHeader = "Sås", InstructionText = "Blanda såsen." }
+            }
+        });
+
+        var reloaded = await service.GetRecipeByIdAsync(created.Id);
+        reloaded.Should().NotBeNull();
+        reloaded!.Description.Should().Be("Krämig gryta");
+        reloaded.PrepTimeMinutes.Should().Be(15);
+        reloaded.CookTimeMinutes.Should().Be(25);
+        reloaded.Servings.Should().Be(4);
+        reloaded.ServingsUnit.Should().Be("port");
+        reloaded.SourceUrl.Should().Be("https://recept.se/kyckling");
+        reloaded.Notes.Should().Be("Servera med ris");
+        reloaded.ImagePath.Should().Be("images/recipes/test.webp");
+        reloaded.Ingredients.Should().HaveCount(2);
+        reloaded.Ingredients[1].QuantityMax.Should().Be(2m);
+        reloaded.Ingredients[1].Comment.Should().Be("mild");
+        reloaded.Ingredients[1].Preparation.Should().Be("pudrad");
+        reloaded.Instructions.Select(s => (s.StepNumber, s.GroupHeader, s.InstructionText))
+            .Should().Equal((1, "Ris", "Koka riset."), (2, "Sås", "Blanda såsen."));
+    }
+
+    [Fact]
+    public void RecipeBasicInfoFields_ShouldRenderTwoColumnMetadataGrid_AndAutoGrowDescription()
+    {
+        var recipe = new Recipe
+        {
+            Title = "Testrecept",
+            Description = "Rad 1\nRad 2\nRad 3",
+            PrepTimeMinutes = 10,
+            CookTimeMinutes = 20,
+            Servings = 4,
+            ServingsUnit = "port"
+        };
+
+        var cut = RenderComponent<RecipeBasicInfoFields>(parameters => parameters
+            .Add(p => p.Recipe, recipe)
+            .Add(p => p.IdPrefix, "edit"));
+
+        cut.FindAll(".recipe-meta-fields .recipe-meta-row").Should().HaveCount(4);
+        cut.Find("fluent-text-area.phew-auto-textarea").Should().NotBeNull();
+        JSInterop.VerifyInvoke("phew.autoResizeInstructionTextareas");
+    }
 }

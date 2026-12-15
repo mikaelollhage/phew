@@ -67,6 +67,32 @@ test('shifts horizontally to stay inside narrow 320px viewport', () => {
     assert.equal(res.left, 8);
 });
 
+test('clamps contextual menu bounds above fixed recipe-edit-bottom-actions save bar', () => {
+    const prevDoc = sandbox.document;
+    const prevGetComputedStyle = sandbox.getComputedStyle;
+    const prevWindow = sandbox.window;
+
+    sandbox.window = { innerWidth: 390, innerHeight: 844 };
+    sandbox.document = {
+        querySelector: (sel) => {
+            if (sel === '.recipe-edit-bottom-actions') {
+                return { getBoundingClientRect: () => ({ top: 770, bottom: 844, height: 74 }) };
+            }
+            return null;
+        }
+    };
+    sandbox.getComputedStyle = () => ({ display: 'flex', position: 'fixed' });
+
+    try {
+        const bounds = phew._getContextualMenuViewportBounds({ closest: () => null });
+        assert.equal(bounds.bottom, 762);
+    } finally {
+        sandbox.document = prevDoc;
+        sandbox.getComputedStyle = prevGetComputedStyle;
+        sandbox.window = prevWindow;
+    }
+});
+
 let passed = 0;
 for (const t of tests) {
     t.fn();
