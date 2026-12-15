@@ -4,6 +4,7 @@
 @implements IDisposable
 @inject AdminClient AdminClient
 @inject ConnectivityService Connectivity
+@inject AppNotificationService NotificationService
 @inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 
@@ -928,8 +929,14 @@ else
                     Text = s.InstructionText
                 }).ToList()
             });
+            var savedTitle = draft.Title.Trim();
             draft = null;
-            Navigation.NavigateTo($"/recipes/{id}?saved=true");
+            NotificationService.EnqueueTransientSuccess(
+                $"Receptet '{savedTitle}' har sparats i din receptbank och är redo att användas.",
+                "Receptet har sparats!",
+                $"/recipes/{id}",
+                $"/recept/{id}");
+            Navigation.NavigateTo($"/recipes/{id}");
         }
         catch
         {

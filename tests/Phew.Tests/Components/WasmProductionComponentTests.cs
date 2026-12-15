@@ -2132,6 +2132,134 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void RecipeDetailPage_RefinedLayout_HeaderMenu_IngredientsOrder_AndSourceFooter()
+    {
+        _httpHandler.MapGet("/api/v1/recipes/10", () => new RecipeDetailDto
+        {
+            Id = 10,
+            Title = "Korvstroganoffgratäng med ris – krämig vardagsklassiker",
+            Description = "En riktigt krämig vardagsfavorit som hela familjen gillar.",
+            ImagePath = "images/recipes/korv.webp",
+            SourceUrl = "https://recept.se/korv",
+            SourceHost = "recept.se",
+            Notes = "Servera gärna med en fräsch sallad.",
+            TotalTimeMinutes = 40,
+            Servings = 4,
+            ServingsUnit = "portioner",
+            IsFavorite = true,
+            Categories = [new CategoryDto { Id = 1, Name = "Vardagsmat", ColorHex = "#e07a5f" }],
+            Ingredients =
+            [
+                new IngredientDto { Id = 1, Name = "falukorv", Quantity = 400, Unit = "g", GroupHeader = "Bas", SortOrder = 1 },
+                new IngredientDto { Id = 2, Name = "grädde", Quantity = 3, Unit = "dl", GroupHeader = "Bas", SortOrder = 2 }
+            ],
+            Instructions =
+            [
+                new InstructionStepDto { Id = 1, StepNumber = 1, Text = "Skiva falukorven." },
+                new InstructionStepDto { Id = 2, StepNumber = 2, Text = "Grädda i 20 minuter." }
+            ],
+            RatingSummary = new RecipeRatingSummary(4.5, 4)
+        });
+
+        var cut = RenderComponent<RecipeDetailPage>(p => p.Add(x => x.Id, 10));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#recipe-detail-back-link").GetAttribute("href").Should().Be("/recipes");
+            cut.Find("#recipe-detail-back-link").TextContent.Trim().Should().Be("Alla recept");
+            cut.Find("#recipe-detail-back-link").ClassList.Should().Contain("todo-back-btn");
+            cut.Find(".recipe-detail-rating-btn .recipe-rating-badge-chevron").Should().NotBeNull();
+            cut.Find("h1.recipe-detail-title").TextContent.Trim().Should().Be("Korvstroganoffgratäng med ris – krämig vardagsklassiker");
+            cut.Find(".recipe-detail-description").TextContent.Should().Contain("hela familjen gillar");
+            cut.Find("#recipe-start-cooking-btn").GetAttribute("href").Should().Be("/recipes/10/cook?portioner=4");
+            cut.Find("#recipe-start-cooking-btn").TextContent.Should().Contain("Börja laga");
+            cut.Find(".recipe-detail-source-link").TextContent.Should().Contain("Källa: recept.se");
+            cut.FindAll(".recipe-detail-step-card").Should().HaveCount(2);
+        });
+
+        // Header overflow menu exposes Redigera, Duplicera, Ta bort
+        cut.Find("#recipe-detail-more-btn").Click();
+        cut.Find("#recipe-detail-edit-link").GetAttribute("href").Should().Be("/recipes/10/edit");
+        cut.Find("#recipe-detail-duplicate-btn").Should().NotBeNull();
+        cut.Find("#recipe-detail-delete-btn").ClassList.Should().Contain("is-danger");
+
+        // Serving scaling updates cooking link and shopping button
+        cut.Find("button[aria-label='Öka portioner']").Click();
+        cut.Find("#recipe-start-cooking-btn").GetAttribute("href").Should().Be("/recipes/10/cook?portioner=5");
+        cut.Find("#recipe-add-to-shopping-btn").TextContent.Should().Contain("Lägg till i inköpslistan (5 portioner)");
+
+        // Checking first ingredient keeps it in original position (does not move or collapse)
+        cut.Find("#recipe-ing-0").Change(true);
+        var rows = cut.FindAll(".recipe-ingredient-row").ToList();
+        rows.Should().HaveCount(2);
+        rows[0].ClassList.Should().Contain("checked");
+        rows[0].TextContent.Should().Contain("falukorv");
+        rows[1].ClassList.Should().NotContain("checked");
+        rows[1].TextContent.Should().Contain("grädde");
+    }
+
+    [Fact]
+    public void CookingModePage_ModernizedFocusedFlow_PreservesStepIngredientsAndScaling()
+    {
+        _httpHandler.MapGet("/api/v1/recipes/10", () => new RecipeDetailDto
+        {
+            Id = 10,
+            Title = "Kycklingkebabgryta med curry",
+            Servings = 4,
+            ServingsUnit = "portioner",
+            Ingredients =
+            [
+                new IngredientDto { Name = "kyckling", Quantity = 400, Unit = "g", RawText = "400 g kyckling" },
+                new IngredientDto { Name = "grädde", Quantity = 2, Unit = "dl", RawText = "2 dl grädde" }
+            ],
+            Instructions =
+            [
+                new InstructionStepDto { StepNumber = 1, Text = "Stek kycklingen i smör." },
+                new InstructionStepDto { StepNumber = 2, Text = "Häll i grädde och låt sjuda." }
+            ]
+        });
+
+        var cut = RenderComponent<CookingModePage>(p => p.Add(x => x.Id, 10));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("#cooking-exit-btn").GetAttribute("href").Should().Be("/recipes/10");
+            cut.Find("#cooking-exit-btn").TextContent.Should().Contain("Avsluta");
+            cut.Find("h1.cooking-recipe-title").TextContent.Trim().Should().Be("Kycklingkebabgryta med curry");
+            cut.Find("#cooking-wake-lock-badge").TextContent.Should().Contain("Skärmlås ej aktivt");
+            cut.Find("#cooking-ingredients-btn").TextContent.Should().Contain("Ingredienser (2)");
+            cut.Find("#cooking-step-counter").TextContent.Trim().Should().Be("Steg 1 av 2");
+            cut.Find("#cooking-progress-percent").TextContent.Trim().Should().Be("50 %");
+            cut.Find("#cooking-prev-btn").HasAttribute("disabled").Should().BeTrue();
+            cut.Find("#cooking-next-btn").TextContent.Should().Contain("Nästa steg");
+        });
+
+        // Advance to final step
+        cut.Find("#cooking-next-btn").Click();
+        cut.Find("#cooking-step-counter").TextContent.Trim().Should().Be("Steg 2 av 2");
+        cut.Find("#cooking-progress-percent").TextContent.Trim().Should().Be("100 %");
+        cut.Find("#cooking-prev-btn").HasAttribute("disabled").Should().BeFalse();
+        cut.Find("#cooking-done-btn").GetAttribute("href").Should().Be("/recipes/10");
+        cut.Find("#cooking-done-btn").TextContent.Should().Contain("Klart!");
+
+        // Open full-screen ingredients overlay, scale servings, check first ingredient, then return to step 2
+        cut.Find("#cooking-ingredients-btn").Click();
+        cut.Find("#cooking-ingredients-overlay").Should().NotBeNull();
+        cut.Find("#cooking-ingredients-heading").TextContent.Trim().Should().Be("Ingredienser");
+        cut.Find(".cooking-ingredients-overlay button[aria-label='Öka portioner']").Click();
+        cut.Find("#cooking-ing-0").Change(true);
+        cut.Find(".cooking-ingredients-overlay .recipe-ingredient-row").ClassList.Should().Contain("checked");
+        cut.Find("#cooking-ingredients-back-btn").Click();
+
+        // Current step preserved
+        cut.FindAll("#cooking-ingredients-overlay").Should().BeEmpty();
+        cut.Find("#cooking-step-counter").TextContent.Trim().Should().Be("Steg 2 av 2");
+
+        // Reopening preserves checked state and scaled servings (5 portioner)
+        cut.Find("#cooking-ingredients-btn").Click();
+        cut.Find(".cooking-ingredients-overlay .recipe-ingredient-row").ClassList.Should().Contain("checked");
+        cut.Find(".cooking-ingredients-servings").TextContent.Should().Contain("5 portioner");
+    }
+
+    [Fact]
     public async Task RecipeRatingModal_OfflineWithCachedRatings_DisplaysCachedMembersWithoutContradictoryStates()
     {
         var tier2Store = new Dictionary<string, string>();
@@ -2541,6 +2669,8 @@ public class WasmProductionComponentTests : TestContext
         cut.WaitForAssertion(() =>
         {
             cut.Find("#categories-back-link").GetAttribute("href").Should().Be("/recipes");
+            cut.Find("#categories-back-link").TextContent.Trim().Should().Be("Alla recept");
+            cut.Find("#categories-back-link").ClassList.Should().Contain("todo-back-btn");
             cut.Find("h1").TextContent.Trim().Should().Be("Kategorier");
             cut.Find(".category-header-summary").TextContent.Trim().Should().Be("1 kategori");
             cut.FindAll("#category-create-panel").Should().BeEmpty();
@@ -3851,5 +3981,254 @@ public class WasmProductionComponentTests : TestContext
         {
             cut.FindAll("#shopping-conflict-banner").Should().BeEmpty();
         });
+    }
+
+    [Fact]
+    public void CookingModePage_ExitAction_UsesShoppingModeExitStyling()
+    {
+        var cut = RenderComponent<CookingModePage>(p => p.Add(x => x.Id, 10));
+        cut.WaitForAssertion(() =>
+        {
+            var exitBtn = cut.Find("#cooking-exit-btn");
+            exitBtn.TextContent.Should().Contain("Avsluta");
+            exitBtn.ClassList.Should().Contain("shopping-contextual-action-btn");
+            exitBtn.ClassList.Should().Contain("shopping-mode-exit-btn");
+            exitBtn.ClassList.Should().Contain("cooking-exit-btn");
+            exitBtn.ClassList.Should().NotContain("btn-secondary-custom");
+        });
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_OptimisticUpdate_UpdatesImmediatelyWithoutFlickerOrSuccessToast()
+    {
+        var tcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
+            10,
+            RecipeRatingSummary.Empty,
+            [
+                new FamilyMemberRatingRowDto(1, "Anna", null),
+                new FamilyMemberRatingRowDto(2, "Erik", null)
+            ]));
+        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ => tcs.Task);
+
+        RecipeRatingSummary? latestCallbackSummary = null;
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 10)
+            .Add(x => x.RecipeTitle, "Korvstroganoff")
+            .Add(x => x.OnRatingChanged, EventCallback.Factory.Create<RecipeRatingSummary>(this, s => latestCallbackSummary = s)));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".rating-member-row").Count.Should().Be(2);
+        });
+
+        var annaStar4 = cut.Find("button[aria-label^='Ge Anna 4 av 5']");
+        await cut.InvokeAsync(() => annaStar4.Click());
+
+        // Optimistic state is visible immediately while HTTP request is in flight
+        cut.FindAll(".rating-modal-loading").Should().BeEmpty();
+        cut.Find("button[aria-label^='Ge Anna 4 av 5']").GetAttribute("aria-pressed").Should().Be("true");
+        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("4,0");
+        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(1 röst)");
+        latestCallbackSummary.Should().Be(new RecipeRatingSummary(4.0, 1));
+        cut.Find("button[aria-label^='Ge Erik 5 av 5']").HasAttribute("disabled").Should().BeFalse();
+        cut.Markup.Should().NotContain("Betyg sparat");
+
+        // Complete server save
+        tcs.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new RecipeRatingModalDataDto(
+                10,
+                new RecipeRatingSummary(4.0, 1),
+                [
+                    new FamilyMemberRatingRowDto(1, "Anna", 4),
+                    new FamilyMemberRatingRowDto(2, "Erik", null)
+                ]))
+        });
+
+        // Realtime event arrives after save -> must not show loading spinner
+        await cut.InvokeAsync(() =>
+        {
+            var realtime = Services.GetRequiredService<RealtimeEventService>();
+            realtime.OnServerEvent("ratings", 2);
+        });
+
+        cut.FindAll(".rating-modal-loading").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Betyg sparat");
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_RapidConsecutiveChanges_StaleResponseDoesNotOverwriteNewerRating()
+    {
+        var tcs1 = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs2 = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callCount = 0;
+
+        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
+            10,
+            RecipeRatingSummary.Empty,
+            [
+                new FamilyMemberRatingRowDto(1, "Anna", null),
+                new FamilyMemberRatingRowDto(2, "Erik", null)
+            ]));
+        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ =>
+        {
+            callCount++;
+            return callCount == 1 ? tcs1.Task : tcs2.Task;
+        });
+
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 10)
+            .Add(x => x.RecipeTitle, "Korvstroganoff"));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rating-member-row").Count.Should().Be(2));
+
+        // Rapid consecutive clicks for two family members
+        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Anna 4 av 5']").Click());
+        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Erik 2 av 5']").Click());
+
+        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
+        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(2 röster)");
+
+        // First (stale) response returns with only Anna=4, Erik=null -> must NOT wipe out Erik=2
+        tcs1.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new RecipeRatingModalDataDto(
+                10,
+                new RecipeRatingSummary(4.0, 1),
+                [
+                    new FamilyMemberRatingRowDto(1, "Anna", 4),
+                    new FamilyMemberRatingRowDto(2, "Erik", null)
+                ]))
+        });
+
+        await Task.Yield();
+        cut.Find("button[aria-label^='Ge Erik 2 av 5']").GetAttribute("aria-pressed").Should().Be("true");
+        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
+
+        // Second response returns final state
+        tcs2.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new RecipeRatingModalDataDto(
+                10,
+                new RecipeRatingSummary(3.0, 2),
+                [
+                    new FamilyMemberRatingRowDto(1, "Anna", 4),
+                    new FamilyMemberRatingRowDto(2, "Erik", 2)
+                ]))
+        });
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("button[aria-label^='Ge Anna 4 av 5']").GetAttribute("aria-pressed").Should().Be("true");
+            cut.Find("button[aria-label^='Ge Erik 2 av 5']").GetAttribute("aria-pressed").Should().Be("true");
+            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
+        });
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_SaveFailure_RollsBackOptimisticStateAndShowsError()
+    {
+        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
+            10,
+            RecipeRatingSummary.Empty,
+            [
+                new FamilyMemberRatingRowDto(1, "Anna", null)
+            ]));
+        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+
+        var cut = RenderComponent<RecipeRatingModal>(p => p
+            .Add(x => x.IsVisible, true)
+            .Add(x => x.RecipeId, 10)
+            .Add(x => x.RecipeTitle, "Korvstroganoff"));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rating-member-row").Count.Should().Be(1));
+
+        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Anna 5 av 5']").Click());
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".rating-modal-error").TextContent.Should().Contain("Kunde inte spara betyget");
+            cut.Find("button[aria-label^='Ge Anna 5 av 5']").GetAttribute("aria-pressed").Should().Be("false");
+            cut.Find(".rating-modal-summary-empty").TextContent.Should().Contain("Inga betyg ännu");
+        });
+    }
+
+    [Fact]
+    public void TransientNotification_DoesNotReplayOnBackNavigation_AndAllowsIdenticalNewAction()
+    {
+        var notifications = Services.GetRequiredService<AppNotificationService>();
+        var nav = Services.GetRequiredService<NavigationManager>();
+
+        // 1. Save action enqueues one-time notification and navigates cleanly
+        notifications.EnqueueTransientSuccess(
+            "Receptet 'Korvstroganoff' har sparats i din receptbank och är redo att användas.",
+            "Receptet har sparats!",
+            "/recipes/10",
+            "/recept/10");
+        nav.NavigateTo("/recipes/10");
+
+        var firstVisit = RenderComponent<RecipeDetailPage>(p => p.Add(x => x.Id, 10));
+        firstVisit.WaitForAssertion(() =>
+        {
+            firstVisit.Markup.Should().Contain("Receptet har sparats!");
+        });
+        firstVisit.Dispose();
+
+        // 2. Navigating to Cooking Mode and pressing Back (component recreated on /recipes/10) must NOT replay
+        nav.NavigateTo("/recipes/10/cook");
+        nav.NavigateTo("/recipes/10");
+
+        var backVisit = RenderComponent<RecipeDetailPage>(p => p.Add(x => x.Id, 10));
+        backVisit.WaitForAssertion(() =>
+        {
+            backVisit.Markup.Should().Contain("Korvstroganoff");
+        });
+        backVisit.Markup.Should().NotContain("Receptet har sparats!");
+        backVisit.Dispose();
+
+        // 3. Legacy query parameter in history must NOT replay
+        nav.NavigateTo("/recipes/10?saved=true");
+        var legacyQueryVisit = RenderComponent<RecipeDetailPage>(p => p.Add(x => x.Id, 10));
+        legacyQueryVisit.WaitForAssertion(() =>
+        {
+            legacyQueryVisit.Markup.Should().Contain("Korvstroganoff");
+        });
+        legacyQueryVisit.Markup.Should().NotContain("Receptet har sparats!");
+        legacyQueryVisit.Dispose();
+
+        // 4. A genuinely new save action with identical text MUST still display once
+        notifications.EnqueueTransientSuccess(
+            "Receptet 'Korvstroganoff' har sparats i din receptbank och är redo att användas.",
+            "Receptet har sparats!",
+            "/recipes/10",
+            "/recept/10");
+        nav.NavigateTo("/recipes/10");
+
+        var newSaveVisit = RenderComponent<RecipeDetailPage>(p => p.Add(x => x.Id, 10));
+        newSaveVisit.WaitForAssertion(() =>
+        {
+            newSaveVisit.Markup.Should().Contain("Receptet har sparats!");
+        });
+    }
+
+    [Fact]
+    public void MainLayout_Navigation_DoesNotClearPendingNotificationsOrPersistentWarnings()
+    {
+        var notifications = Services.GetRequiredService<AppNotificationService>();
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        var nav = Services.GetRequiredService<NavigationManager>();
+
+        notifications.EnqueueTransientSuccess("Sparat", "Receptet har sparats!", "/recipes/10");
+        connectivity.UpdateSyncState(isSyncing: false, pendingCount: 1, lastSyncError: "Synkroniseringen misslyckades", unresolvedConflictCount: 1);
+
+        var layout = RenderComponent<MainLayout>(p => p.Add(x => x.Body, (RenderFragment)(_ => { })));
+        nav.NavigateTo("/shopping-list");
+
+        notifications.PendingTransientCount.Should().Be(1);
+        connectivity.BannerState.IsVisible.Should().BeTrue();
+        layout.Find("#wasm-connectivity-banner").Should().NotBeNull();
     }
 }

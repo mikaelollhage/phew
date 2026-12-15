@@ -5,6 +5,7 @@
 @inject AdminClient AdminClient
 @inject RecipeAndHomeClient RecipeClient
 @inject ConnectivityService Connectivity
+@inject AppNotificationService NotificationService
 @inject NavigationManager Navigation
 
 <PageTitle>@(IsEditing ? $"Redigera {model.Title}" : "Skapa nytt recept") — PHEW!</PageTitle>
@@ -419,7 +420,12 @@ else
                 ? await AdminClient.UpdateRecipeAsync(model.Id, req)
                 : await AdminClient.CreateRecipeAsync(req);
 
-            Navigation.NavigateTo($"/recipes/{savedId}?saved=true");
+            NotificationService.EnqueueTransientSuccess(
+                $"Receptet '{model.Title.Trim()}' har sparats i din receptbank och är redo att användas.",
+                "Receptet har sparats!",
+                $"/recipes/{savedId}",
+                $"/recept/{savedId}");
+            Navigation.NavigateTo($"/recipes/{savedId}");
         }
         catch (Exception)
         {

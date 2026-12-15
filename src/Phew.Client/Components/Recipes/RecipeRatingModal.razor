@@ -26,7 +26,7 @@
                         aria-label="Stäng betygsättning"
                         title="Stäng"
                         @onclick="CloseAsync">
-                    <FluentIcon Value="@(new Icons.Regular.Size24.Dismiss())" Color="Color.Neutral" />
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
                 </button>
             </div>
 
@@ -57,7 +57,7 @@
             @if (!string.IsNullOrWhiteSpace(errorMessage) && hasLoadedData)
             {
                 <div class="rating-modal-error" role="alert">
-                    <span aria-hidden="true">⚠️</span>
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" />
                     <span>@errorMessage</span>
                 </div>
             }
@@ -71,11 +71,11 @@
             else if (loadFailed && !hasLoadedData)
             {
                 <div class="rating-modal-error" role="alert">
-                    <span aria-hidden="true">⚠️</span>
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" />
                     <span>@(errorMessage ?? "Kunde inte ladda betyg. Försök igen.")</span>
                 </div>
                 <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
-                    <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadModalDataAsync">
+                    <button type="button" class="btn-secondary-custom btn-sm" @onclick="() => LoadModalDataAsync()">
                         Försök igen
                     </button>
                 </div>
@@ -113,9 +113,16 @@
                                             class="rating-star-btn @(isFilled ? "is-filled" : "is-empty")"
                                             aria-label="@GetStarAriaLabel(row, starValue)"
                                             aria-pressed="@(isSelected ? "true" : "false")"
-                                            disabled="@(isSaving || !Connectivity.IsEffectivelyOnline)"
+                                            disabled="@(!Connectivity.IsEffectivelyOnline)"
                                             @onclick="() => SelectStarAsync(row, starValue)">
-                                        <span aria-hidden="true">@(isFilled ? "★" : "☆")</span>
+                                        @if (isFilled)
+                                        {
+                                            <FluentIcon Value="@(new Icons.Filled.Size20.Star())" Color="Color.Custom" CustomColor="currentColor" />
+                                        }
+                                        else
+                                        {
+                                            <FluentIcon Value="@(new Icons.Regular.Size20.Star())" Color="Color.Custom" CustomColor="currentColor" />
+                                        }
                                     </button>
                                 }
                             </div>
@@ -127,8 +134,6 @@
     }
 </FluentDialog>
 
-<ContextualFeedback State="successFeedback" Floating="true" CssClass="rating-modal-feedback" />
-
 @code {
     [Parameter] public bool IsVisible { get; set; }
     [Parameter] public int RecipeId { get; set; }
@@ -138,12 +143,10 @@
     [Parameter] public EventCallback<RecipeRatingSummary> OnRatingChanged { get; set; }
 
     private readonly string titleId = $"rating-modal-title-{Guid.NewGuid():N}";
-    private readonly FeedbackState successFeedback = new();
 
     private List<FamilyMemberRatingRowDto> memberRows = new();
     private RecipeRatingSummary summary = RecipeRatingSummary.Empty;
     private bool isLoading;
-    private bool isSaving;
     private bool hasLoadedData;
     private bool isShowingCachedData;
     private bool loadFailed;
@@ -151,6 +154,10 @@
     private bool _wasVisible;
     private int _loadedRecipeId;
     private bool _isDisposed;
+    private long _saveSequence;
+    private int _inFlightSaveCount;
+    private readonly Dictionary<int, long> _latestSaveSeqByMember = new();
+    private readonly Dictionary<int, int?> _confirmedStarsByMember = new();
 
     protected override void OnInitialized()
     {
@@ -164,6 +171,10 @@
         {
             _wasVisible = true;
             _loadedRecipeId = RecipeId;
+            _saveSequence = 0;
+            _inFlightSaveCount = 0;
+            _latestSaveSeqByMember.Clear();
+            _confirmedStarsByMember.Clear();
             errorMessage = null;
             hasLoadedData = false;
             isShowingCachedData = false;
@@ -179,33 +190,61 @@
         }
     }
 
-    private async Task LoadModalDataAsync()
+    private async Task LoadModalDataAsync(bool silent = false)
     {
         if (RecipeId <= 0)
         {
             memberRows = new();
             summary = RecipeRatingSummary.Empty;
+            _confirmedStarsByMember.Clear();
             hasLoadedData = true;
             loadFailed = false;
             isShowingCachedData = false;
             return;
         }
 
-        isLoading = true;
-        errorMessage = null;
-        loadFailed = false;
+        if (silent && _inFlightSaveCount > 0)
+        {
+            return;
+        }
+
+        var targetRecipeId = RecipeId;
+        var seqBefore = _saveSequence;
+
+        if (!silent)
+        {
+            isLoading = true;
+            errorMessage = null;
+            loadFailed = false;
+        }
+
         try
         {
-            var (data, fromCache) = await RecipeClient.GetRatingsModalWithCacheAsync(RecipeId);
+            var (data, fromCache) = await RecipeClient.GetRatingsModalWithCacheAsync(targetRecipeId);
+            if (_isDisposed || !IsVisible || _loadedRecipeId != targetRecipeId)
+            {
+                return;
+            }
+
+            if (silent && (_inFlightSaveCount > 0 || _saveSequence != seqBefore))
+            {
+                return;
+            }
+
             if (data != null)
             {
                 summary = data.Summary;
                 memberRows = data.MemberRows.ToList();
+                SyncConfirmedStarsFromRows(memberRows);
                 hasLoadedData = true;
                 isShowingCachedData = fromCache;
                 loadFailed = false;
+                if (silent && OnRatingChanged.HasDelegate)
+                {
+                    await OnRatingChanged.InvokeAsync(summary);
+                }
             }
-            else
+            else if (!silent)
             {
                 loadFailed = true;
                 if (!hasLoadedData)
@@ -220,52 +259,121 @@
         }
         catch
         {
-            loadFailed = true;
-            errorMessage = Connectivity.IsEffectivelyOnline
-                ? "Kunde inte ladda betyg. Försök igen."
-                : "Offline — kunde inte ladda betyg.";
+            if (!silent)
+            {
+                loadFailed = true;
+                errorMessage = Connectivity.IsEffectivelyOnline
+                    ? "Kunde inte ladda betyg. Försök igen."
+                    : "Offline — kunde inte ladda betyg.";
+            }
         }
         finally
         {
-            isLoading = false;
+            if (!silent)
+            {
+                isLoading = false;
+            }
         }
     }
 
     private async Task SelectStarAsync(FamilyMemberRatingRowDto row, int stars)
     {
-        if (isSaving || !Connectivity.IsEffectivelyOnline) return;
+        if (!Connectivity.IsEffectivelyOnline) return;
 
+        var targetRecipeId = RecipeId;
+        var requestSeq = ++_saveSequence;
+        _latestSaveSeqByMember[row.FamilyMemberId] = requestSeq;
+        _inFlightSaveCount++;
         errorMessage = null;
-        isSaving = true;
+
+        var index = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
+        if (index >= 0)
+        {
+            memberRows[index] = memberRows[index] with { Stars = stars };
+        }
+        summary = ComputeSummary(memberRows);
+        if (OnRatingChanged.HasDelegate)
+        {
+            await OnRatingChanged.InvokeAsync(summary);
+        }
+
         try
         {
-            var updated = await RecipeClient.SetRatingAsync(RecipeId, row.FamilyMemberId, stars);
+            var updated = await RecipeClient.SetRatingAsync(targetRecipeId, row.FamilyMemberId, stars);
+            if (_isDisposed || !IsVisible || _loadedRecipeId != targetRecipeId) return;
+
             if (updated != null)
             {
-                summary = updated.Summary;
-                memberRows = updated.MemberRows.ToList();
+                var serverRow = updated.MemberRows.FirstOrDefault(r => r.FamilyMemberId == row.FamilyMemberId);
+                _confirmedStarsByMember[row.FamilyMemberId] = serverRow?.Stars ?? stars;
+
+                if (_inFlightSaveCount == 1 && _saveSequence == requestSeq)
+                {
+                    summary = updated.Summary;
+                    memberRows = updated.MemberRows.ToList();
+                    SyncConfirmedStarsFromRows(memberRows);
+                    if (OnRatingChanged.HasDelegate)
+                    {
+                        await OnRatingChanged.InvokeAsync(summary);
+                    }
+                }
             }
             else
             {
-                var index = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
-                if (index >= 0) memberRows[index] = row with { Stars = stars };
-            }
-
-            successFeedback.ShowSuccess($"Betyg sparat för {row.FamilyMemberName}: {stars} av 5 stjärnor.");
-
-            if (OnRatingChanged.HasDelegate)
-            {
-                await OnRatingChanged.InvokeAsync(summary);
+                _confirmedStarsByMember[row.FamilyMemberId] = stars;
             }
         }
         catch
         {
-            errorMessage = "Kunde inte spara betyget. Försök igen.";
+            if (_isDisposed || !IsVisible || _loadedRecipeId != targetRecipeId) return;
+
+            if (_latestSaveSeqByMember.TryGetValue(row.FamilyMemberId, out var latestSeq) && latestSeq == requestSeq)
+            {
+                _confirmedStarsByMember.TryGetValue(row.FamilyMemberId, out var rollbackStars);
+                var rollbackIndex = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
+                if (rollbackIndex >= 0)
+                {
+                    memberRows[rollbackIndex] = memberRows[rollbackIndex] with { Stars = rollbackStars };
+                }
+                summary = ComputeSummary(memberRows);
+                errorMessage = "Kunde inte spara betyget. Försök igen.";
+                if (OnRatingChanged.HasDelegate)
+                {
+                    await OnRatingChanged.InvokeAsync(summary);
+                }
+            }
         }
         finally
         {
-            isSaving = false;
+            if (_inFlightSaveCount > 0)
+            {
+                _inFlightSaveCount--;
+            }
         }
+    }
+
+    private void SyncConfirmedStarsFromRows(IEnumerable<FamilyMemberRatingRowDto> rows)
+    {
+        _confirmedStarsByMember.Clear();
+        foreach (var r in rows)
+        {
+            _confirmedStarsByMember[r.FamilyMemberId] = r.Stars;
+        }
+    }
+
+    private static RecipeRatingSummary ComputeSummary(IEnumerable<FamilyMemberRatingRowDto> rows)
+    {
+        int count = 0;
+        long sum = 0;
+        foreach (var r in rows)
+        {
+            if (r.Stars is >= RecipeRating.MinStars and <= RecipeRating.MaxStars)
+            {
+                sum += r.Stars.Value;
+                count++;
+            }
+        }
+        return count == 0 ? RecipeRatingSummary.Empty : new RecipeRatingSummary((double)sum / count, count);
     }
 
     private string GetStarAriaLabel(FamilyMemberRatingRowDto row, int star)
@@ -281,7 +389,7 @@
         _ = InvokeAsync(async () =>
         {
             if (_isDisposed || !IsVisible) return;
-            await LoadModalDataAsync();
+            await LoadModalDataAsync(silent: hasLoadedData);
             StateHasChanged();
         });
     }

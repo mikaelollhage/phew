@@ -24,6 +24,12 @@
             <span class="recipe-rating-badge-cta">Betygsätt</span>
         }
     }
+    @if (ShowChevron)
+    {
+        <span class="recipe-rating-badge-chevron" aria-hidden="true">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+        </span>
+    }
 </button>
 
 @code {
@@ -32,8 +38,11 @@
     [Parameter] public EventCallback OnClick { get; set; }
     [Parameter] public string? CssClass { get; set; }
     [Parameter] public string? CompactUnratedText { get; set; }
+    [Parameter] public bool ShowChevron { get; set; }
+
+    private string ActionHint => ShowChevron ? "Öppna Familjens betyg." : "Klicka för att betygsätta.";
 
     private string AriaLabel => Summary.HasRatings
-        ? $"Betyg {Summary.FormatAverageSwedish()} av 5 ({Summary.FormatVoteCountSwedish()}) för {RecipeTitle}. Klicka för att betygsätta."
-        : $"Inga betyg ännu för {RecipeTitle}. Klicka för att betygsätta.";
+        ? $"Betyg {Summary.FormatAverageSwedish()} av 5 ({Summary.FormatVoteCountSwedish()}) för {RecipeTitle}. {ActionHint}"
+        : $"Inga betyg ännu för {RecipeTitle}. {ActionHint}";
 }

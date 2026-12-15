@@ -5,268 +5,335 @@
 @inject ConnectivityService Connectivity
 @inject RealtimeEventService RealtimeEvents
 @inject ServingCalculator ServingCalculator
+@inject AppNotificationService NotificationService
 @inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
 
 <PageTitle>@(recipe?.Title ?? "Recept") — PHEW!</PageTitle>
 
-@if (isLoading)
-{
-    <div style="display: flex; justify-content: center; padding: 80px;">
-        <FluentProgressRing />
-    </div>
-}
-else if (recipe == null)
-{
-    <div class="empty-state">
-        <div class="empty-state-icon">🔍</div>
-        <h3 class="empty-state-title">Receptet hittades inte</h3>
-        <p class="empty-state-desc">Receptet du söker kan ha raderats eller så är länken ogiltig.</p>
-        <a href="/recipes" class="btn-primary-custom">Tillbaka till översikten</a>
-    </div>
-}
-else
-{
-    <ContextualFeedback State="actionFeedback" Floating="@actionFeedback.IsSuccess" CssClass="recipe-detail-feedback" />
+<div class="recipe-detail-page">
+    @if (showMoreMenu)
+    {
+        <div class="ingredient-row-menu-backdrop"
+             @onclick="CloseMoreMenuAsync"
+             @onclick:stopPropagation="true"></div>
+    }
 
-    <!-- Hero Banner -->
-    <div class="recipe-detail-hero">
-        @if (!string.IsNullOrWhiteSpace(recipe.ImagePath) && !imageLoadFailed)
-        {
-            <img src="@($"/{recipe.ImagePath}")" alt="@recipe.Title" class="recipe-detail-hero-img" @onerror="HandleImageError" />
-        }
-        else
-        {
-            <div class="recipe-card-placeholder" style="border-radius: var(--rb-radius-lg);">
-                🍲
-            </div>
-        }
+    <div class="recipe-detail-topbar">
+        <a href="/recipes" id="recipe-detail-back-link" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Alla recept</span>
+        </a>
 
-        <div class="recipe-detail-hero-overlay">
-            <div>
-                @if (recipe.Categories.Count > 0)
+        @if (recipe != null)
+        {
+            <div class="recipe-header-more"
+                 @onkeydown="HandleMoreMenuKeyDown"
+                 @onclick:stopPropagation="true">
+                <button type="button"
+                        id="recipe-detail-more-btn"
+                        class="btn-secondary-custom shopping-header-more-btn @(showMoreMenu ? "is-active" : "")"
+                        aria-label="Fler åtgärder"
+                        title="Fler åtgärder"
+                        aria-haspopup="menu"
+                        aria-expanded="@(showMoreMenu ? "true" : "false")"
+                        aria-controls="recipe-detail-more-menu"
+                        @onclick="ToggleMoreMenu"
+                        @onclick:stopPropagation="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+
+                @if (showMoreMenu)
                 {
-                    <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                        @foreach (var cat in recipe.Categories)
-                        {
-                            <CategoryBadge Name="@cat.Name" ColorHex="@cat.ColorHex" />
-                        }
+                    <div id="recipe-detail-more-menu"
+                         class="ingredient-row-menu-popover recipe-header-more-menu"
+                         role="menu"
+                         aria-label="Åtgärder för receptet"
+                         @onclick:stopPropagation="true">
+                        <a href="@($"/recipes/{recipe.Id}/edit")"
+                           role="menuitem"
+                           id="recipe-detail-edit-link"
+                           class="ingredient-row-menu-item"
+                           @onclick="CloseMoreMenu">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Redigera</span>
+                        </a>
+                        <button type="button"
+                                role="menuitem"
+                                id="recipe-detail-duplicate-btn"
+                                class="ingredient-row-menu-item"
+                                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                title="@(Connectivity.IsEffectivelyOnline ? "Duplicera recept" : "Kräver serveranslutning")"
+                                @onclick="DuplicateRecipe">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Duplicera</span>
+                        </button>
+                        <button type="button"
+                                role="menuitem"
+                                id="recipe-detail-delete-btn"
+                                class="ingredient-row-menu-item is-danger"
+                                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                title="@(Connectivity.IsEffectivelyOnline ? "Ta bort recept" : "Kräver serveranslutning")"
+                                @onclick="PromptDeleteRecipe">
+                            <span class="ingredient-row-menu-icon" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                            <span>Ta bort</span>
+                        </button>
                     </div>
                 }
-                <h1 style="font-size: 32px; font-weight: 700; color: #fff; margin-bottom: 8px;">
-                    @recipe.Title
-                </h1>
-                @if (!string.IsNullOrWhiteSpace(recipe.Description))
-                {
-                    <p class="recipe-detail-hero-description">
-                        @recipe.Description
-                    </p>
-                }
             </div>
+        }
+    </div>
 
-            <div class="recipe-detail-hero-actions">
-                <RecipeRatingBadge Summary="ratingSummary"
-                                   RecipeTitle="@recipe.Title"
-                                   CssClass="recipe-detail-hero-rating-badge"
-                                   OnClick="@(() => showRatingModal = true)" />
-                <button type="button"
-                        class="btn-secondary-custom"
-                        disabled="@(!Connectivity.IsEffectivelyOnline)"
-                        @onclick="ToggleFavorite"
-                        title="@(Connectivity.IsEffectivelyOnline ? "Favorit" : "Kräver serveranslutning")">
+    @if (isLoading)
+    {
+        <div class="recipe-loading-wrap">
+            <FluentProgressRing />
+        </div>
+    }
+    else if (recipe == null)
+    {
+        <div class="recipe-overview-empty" role="status">
+            <div class="recipe-overview-empty-icon" aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size24.Search())" Color="Color.Custom" CustomColor="currentColor" />
+            </div>
+            <h1 class="recipe-overview-empty-title">Receptet hittades inte</h1>
+            <p class="recipe-overview-empty-desc">Receptet du söker kan ha raderats eller så är länken ogiltig.</p>
+            <div class="recipe-overview-empty-actions">
+                <a href="/recipes" class="btn-primary-custom">Tillbaka till recepten</a>
+            </div>
+        </div>
+    }
+    else
+    {
+        <ContextualFeedback State="actionFeedback" Floating="@actionFeedback.IsSuccess" CssClass="recipe-detail-feedback" />
+
+        <div class="recipe-detail-photo-wrap">
+            @if (!string.IsNullOrWhiteSpace(recipe.ImagePath) && !imageLoadFailed)
+            {
+                <img src="@($"/{recipe.ImagePath}")"
+                     alt="@recipe.Title"
+                     class="recipe-detail-photo"
+                     @onerror="HandleImageError" />
+            }
+            else
+            {
+                <div class="recipe-card-placeholder recipe-detail-photo-placeholder" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                </div>
+            }
+
+            <button type="button"
+                    id="recipe-detail-fav-btn"
+                    class="recipe-card-fav-btn @(recipe.IsFavorite ? "is-fav" : "")"
+                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                    @onclick="ToggleFavorite"
+                    aria-label="@(recipe.IsFavorite ? $"Ta bort {recipe.Title} från favoriter" : $"Spara {recipe.Title} som favorit")"
+                    aria-pressed="@recipe.IsFavorite.ToString().ToLowerInvariant()"
+                    title="@(Connectivity.IsEffectivelyOnline ? (recipe.IsFavorite ? "Ta bort från favoriter" : "Spara som favorit") : "Kräver serveranslutning")">
+                <span class="recipe-card-fav-pill" aria-hidden="true">
                     @if (recipe.IsFavorite)
                     {
-                        <FluentIcon Value="@(new Icons.Filled.Size20.Star())" Color="Color.Custom" CustomColor="var(--rb-accent-gold)" />
-                        <span>Favorit</span>
+                        <FluentIcon Value="@(new Icons.Filled.Size16.Star())" Color="Color.Custom" CustomColor="#F5C542" />
                     }
                     else
                     {
-                        <FluentIcon Value="@(new Icons.Regular.Size20.Star())" Color="Color.Neutral" />
-                        <span>Spara som favorit</span>
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Star())" Color="Color.Custom" CustomColor="#FFFFFF" />
                     }
-                </button>
-            </div>
+                </span>
+            </button>
         </div>
-    </div>
 
-    <!-- Action Toolbar & Metadata -->
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; flex-wrap: wrap; gap: 16px;">
-        <div style="display: flex; gap: 20px; align-items: center; font-size: 14px; color: var(--rb-text-secondary);">
-            @if (recipe.PrepTimeMinutes.HasValue)
+        <header class="recipe-detail-header-info">
+            @if (recipe.Categories.Count > 0)
             {
-                <div class="meta-item">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Neutral" />
-                    <span>Förb: @recipe.PrepTimeMinutes min</span>
+                <div class="recipe-detail-categories">
+                    @foreach (var cat in recipe.Categories)
+                    {
+                        <span class="recipe-detail-category-item">
+                            @if (!string.IsNullOrWhiteSpace(cat.ColorHex))
+                            {
+                                <span class="category-dot" style="background-color: @cat.ColorHex;" aria-hidden="true"></span>
+                            }
+                            <span>@cat.Name</span>
+                        </span>
+                    }
                 </div>
             }
-            @if (recipe.CookTimeMinutes.HasValue)
+
+            <h1 class="recipe-detail-title" lang="sv">@recipe.Title</h1>
+
+            <div class="recipe-detail-meta">
+                @if (recipe.TotalTimeMinutes.HasValue)
+                {
+                    <span class="recipe-detail-meta-item">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>@recipe.TotalTimeMinutes min</span>
+                    </span>
+                }
+
+                <span class="recipe-detail-meta-item">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@recipe.Servings @recipe.ServingsUnit</span>
+                </span>
+
+                <RecipeRatingBadge Summary="ratingSummary"
+                                   RecipeTitle="@recipe.Title"
+                                   CssClass="recipe-detail-rating-btn"
+                                   ShowChevron="true"
+                                   OnClick="@(() => showRatingModal = true)" />
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(recipe.Description))
             {
-                <div class="meta-item">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Timer())" Color="Color.Neutral" />
-                    <span>Tillagning: @recipe.CookTimeMinutes min</span>
-                </div>
+                <p class="recipe-detail-description">@recipe.Description</p>
             }
-            @if (!string.IsNullOrWhiteSpace(recipe.SourceUrl))
+
+            @if (recipe.Instructions.Count > 0)
             {
-                <div class="meta-item">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Link())" Color="Color.Neutral" />
-                    <a href="@recipe.SourceUrl" target="_blank" rel="noopener noreferrer">
-                        @(string.IsNullOrWhiteSpace(recipe.SourceHost) ? "Källänk" : recipe.SourceHost)
+                <div class="recipe-detail-primary-cta">
+                    <a href="@($"/recipes/{recipe.Id}/cook?portioner={currentServings}")"
+                       id="recipe-start-cooking-btn"
+                       class="btn-primary-custom recipe-detail-cook-btn">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Food())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Börja laga</span>
                     </a>
                 </div>
             }
-        </div>
+        </header>
 
-        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            @if (recipe.Instructions.Count > 0)
-            {
-                <a href="@($"/recipes/{recipe.Id}/cook?portioner={currentServings}")" class="btn-primary-custom">
-                    👨‍🍳 Starta matlagningsläge
-                </a>
-            }
-            <a href="@($"/recipes/{recipe.Id}/edit")" class="btn-secondary-custom">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Neutral" /> Redigera
-            </a>
-            <button type="button"
-                    class="btn-secondary-custom"
-                    disabled="@(!Connectivity.IsEffectivelyOnline)"
-                    @onclick="DuplicateRecipe">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" /> Duplicera
-            </button>
-            <button type="button"
-                    class="btn-danger-custom"
-                    disabled="@(!Connectivity.IsEffectivelyOnline)"
-                    @onclick="@(() => showDeleteConfirm = true)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Error" /> Radera
-            </button>
-        </div>
-    </div>
+        <ConfirmDialog IsVisible="showDeleteConfirm"
+                       Title="Ta bort recept"
+                       Message="@($"Är du säker på att du vill ta bort '{recipe.Title}' permanent? Detta går inte att ångra.")"
+                       ConfirmText="Ta bort"
+                       CancelText="Avbryt"
+                       OnConfirm="ConfirmDeleteRecipe"
+                       OnCancel="@(() => showDeleteConfirm = false)" />
 
-    <ConfirmDialog IsVisible="showDeleteConfirm"
-                   Title="Radera recept"
-                   Message="@($"Är du säker på att du vill radera '{recipe.Title}' permanent? Detta går inte att ångra.")"
-                   ConfirmText="Ja, radera recept"
-                   CancelText="Avbryt"
-                   OnConfirm="ConfirmDeleteRecipe"
-                   OnCancel="@(() => showDeleteConfirm = false)" />
+        <RecipeRatingModal IsVisible="showRatingModal"
+                           RecipeId="recipe.Id"
+                           RecipeTitle="@recipe.Title"
+                           InitialSummary="ratingSummary"
+                           OnClose="@(() => showRatingModal = false)"
+                           OnRatingChanged="HandleRatingChanged" />
 
-    <RecipeRatingModal IsVisible="showRatingModal"
-                       RecipeId="recipe.Id"
-                       RecipeTitle="@recipe.Title"
-                       InitialSummary="ratingSummary"
-                       OnClose="@(() => showRatingModal = false)"
-                       OnRatingChanged="HandleRatingChanged" />
+        <RecipeShoppingPreviewModal IsVisible="showShoppingPreview"
+                                    RecipeId="recipe.Id"
+                                    Servings="currentServings"
+                                    OnCancel="@(() => showShoppingPreview = false)"
+                                    OnConfirmed="HandleShoppingPreviewConfirmed" />
 
-    <RecipeShoppingPreviewModal IsVisible="showShoppingPreview"
-                                RecipeId="recipe.Id"
-                                Servings="currentServings"
-                                OnCancel="@(() => showShoppingPreview = false)"
-                                OnConfirmed="HandleShoppingPreviewConfirmed" />
+        <div class="recipe-detail-grid">
+            <div class="recipe-detail-ingredients-col">
+                <section class="detail-card recipe-detail-ingredients-card" aria-label="Ingredienser">
+                    <div class="detail-card-title">
+                        <span>Ingredienser</span>
+                        <ServingAdjuster CurrentServings="currentServings"
+                                         Unit="@recipe.ServingsUnit"
+                                         OnServingsChanged="HandleServingsChanged" />
+                    </div>
 
-    <!-- Main Content Grid -->
-    <div class="recipe-detail-grid">
-        <div>
-            <div class="detail-card">
-                <div class="detail-card-title">
-                    <span>Ingredienser</span>
-                    <ServingAdjuster CurrentServings="currentServings" Unit="@recipe.ServingsUnit"
-                                     OnServingsChanged="HandleServingsChanged" />
-                </div>
-
-                @if (recipe.Ingredients.Count == 0)
-                {
-                    <p style="color: var(--rb-text-muted); font-size: 14px;">Inga ingredienser angivna.</p>
-                }
-                else
-                {
-                    <ul class="ingredient-list">
-                        @{
-                            string? currentGroup = null;
-                        }
-                        @for (int i = 0; i < recipe.Ingredients.Count; i++)
-                        {
-                            var ing = recipe.Ingredients[i];
-                            var index = i;
-                            var group = string.IsNullOrWhiteSpace(ing.GroupHeader) ? null : ing.GroupHeader.Trim();
-
-                            if (group != null && !string.Equals(group, currentGroup, StringComparison.Ordinal))
+                    @if (recipe.Ingredients.Count == 0)
+                    {
+                        <p class="recipe-detail-empty-text">Inga ingredienser angivna.</p>
+                    }
+                    else
+                    {
+                        <ul class="ingredient-list recipe-detail-ingredient-list">
+                            @{
+                                string? currentGroup = null;
+                            }
+                            @for (int i = 0; i < recipe.Ingredients.Count; i++)
                             {
-                                currentGroup = group;
-                                <li class="ingredient-group-header">
-                                    @currentGroup
+                                var ing = recipe.Ingredients[i];
+                                var index = i;
+                                var group = string.IsNullOrWhiteSpace(ing.GroupHeader) ? null : ing.GroupHeader.Trim();
+
+                                if (group != null && !string.Equals(group, currentGroup, StringComparison.Ordinal))
+                                {
+                                    currentGroup = group;
+                                    <li class="ingredient-group-header">
+                                        @currentGroup
+                                    </li>
+                                }
+                                else if (group == null && currentGroup != null)
+                                {
+                                    currentGroup = null;
+                                    <li class="ingredient-group-break" aria-hidden="true"></li>
+                                }
+
+                                var isChecked = checkedIngredients.Contains(index);
+                                var checkboxId = $"recipe-ing-{index}";
+                                var qtyText = GetScaledQuantityText(ing);
+                                <li class="recipe-ingredient-row @(isChecked ? "checked" : "")">
+                                    <input type="checkbox"
+                                           id="@checkboxId"
+                                           class="recipe-ingredient-checkbox"
+                                           checked="@isChecked"
+                                           @onchange="@(() => ToggleIngredientCheck(index))" />
+                                    <label for="@checkboxId" class="recipe-ingredient-label">
+                                        @if (!string.IsNullOrWhiteSpace(qtyText))
+                                        {
+                                            <span class="recipe-ingredient-qty">@qtyText</span>
+                                        }
+                                        <span class="recipe-ingredient-name">@ing.Name</span>
+                                        @if (!string.IsNullOrWhiteSpace(ing.Comment))
+                                        {
+                                            <span class="recipe-ingredient-comment"> (@ing.Comment)</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(ing.Preparation))
+                                        {
+                                            <span class="recipe-ingredient-prep">, @ing.Preparation</span>
+                                        }
+                                    </label>
                                 </li>
                             }
-                            else if (group == null && currentGroup != null)
-                            {
-                                currentGroup = null;
-                                <li class="ingredient-group-break" aria-hidden="true"></li>
-                            }
+                        </ul>
 
-                            var isChecked = checkedIngredients.Contains(index);
-                            var checkboxId = $"recipe-ing-{index}";
-                            <li class="ingredient-item @(isChecked ? "checked" : "")">
-                                <input type="checkbox"
-                                       id="@checkboxId"
-                                       class="ingredient-checkbox"
-                                       checked="@isChecked"
-                                       @onchange="@(() => ToggleIngredientCheck(index))" />
-                                <label for="@checkboxId" class="ingredient-label">
-                                    <span style="font-weight: 600;">@GetScaledQuantityText(ing)</span>
-                                    <span>@ing.Name</span>
-                                    @if (!string.IsNullOrWhiteSpace(ing.Comment))
-                                    {
-                                        <span style="color: var(--rb-text-muted); font-size: 0.95em;"> (@ing.Comment)</span>
-                                    }
-                                    @if (!string.IsNullOrWhiteSpace(ing.Preparation))
-                                    {
-                                        <span style="color: var(--rb-text-muted); font-style: italic;">, @ing.Preparation</span>
-                                    }
-                                </label>
-                            </li>
-                        }
-                    </ul>
+                        <div class="recipe-detail-shopping-wrap">
+                            <button type="button"
+                                    id="recipe-add-to-shopping-btn"
+                                    class="btn-secondary-custom recipe-detail-shopping-btn"
+                                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                    @onclick="@(() => showShoppingPreview = true)">
+                                <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Lägg till i inköpslistan (@currentServings @recipe.ServingsUnit)</span>
+                            </button>
+                            <ContextualFeedback State="shoppingFeedback" Floating="@shoppingFeedback.IsSuccess" CssClass="recipe-shopping-feedback" />
+                        </div>
+                    }
+                </section>
 
-                    <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rb-border);">
-                        <button type="button"
-                                class="btn-secondary-custom"
-                                style="width: 100%; justify-content: center;"
-                                disabled="@(!Connectivity.IsEffectivelyOnline)"
-                                @onclick="@(() => showShoppingPreview = true)">
-                            🛒 Lägg till i inköpslista (@currentServings @recipe.ServingsUnit)
-                        </button>
-                        <ContextualFeedback State="shoppingFeedback" Floating="@shoppingFeedback.IsSuccess" CssClass="recipe-shopping-feedback" />
-                    </div>
+                @if (!string.IsNullOrWhiteSpace(recipe.Notes))
+                {
+                    <section class="detail-card recipe-detail-notes-card" aria-label="Kockens anteckningar">
+                        <h2 class="recipe-detail-notes-title">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Lightbulb())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Kockens anteckningar</span>
+                        </h2>
+                        <p class="recipe-detail-notes-body">@recipe.Notes</p>
+                    </section>
                 }
             </div>
 
-            @if (!string.IsNullOrWhiteSpace(recipe.Notes))
-            {
-                <div class="detail-card" style="margin-top: 24px; border-left: 4px solid var(--rb-accent-gold);">
-                    <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 8px; color: var(--rb-accent-gold); display: flex; align-items: center; gap: 6px;">
-                        💡 Kockens anteckningar
-                    </h3>
-                    <p style="font-size: 14px; color: var(--rb-text-primary); white-space: pre-wrap;">
-                        @recipe.Notes
-                    </p>
-                </div>
-            }
-        </div>
-
-        <div>
-            <div class="detail-card">
-                <div class="detail-card-title">
-                    <span>Instruktioner</span>
-                    <span style="font-size: 13px; color: var(--rb-text-muted); font-weight: normal;">
-                        @recipe.Instructions.Count steg
-                    </span>
+            <section class="recipe-detail-instructions-section" aria-label="Instruktioner">
+                <div class="recipe-detail-section-header">
+                    <h2 class="recipe-detail-section-title">Instruktioner</h2>
+                    <span class="recipe-detail-step-count">@recipe.Instructions.Count steg</span>
                 </div>
 
                 @if (recipe.Instructions.Count == 0)
                 {
-                    <p style="color: var(--rb-text-muted); font-size: 14px;">Inga instruktionssteg angivna.</p>
+                    <p class="recipe-detail-empty-text">Inga instruktionssteg angivna.</p>
                 }
                 else
                 {
-                    <div class="step-list">
+                    <div class="step-list recipe-detail-step-list">
                         @{
                             string? currentStepGroup = null;
                         }
@@ -275,38 +342,50 @@ else
                             if (!string.IsNullOrWhiteSpace(step.GroupHeader) && step.GroupHeader != currentStepGroup)
                             {
                                 currentStepGroup = step.GroupHeader;
-                                <h4 class="instruction-group-header" style="font-size: 16px; font-weight: 600; color: var(--rb-accent); margin-top: 10px;">
+                                <h3 class="instruction-group-header">
                                     @currentStepGroup
-                                </h4>
+                                </h3>
                             }
 
-                            <div class="step-item">
+                            <div class="step-item recipe-detail-step-card">
                                 <div class="step-number">@step.StepNumber</div>
                                 <div class="step-text">@step.Text</div>
                             </div>
                         }
                     </div>
                 }
-            </div>
+            </section>
         </div>
-    </div>
-}
+
+        @if (!string.IsNullOrWhiteSpace(recipe.SourceUrl))
+        {
+            <footer class="recipe-detail-source-footer">
+                <a href="@recipe.SourceUrl"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   class="recipe-detail-source-link">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Link())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Källa: @(string.IsNullOrWhiteSpace(recipe.SourceHost) ? recipe.SourceUrl : recipe.SourceHost)</span>
+                </a>
+            </footer>
+        }
+    }
+</div>
 
 @code {
     [Parameter] public int Id { get; set; }
-    [Parameter, SupplyParameterFromQuery(Name = "saved")] public bool Saved { get; set; }
-    [Parameter, SupplyParameterFromQuery(Name = "duplicated")] public bool Duplicated { get; set; }
 
     private RecipeDetailDto? recipe;
     private int? loadedRecipeId;
-    private int? acknowledgedBannerRecipeId;
     private int currentServings = 4;
     private readonly HashSet<int> checkedIngredients = new();
     private bool isLoading = true;
+    private bool showMoreMenu;
     private bool showDeleteConfirm;
     private bool showRatingModal;
     private bool showShoppingPreview;
     private bool imageLoadFailed;
+    private IDisposable? locationChangingRegistration;
     private bool _isDisposed;
     private RecipeRatingSummary ratingSummary = RecipeRatingSummary.Empty;
 
@@ -316,6 +395,49 @@ else
     protected override void OnInitialized()
     {
         RealtimeEvents.OnModuleChanged += HandleRatingsChanged;
+        locationChangingRegistration = Navigation.RegisterLocationChangingHandler(HandleLocationChanging);
+    }
+
+    private ValueTask HandleLocationChanging(LocationChangingContext context)
+    {
+        if (!_isDisposed && showMoreMenu)
+        {
+            showMoreMenu = false;
+            context.PreventNavigation();
+            _ = FocusMoreBtnAsync();
+            _ = InvokeAsync(StateHasChanged);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private void ToggleMoreMenu() => showMoreMenu = !showMoreMenu;
+    private void CloseMoreMenu() => showMoreMenu = false;
+
+    private async Task CloseMoreMenuAsync()
+    {
+        showMoreMenu = false;
+        await FocusMoreBtnAsync();
+    }
+
+    private async Task HandleMoreMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && showMoreMenu)
+        {
+            showMoreMenu = false;
+            await FocusMoreBtnAsync();
+        }
+    }
+
+    private async Task FocusMoreBtnAsync()
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.focusElement", "recipe-detail-more-btn");
+        }
+        catch (Exception ex) when (ex is JSException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
     }
 
     private void HandleImageError()
@@ -328,25 +450,23 @@ else
     {
         if (loadedRecipeId != Id)
         {
+            showMoreMenu = false;
             actionFeedback.Clear();
             shoppingFeedback.Clear();
             await LoadRecipe();
             loadedRecipeId = Id;
         }
 
-        if (recipe != null && acknowledgedBannerRecipeId != recipe.Id)
+        if (recipe != null)
         {
-            if (Saved)
+            var pending = NotificationService.TryConsumeTransient(Navigation.Uri);
+            if (pending != null)
             {
-                acknowledgedBannerRecipeId = recipe.Id;
                 if (shoppingFeedback.IsSuccess) shoppingFeedback.Clear();
-                actionFeedback.ShowSuccess($"Receptet '{recipe.Title}' har sparats i din receptbank och är redo att användas.", "Receptet har sparats!");
-            }
-            else if (Duplicated)
-            {
-                acknowledgedBannerRecipeId = recipe.Id;
-                if (shoppingFeedback.IsSuccess) shoppingFeedback.Clear();
-                actionFeedback.ShowSuccess($"Receptet har duplicerats som '{recipe.Title}'.", "Receptet har duplicerats!");
+                var message = string.IsNullOrWhiteSpace(pending.Message) && pending.Title == "Receptet har duplicerats!"
+                    ? $"Receptet har duplicerats som '{recipe.Title}'."
+                    : pending.Message;
+                actionFeedback.ShowSuccess(message, pending.Title);
             }
         }
     }
@@ -400,6 +520,7 @@ else
     public void Dispose()
     {
         _isDisposed = true;
+        locationChangingRegistration?.Dispose();
         RealtimeEvents.OnModuleChanged -= HandleRatingsChanged;
     }
 
@@ -451,16 +572,29 @@ else
 
     private async Task DuplicateRecipe()
     {
+        showMoreMenu = false;
         if (recipe == null || !Connectivity.IsEffectivelyOnline) return;
         try
         {
             var copyId = await RecipeClient.DuplicateRecipeAsync(recipe.Id);
-            Navigation.NavigateTo($"/recipes/{copyId}?duplicated=true");
+            NotificationService.EnqueueTransientSuccess(
+                string.Empty,
+                "Receptet har duplicerats!",
+                $"/recipes/{copyId}",
+                $"/recept/{copyId}");
+            Navigation.NavigateTo($"/recipes/{copyId}");
         }
         catch
         {
             actionFeedback.ShowError("Receptet kunde inte dupliceras. Försök igen.");
         }
+    }
+
+    private void PromptDeleteRecipe()
+    {
+        showMoreMenu = false;
+        if (!Connectivity.IsEffectivelyOnline) return;
+        showDeleteConfirm = true;
     }
 
     private async Task ConfirmDeleteRecipe()
@@ -470,7 +604,14 @@ else
         try
         {
             await RecipeClient.DeleteRecipeAsync(recipe.Id);
-            Navigation.NavigateTo("/recipes?deleted=true");
+            NotificationService.EnqueueTransientSuccess(
+                "Receptet har raderats.",
+                null,
+                "/recipes",
+                "/recept",
+                "/favorites",
+                "/favoriter");
+            Navigation.NavigateTo("/recipes");
         }
         catch
         {

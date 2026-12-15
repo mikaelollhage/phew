@@ -7,6 +7,7 @@
 @inject RecipeAndHomeClient RecipeClient
 @inject ConnectivityService Connectivity
 @inject RealtimeEventService RealtimeEvents
+@inject AppNotificationService NotificationService
 @inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 
@@ -425,8 +426,6 @@
 </div>
 
 @code {
-    [Parameter, SupplyParameterFromQuery(Name = "deleted")] public bool Deleted { get; set; }
-
     private static readonly StringComparer SwedishComparer = StringComparer.Create(new CultureInfo("sv-SE"), ignoreCase: true);
 
     private sealed record SelectOption(string Value, string Label);
@@ -474,7 +473,6 @@
     private bool hasLoadedData;
     private bool isOfflineCached;
     private string? loadError;
-    private bool deletedAcknowledged;
     private bool? lastRouteFavoritesMode;
     private IDisposable? locationChangingRegistration;
     private bool _isDisposed;
@@ -534,10 +532,10 @@
     protected override void OnParametersSet()
     {
         SyncFavoritesFromRoute();
-        if (Deleted && !deletedAcknowledged)
+        var pending = NotificationService.TryConsumeTransient(Navigation.Uri);
+        if (pending != null)
         {
-            deletedAcknowledged = true;
-            recipeFeedback.ShowSuccess("Receptet har raderats.");
+            recipeFeedback.ShowSuccess(pending.Message, pending.Title);
         }
     }
 

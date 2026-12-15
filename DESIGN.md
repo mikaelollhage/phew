@@ -30,6 +30,39 @@ This document defines the design direction for PHEW!. It complements `ARCHITECTU
 - **Mobile First means Android AND iOS:** Chromium-based Android PWAs and WebKit-based iOS Home Screen web apps are equally important, first-class target platforms. Build with standard cross-browser HTML, CSS, SVG and JavaScript patterns, preserve safe-area insets and standalone PWA layout behavior, avoid hover-dependent interactions, and track physical-device verification separately for both Android and iPhone.
 - **Visual appeal must serve a purpose:** Decorative elements and indicators should earn their place by improving understanding, usability or emotional quality. Visual attractiveness alone is not sufficient justification for adding controls, indicators or decoration.
 - **Feedback intensity must match the situation:** Information is not a warning. A warning is not an error. An incomplete result is not necessarily a failure. Use semantic colors, icons and visual prominence proportionately. Avoid presenting legitimate empty or optional states as problems requiring correction.
+- **Optimize for the context of use, not for density alone:** Administrative and planning interfaces should prioritize information density and efficiency. Cooking and other practical activity-oriented interfaces (such as Recipe Details and Cooking Mode) should prioritize readability, spatial orientation, generous touch targets, and cognitive ease.
+
+### UX Regression Prevention
+
+Visual modernization must never degrade the usability of existing functionality.
+
+Before modifying an existing interface:
+
+- Inspect the current implementation and its actual rendered behavior.
+- Identify existing usability strengths that must be preserved.
+- Capture relevant baseline measurements and representative screenshots.
+
+After implementation:
+
+- Compare before-and-after screenshots using identical viewport dimensions and data.
+- Verify that existing workflows do not require unnecessary additional taps, scrolling, or navigation.
+- Verify that dialogs, menus, and interactive controls remain fully accessible.
+- Preserve or improve readability, contrast, touch-target dimensions, and visual orientation.
+- Reuse established PHEW! components and interaction patterns wherever possible.
+- Do not optimize visual density at the expense of practical usability.
+
+Any measurable usability regression must be corrected or explicitly reported and justified for product-owner approval.
+
+Passing automated functional tests alone is not sufficient evidence of successful UX modernization.
+
+Optimize for usability, not merely compactness. Different contexts have different requirements. For example, visually separated cooking instructions improve orientation when users repeatedly look away from the screen while preparing food.
+
+Verification effort must be proportional to implementation scope and risk:
+
+- Existing product-owner screenshots and observations may serve as baseline evidence.
+- Approved mockups and written design decisions guide implementation.
+- Routine visual changes do not require exhaustive baseline measurements, viewport matrices, or repeated screenshot campaigns.
+- Physical-device visual acceptance is performed by the product owner.
 
 ### PHEW! Visual Design Standard v1 — DESIGN-BASELINE-1
 
@@ -112,6 +145,18 @@ Prefer consistent, reusable patterns built on the existing Microsoft Fluent UI B
 - **Empty and loading states:** Concise, helpful and visually calm. Distinguish genuinely empty content from filtered results.
 - **Feedback:** Provide meaningful success, error and connection states without unnecessary interruption. Validation feedback should appear where the user can act on it. Expected input errors belong next to the relevant field, while unexpected operational failures require clear, visible and actionable feedback. Technical diagnostics must remain separate from user-facing messages.
 - **Touch gestures:** Gestures should enhance existing navigation, never replace accessible visible controls or interfere with normal scrolling.
+
+### Focused Working Modes
+
+Focused working modes must reuse a consistent contextual exit-action pattern. Shopping Mode and Cooking Mode use the same lightweight `Avsluta` action.
+
+### Transient Notifications
+
+Transient notifications are one-time events. Once displayed, they must not be replayed as a consequence of navigation, browser history, page reactivation, or application reload.
+
+Persistent warnings must represent an actual unresolved condition.
+
+Successful interactions that already provide clear immediate visual confirmation should not generate redundant success notifications.
 
 These are guiding principles. Detailed component specifications will be added as patterns are approved.
 
@@ -278,6 +323,14 @@ Building on `DESIGN-BASELINE-1` and the approved Recipe Picker (`MENU-UX-3.1`), 
 - **Contextual empty states & SVG asset:** Deterministic precedence across State A (empty collection: `/images/illustrations/recipe-empty.svg` at `clamp(120px, 38vw, 152px)`, `alt=""` `aria-hidden="true"`, `"Vad ska vi laga?"`, single primary `"Importera recept"`), State B (no favorites exist: `"Inga favoriter ännu"` / `"Visa alla recept"`), State C (favorites exist but excluded by search/filters: `"Inga matchande favoriter"` / `"Rensa sökning och filter"`), State D (search mismatch: `"Inga matchande recept"` / `"Rensa sökning"`), and State E (category/rating mismatch: `"Inga recept i det här urvalet"` / `"Prova att ändra dina filter."` / `"Rensa filter"`), keeping loading/error/offline states distinct and precaching `recipe-empty.svg` via `OfflineAssetManifestBuilder` + `sw.js`.
 - **Category Management (`CategoriesPage.razor`, `RECIPE-UX-1.1` / `1.2` / `1.2.1`):** Dedicated subpage (`← Recept`, `"Kategorier"`, `"1 kategori"` / `"{N} kategorier"`, `"+ Ny kategori"`). Displays existing categories first in one coherent `--rb-bg-card` list surface with `1 px` dividers, color dot, name, `"{N} recept"`, and `44 × 44 px` viewport-aware overflow menu (`Redigera`, destructive `Ta bort` with `ConfirmDialog`). Both `"Ny kategori"` and `"Redigera"` use integrated `--rb-bg-elevated` inline forms with `3 px` `--rb-accent` left stripe, persistent `"Kategorinamn"` / `"Färg"` labels, all 11 circular preset colors + a `28 × 28 px` rounded-square (`6 px` radius) rainbow-gradient custom color swatch (`44 × 44 px` touch target, `aria-label="Välj egen färg"` on `<input type="color">`, displaying the chosen custom color with selected outline and `Checkmark` when active and restoring the rainbow gradient when a preset color is selected), and `"Inga kategorier ännu"` empty state.
 
+### Recipe Detail Page — RECIPE-UX-2 (Owner-approved design direction, implemented locally)
+
+Applying **"Optimize for the context of use, not for density alone"**, `RecipeDetailPage.razor`, `RecipeRatingModal.razor`, and `app.css` replace the dark image-overlay hero and inline administrative toolbar with a calm, family-cookbook presentation:
+
+- **Header & standalone hero (`RecipeDetailPage.razor`):** Top bar pairs `← Recept` with a borderless `44 × 44 px` `…` overflow menu (`UX-POPOVER-1`, `Escape`, outside-tap, and Android Back dismissal via `RegisterLocationChangingHandler`) housing `Redigera`, `Duplicera`, and destructive `Ta bort` (`ConfirmDialog`). Below sits a standalone `16:9` (`max-height: 400 px`) rounded photograph (or Fluent `Food` placeholder) with `RecipeCard`-consistent `44 × 44 px` favorite toggle top-right, followed on the page surface by `.category-dot` categories, naturally wrapping `h1` title, compact metadata (`Clock` total time, `People` base servings, interactive `RecipeRatingBadge`), full description, and primary green `"Börja laga"` CTA (Fluent `Food` icon).
+- **Ingredients & servings:** Retains visible PHEW!-styled checkboxes (`22 × 22 px` custom checkbox inside `>= 44 px` full-row `<label>`), `--rb-accent` emphasized quantities/units, ingredient groups, and unchanged checked-item ordering (with strikethrough in place), paired with `44 × 44 px` `ServingAdjuster` controls and `"Lägg till i inköpslistan (N portioner)"` (Fluent `Cart`).
+- **Instructions, rating dialog & source footer:** Lightweight `"Instruktioner"` + step count heading above distinct `.step-item` cards (`--rb-bg-card`, `gap: 14 px`, prominent numbered circles) directly on the page surface; `RecipeRatingModal` with `44 × 44 px` close/star targets, Fluent icons, and responsive narrow-width wrapping; and a bottom contextual `"Källa: …"` link with Fluent `Link` icon.
+
 ### Home v0.5 — HOME-UX-2 and HOME-NAV-1 (Superseded for Home layout by HOME-UX-3; HOME-NAV-1 adaptive algorithm retained)
 
 The owner has approved the minimalist **Home v0.5** redesign (`HOME-UX-2`) and adaptive personal quick navigation (`HOME-NAV-1`), prioritizing them ahead of `TODO-1C`.
@@ -320,9 +373,9 @@ The proposed Minimalist UI Refresh will review the following areas. This is a de
 
 - [x] Home (`HOME-UX-3` / Home v0.7 owner-approved design implemented locally, retaining `HOME-NAV-1` adaptive quick navigation; verified with automated bUnit/.NET/JS tests and headless Chromium/Edge across mobile/desktop viewports, Light/Dark/System themes, and offline Service Worker caching; WebKit verification unavailable on Windows; physical Android PWA and physical iPhone PWA verification and final owner acceptance pending)
 - [x] Recipe overview & category management (`RECIPE-UX-1` owner-approved design implemented locally: consolidated `NavMenu` under `Recept`, `/favorites` & `/favoriter` handled directly in `RecipeListPage` with `LocationChanged` sync, compact `"Recept"` header + `"Importera recept"` + `44 × 44 px` `…` menu, search + layout-stable `"Favoriter"`, collapsed-by-default category & rating disclosure, Swedish-locale sorting with `0 recept` suppression, `16:10` two-column mobile `RecipeCard` grid without nested interactive elements, States A–E empty states with precached `/images/illustrations/recipe-empty.svg`, and redesigned `CategoriesPage` coherent list surface with inline create/edit and `44 × 44 px` color/overflow targets; verified with automated `.NET`/JS tests and cache-free headless Edge across `320`–`1280 px` and Light/Dark themes; WebKit unavailable on Windows; physical Android PWA, physical iPhone PWA, and final owner acceptance pending)
-- [ ] Recipe details (`RECIPE-UX-2`)
+- [x] Recipe details (`RECIPE-UX-2` & `RECIPE-UX-2.1` owner-approved design and refinements implemented locally: `← Alla recept` reusing Todo's `todo-back-btn` pattern (shared with `CategoriesPage`) + `44 × 44 px` `…` overflow menu, standalone `16:9` photo with `44 × 44 px` favorite toggle, surface-based categories/title/metadata/description + `"Börja laga"` CTA, lightweight borderless `RecipeRatingBadge` with trailing `ChevronRight` (`>= 44 px`), visible PHEW! ingredient checkboxes preserving item order with `--rb-accent` quantities, `--rb-checkbox-border` Dark-mode contrast (`>= 3:1`, `5.21:1`/`5.69:1`), scoped `-webkit-tap-highlight-color: transparent` / `user-select: none` on ingredient rows/labels without disabling focus-visible, and `44 × 44 px` `ServingAdjuster`, distinct `.step-item` instruction cards, compact single-row-at-390px `RecipeRatingModal` list surface with `44 × 44 px` star targets and responsive narrow-width fallback, restrained top/header vertical spacing, and bottom `"Källa: …"` link; verified with automated `.NET`/JS tests and cache-free headless Edge across `320`, `390`, `430`, `1280 px` and Light/Dark themes; WebKit unavailable on Windows; physical Android PWA, physical iPhone PWA, and final owner acceptance pending)
 - [ ] Recipe creation and editing (`RECIPE-UX-3`)
-- [ ] Cooking mode (`RECIPE-UX-4`)
+- [x] Cooking mode (`RECIPE-UX-4` owner-approved focused working mode implemented locally: global header/navigation hidden via `:has(.cooking-mode-container)` preserving safe-area insets, compact local header with `PHEW!` logo and `Avsluta` (`>= 44 px`), wrapping recipe title, live wake-lock status pill (`Skärmen hålls vaken` / `Skärmlås ej aktivt`) and `Ingredienser (N)` trigger, `Steg X av Y` + `%` with solid `--rb-accent` progress bar, single rounded step card with `22–24 px` readable text and circular step badge inside a scrollable content area, fixed side-by-side `54 px` bottom bar (`Föregående`, `Nästa steg` / `Klart!`), and full-screen Option B `Ingredienser` overlay with `ServingAdjuster`, `44 px` PHEW! ingredient checklist, `Tillbaka till steget`, `Escape`/focus management, and `RegisterLocationChangingHandler` Back dismissal preserving step, checked state, and scaled portions; verified with `1000` `.NET` tests, `85` JS tests, and cache-free headless Edge at `390 × 844` in Light and Dark themes; WebKit unavailable on Windows; physical Android PWA, physical iPhone PWA, and final owner acceptance pending)
 - [ ] Recipe import
 - [x] Favorites (consolidated into Recipe overview in `RECIPE-UX-1`)
 - [x] Weekly menu (`MENU-UX-1`, `MENU-UX-1.1` & `MENU-UX-1.2` owner-approved design and polish implemented locally: Calendar-inspired week nav, state-dependent action hierarchy with `"Föreslå meny"`, compact `Ingredienser hemma` disclosure, D2 compact day cards with `4:5` thumbnails, direct recipe image/title links with trailing `ChevronRight` flex slot, rounded pill `ServingAdjuster` with `44 × 44 px` touch targets, lightweight `[Tag] N [Chevron]` category toggle, active-accent `Slumpa` (`ArrowShuffle`) / `Byt` (`ArrowSwap`), compact neutral empty days, and Option C generation feedback; `MENU-UX-2` & `MENU-UX-2.1` Shopping Suggestion dialog (`Inköpsförslag`) implemented locally with compact header, semantic `Spikad`/`Utkast` status colors, week context, planned-meal disclosure, segmented `"Mängder"` control, borderless contextual bulk actions, quantity-control helper sentence, `#383940` Dark-mode separators, `48–49 px` coherent ingredient rows exposing `8` rows on initial open at `390 × 844`, `>= 44 px` touch targets, and fixed compact footer; `MENU-UX-3` & `MENU-UX-3.1` Recipe Picker (`Välj middag`) implemented locally with compact two-level header + target-day date, `"Sök recept…"` + layout-stable `"Favoriter"`, simplified collapsed-by-default category disclosure (`[Filter] Alla kategorier` / `[Filter] [Dot] <Kategori>`), `16:10` two-column cards with `"Planerad"` badge, naturally wrapping titles, duration + primary-contrast family rating + servings metadata, zero-result count suppression with context-aware empty states, and compact `"Ingen middag"` / `"Avbryt"` footer; verified with automated bUnit/.NET/JS tests and cache-free headless Edge across `320`–`1280 px` and Light/Dark themes; WebKit unavailable on Windows; physical Android PWA, physical iPhone PWA, and final owner acceptance pending)

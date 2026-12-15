@@ -3,182 +3,240 @@
 @implements IAsyncDisposable
 @inject RecipeAndHomeClient RecipeClient
 @inject ServingCalculator ServingCalculator
+@inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 
 <PageTitle>Matlagningsläge: @(recipe?.Title ?? "Recept") — PHEW!</PageTitle>
 
 @if (isLoading)
 {
-    <div style="display: flex; justify-content: center; padding: 80px;">
+    <div class="cooking-loading-state">
         <FluentProgressRing />
     </div>
 }
 else if (recipe == null)
 {
     <div class="empty-state">
-        <div class="empty-state-icon">🍳</div>
+        <div class="empty-state-icon" aria-hidden="true">
+            <FluentIcon Value="@(new Icons.Regular.Size24.Food())" Color="Color.Custom" CustomColor="currentColor" />
+        </div>
         <h3 class="empty-state-title">Receptet hittades inte</h3>
         <a href="/recipes" class="btn-primary-custom">Tillbaka till översikten</a>
     </div>
 }
 else
 {
-    <div class="cooking-mode-container" data-phew-cooking-active="true" style="max-width: 960px; margin: 0 auto;">
-        <!-- Top Header Bar -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-            <div>
-                <a href="@($"/recipes/{recipe.Id}")" class="btn-secondary-custom" style="margin-bottom: 8px;">
-                    ← Avsluta matlagningsläge
-                </a>
-                <h1 style="font-size: 26px; font-weight: 700; color: var(--rb-text-primary); margin-top: 6px;">
-                    👨‍🍳 @recipe.Title
-                </h1>
+    <div class="cooking-mode-container" data-phew-cooking-active="true">
+        <header class="cooking-topbar">
+            <div class="cooking-brand" aria-label="PHEW!">
+                <img src="/favicon.svg" alt="" width="28" height="28" class="brand-logo-mark" aria-hidden="true" decoding="async" />
+                <span class="cooking-brand-title">PHEW<span>!</span></span>
             </div>
 
-            <div style="display: flex; gap: 10px; align-items: center;">
-                @if (wakeLockActive)
-                {
-                    <span class="category-badge" style="background: rgba(74, 222, 128, 0.12); color: #4ade80; border-color: rgba(74, 222, 128, 0.3);">
-                        🔆 Skärmen hålls vaken
+            <a href="@($"/recipes/{recipe.Id}")"
+               id="cooking-exit-btn"
+               class="shopping-contextual-action-btn shopping-mode-exit-btn cooking-exit-btn"
+               aria-label="Avsluta matlagningsläge">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Avsluta</span>
+            </a>
+        </header>
+
+        <div class="cooking-main-scroll">
+            <div class="cooking-header-block">
+                <h1 class="cooking-recipe-title" lang="sv">@recipe.Title</h1>
+
+                <div class="cooking-status-row">
+                    <span id="cooking-wake-lock-badge"
+                          class="cooking-wake-badge @(wakeLockActive ? "is-active" : "is-inactive")"
+                          role="status"
+                          aria-live="polite">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Lightbulb())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>@(wakeLockActive ? "Skärmen hålls vaken" : "Skärmlås ej aktivt")</span>
                     </span>
-                }
-                <button type="button" class="btn-secondary-custom" @onclick="ToggleIngredientsDrawer">
-                    🥗 @(showIngredients ? "Dölj ingredienser" : $"Visa ingredienser ({recipe.Ingredients.Count})")
-                </button>
-            </div>
-        </div>
 
-        <!-- Progress Indicator -->
-        @if (steps.Count > 0)
-        {
-            var progressPercent = (int)Math.Round(((double)(currentStepIndex + 1) / steps.Count) * 100);
-            <div style="margin-bottom: 24px;">
-                <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; color: var(--rb-text-secondary); margin-bottom: 8px;">
-                    <span>Steg @(currentStepIndex + 1) av @steps.Count</span>
-                    <span style="color: var(--rb-accent-gold);">@progressPercent%</span>
-                </div>
-                <div style="width: 100%; height: 10px; background: var(--rb-bg-elevated); border-radius: 999px; overflow: hidden; border: 1px solid var(--rb-border);">
-                    <div style="width: @(progressPercent)%; height: 100%; background: linear-gradient(90deg, var(--rb-accent), var(--rb-accent-gold)); transition: width 0.25s ease;"></div>
+                    <button type="button"
+                            id="cooking-ingredients-btn"
+                            class="btn-secondary-custom cooking-ingredients-trigger"
+                            aria-haspopup="dialog"
+                            aria-expanded="@(showIngredients ? "true" : "false")"
+                            @onclick="OpenIngredientsAsync">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Ingredienser (@recipe.Ingredients.Count)</span>
+                    </button>
                 </div>
             </div>
-        }
 
-        <div class="cooking-mode-grid @(showIngredients ? "with-ingredients" : "")">
-            @if (showIngredients)
+            @if (steps.Count > 0)
             {
-                <div class="detail-card cooking-ingredients-drawer">
-                    <div class="detail-card-title">
-                        <span>Ingredienser</span>
-                        <ServingAdjuster CurrentServings="currentServings"
-                                         Unit="@recipe.ServingsUnit"
-                                         OnServingsChanged="@(s => currentServings = s)" />
+                var progressPercent = (int)Math.Round(((double)(currentStepIndex + 1) / steps.Count) * 100);
+                <div class="cooking-progress-block">
+                    <div class="cooking-progress-meta">
+                        <span id="cooking-step-counter">Steg @(currentStepIndex + 1) av @steps.Count</span>
+                        <span id="cooking-progress-percent" class="cooking-progress-percent">@progressPercent %</span>
                     </div>
-                    <ul class="ingredient-list">
-                        @{
-                            string? currentGroup = null;
-                        }
-                        @for (int i = 0; i < recipe.Ingredients.Count; i++)
-                        {
-                            var ing = recipe.Ingredients[i];
-                            var idx = i;
-                            var group = string.IsNullOrWhiteSpace(ing.GroupHeader) ? null : ing.GroupHeader.Trim();
-
-                            if (group != null && !string.Equals(group, currentGroup, StringComparison.Ordinal))
-                            {
-                                currentGroup = group;
-                                <li class="ingredient-group-header">
-                                    @currentGroup
-                                </li>
-                            }
-                            else if (group == null && currentGroup != null)
-                            {
-                                currentGroup = null;
-                                <li class="ingredient-group-break" aria-hidden="true"></li>
-                            }
-
-                            var isChecked = checkedIngredients.Contains(idx);
-                            var checkboxId = $"cooking-ing-{idx}";
-                            <li class="ingredient-item @(isChecked ? "checked" : "")">
-                                <input type="checkbox"
-                                       id="@checkboxId"
-                                       class="ingredient-checkbox"
-                                       checked="@isChecked"
-                                       @onchange="@(() => ToggleIngredient(idx))" />
-                                <label for="@checkboxId" class="ingredient-label">
-                                    <span style="font-weight: 700; color: var(--rb-accent);">
-                                        @GetScaledPrefix(ing)
-                                    </span>
-                                    <span>@ing.Name</span>
-                                    @if (!string.IsNullOrWhiteSpace(ing.Comment))
-                                    {
-                                        <span style="color: var(--rb-text-muted); font-size: 0.95em;"> (@ing.Comment)</span>
-                                    }
-                                    @if (!string.IsNullOrWhiteSpace(ing.Preparation))
-                                    {
-                                        <span style="color: var(--rb-text-muted); font-style: italic;">, @ing.Preparation</span>
-                                    }
-                                </label>
-                            </li>
-                        }
-                    </ul>
+                    <div class="cooking-progress-track"
+                         role="progressbar"
+                         aria-valuenow="@progressPercent"
+                         aria-valuemin="0"
+                         aria-valuemax="100"
+                         aria-label="@($"Steg {currentStepIndex + 1} av {steps.Count}")">
+                        <div class="cooking-progress-fill" style="width: @(progressPercent)%;"></div>
+                    </div>
                 </div>
             }
 
-            <!-- Active Step Card -->
-            <div class="detail-card cooking-active-step-card">
+            <section class="cooking-active-step-card" aria-live="polite" aria-label="Aktuellt tillagningssteg">
                 @if (steps.Count == 0)
                 {
-                    <p style="font-size: 18px; color: var(--rb-text-secondary);">Inga instruktionssteg finns i detta recept.</p>
+                    <p class="cooking-empty-steps">Inga instruktionssteg finns i detta recept.</p>
                 }
                 else
                 {
                     var activeStep = steps[currentStepIndex];
-                    <div>
-                        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px;">
-                            <div class="step-number" style="width: 44px; height: 44px; font-size: 20px;">
-                                @(currentStepIndex + 1)
-                            </div>
-                            @if (!string.IsNullOrWhiteSpace(activeStep.GroupHeader))
-                            {
-                                <span class="instruction-group-header" style="font-size: 16px; font-weight: 600; color: var(--rb-accent);">
-                                    @activeStep.GroupHeader
-                                </span>
-                            }
-                        </div>
-
-                        <p class="cooking-step-text" style="font-size: 24px; line-height: 1.6; color: var(--rb-text-primary); margin-bottom: 36px;">
-                            @activeStep.Text
-                        </p>
+                    <div class="cooking-step-badge-row">
+                        <div class="cooking-step-badge" aria-hidden="true">@(currentStepIndex + 1)</div>
+                        @if (!string.IsNullOrWhiteSpace(activeStep.GroupHeader))
+                        {
+                            <span class="cooking-step-group">@activeStep.GroupHeader</span>
+                        }
                     </div>
 
-                    <!-- Step Navigation Controls -->
-                    <div class="cooking-step-nav">
-                        <button type="button"
-                                class="btn-secondary-custom btn-lg"
-                                disabled="@(currentStepIndex == 0)"
-                                @onclick="PreviousStep">
-                            ← Föregående steg
-                        </button>
+                    <p class="cooking-step-text" lang="sv">@activeStep.Text</p>
+                }
+            </section>
+        </div>
 
-                        @if (currentStepIndex < steps.Count - 1)
+        @if (steps.Count > 0)
+        {
+            <nav class="cooking-bottom-bar" aria-label="Stegnavigering">
+                <button type="button"
+                        id="cooking-prev-btn"
+                        class="btn-secondary-custom cooking-nav-btn cooking-prev-btn"
+                        disabled="@(currentStepIndex == 0)"
+                        @onclick="PreviousStep">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Föregående</span>
+                </button>
+
+                @if (currentStepIndex < steps.Count - 1)
+                {
+                    <button type="button"
+                            id="cooking-next-btn"
+                            class="btn-primary-custom cooking-nav-btn cooking-next-btn"
+                            @onclick="NextStep">
+                        <span>Nästa steg</span>
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRight())" Color="Color.Custom" CustomColor="currentColor" />
+                    </button>
+                }
+                else
+                {
+                    <a href="@($"/recipes/{recipe.Id}")"
+                       id="cooking-done-btn"
+                       class="btn-primary-custom cooking-nav-btn cooking-done-btn">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Klart!</span>
+                    </a>
+                }
+            </nav>
+        }
+
+        @if (showIngredients)
+        {
+            <div id="cooking-ingredients-overlay"
+                 class="cooking-ingredients-overlay"
+                 role="dialog"
+                 aria-modal="true"
+                 aria-labelledby="cooking-ingredients-heading"
+                 tabindex="-1"
+                 @onkeydown="HandleOverlayKeyDown">
+                <div class="cooking-ingredients-panel">
+                    <header class="cooking-ingredients-header">
+                        <h2 id="cooking-ingredients-heading" class="cooking-ingredients-title">Ingredienser</h2>
+                        <button type="button"
+                                id="cooking-ingredients-close-btn"
+                                class="cooking-ingredients-close-btn"
+                                aria-label="Stäng ingredienser"
+                                @onclick="CloseIngredientsAsync">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                        </button>
+                    </header>
+
+                    <div class="cooking-ingredients-servings">
+                        <ServingAdjuster CurrentServings="currentServings"
+                                         Unit="@recipe.ServingsUnit"
+                                         OnServingsChanged="HandleServingsChanged" />
+                    </div>
+
+                    <div class="cooking-ingredients-scroll">
+                        @if (recipe.Ingredients.Count == 0)
                         {
-                            <button type="button"
-                                    class="btn-primary-custom btn-lg"
-                                    @onclick="NextStep">
-                                Nästa steg →
-                            </button>
+                            <p class="recipe-detail-empty-text">Inga ingredienser angivna.</p>
                         }
                         else
                         {
-                            <a href="@($"/recipes/{recipe.Id}")"
-                               class="btn-primary-custom btn-lg">
-                                🎉 Klart! Tillbaka till receptet
-                            </a>
+                            <ul class="ingredient-list recipe-detail-ingredient-list">
+                                @{
+                                    string? currentGroup = null;
+                                }
+                                @for (int i = 0; i < recipe.Ingredients.Count; i++)
+                                {
+                                    var ing = recipe.Ingredients[i];
+                                    var idx = i;
+                                    var group = string.IsNullOrWhiteSpace(ing.GroupHeader) ? null : ing.GroupHeader.Trim();
+
+                                    if (group != null && !string.Equals(group, currentGroup, StringComparison.Ordinal))
+                                    {
+                                        currentGroup = group;
+                                        <li class="ingredient-group-header">@currentGroup</li>
+                                    }
+                                    else if (group == null && currentGroup != null)
+                                    {
+                                        currentGroup = null;
+                                        <li class="ingredient-group-break" aria-hidden="true"></li>
+                                    }
+
+                                    var isChecked = checkedIngredients.Contains(idx);
+                                    var checkboxId = $"cooking-ing-{idx}";
+                                    var qtyText = GetScaledPrefix(ing);
+                                    <li class="recipe-ingredient-row @(isChecked ? "checked" : "")">
+                                        <input type="checkbox"
+                                               id="@checkboxId"
+                                               class="recipe-ingredient-checkbox"
+                                               checked="@isChecked"
+                                               @onchange="@(() => ToggleIngredient(idx))" />
+                                        <label for="@checkboxId" class="recipe-ingredient-label">
+                                            @if (!string.IsNullOrWhiteSpace(qtyText))
+                                            {
+                                                <span class="recipe-ingredient-qty">@qtyText</span>
+                                            }
+                                            <span>@ing.Name</span>
+                                            @if (!string.IsNullOrWhiteSpace(ing.Comment))
+                                            {
+                                                <span class="recipe-ingredient-comment"> (@ing.Comment)</span>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(ing.Preparation))
+                                            {
+                                                <span class="recipe-ingredient-prep">, @ing.Preparation</span>
+                                            }
+                                        </label>
+                                    </li>
+                                }
+                            </ul>
                         }
                     </div>
-                }
+
+                    <footer class="cooking-ingredients-footer">
+                        <button type="button"
+                                id="cooking-ingredients-back-btn"
+                                class="btn-primary-custom cooking-nav-btn cooking-ingredients-back-btn"
+                                @onclick="CloseIngredientsAsync">
+                            Tillbaka till steget
+                        </button>
+                    </footer>
+                </div>
             </div>
-        </div>
+        }
     </div>
 }
 
@@ -193,7 +251,14 @@ else
     private bool showIngredients;
     private bool isLoading = true;
     private bool wakeLockActive;
+    private bool _isDisposed;
+    private IDisposable? locationChangingRegistration;
     private readonly HashSet<int> checkedIngredients = new();
+
+    protected override void OnInitialized()
+    {
+        locationChangingRegistration = Navigation.RegisterLocationChangingHandler(HandleLocationChanging);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -230,6 +295,55 @@ else
         }
     }
 
+    private ValueTask HandleLocationChanging(LocationChangingContext context)
+    {
+        if (!_isDisposed && showIngredients)
+        {
+            showIngredients = false;
+            context.PreventNavigation();
+            _ = FocusIngredientsTriggerAsync();
+            _ = InvokeAsync(StateHasChanged);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private async Task OpenIngredientsAsync()
+    {
+        showIngredients = true;
+        await Task.Yield();
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.focusElement", "cooking-ingredients-close-btn", "cooking-ingredients-overlay");
+        }
+        catch { }
+    }
+
+    private async Task CloseIngredientsAsync()
+    {
+        showIngredients = false;
+        await FocusIngredientsTriggerAsync();
+    }
+
+    private async Task FocusIngredientsTriggerAsync()
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("phew.focusElement", "cooking-ingredients-btn");
+        }
+        catch { }
+    }
+
+    private async Task HandleOverlayKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && showIngredients)
+        {
+            await CloseIngredientsAsync();
+        }
+    }
+
+    private void HandleServingsChanged(int newServings) => currentServings = newServings;
+
     private string GetScaledPrefix(IngredientDto ing)
     {
         if (recipe == null) return string.Empty;
@@ -257,8 +371,6 @@ else
         if (currentStepIndex > 0) currentStepIndex--;
     }
 
-    private void ToggleIngredientsDrawer() => showIngredients = !showIngredients;
-
     private void ToggleIngredient(int index)
     {
         if (!checkedIngredients.Remove(index)) checkedIngredients.Add(index);
@@ -266,6 +378,8 @@ else
 
     public async ValueTask DisposeAsync()
     {
+        _isDisposed = true;
+        locationChangingRegistration?.Dispose();
         try { await JSRuntime.InvokeVoidAsync("phew.releaseWakeLock"); } catch { }
     }
 }

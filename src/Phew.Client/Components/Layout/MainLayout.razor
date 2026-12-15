@@ -358,10 +358,6 @@
     private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
         _bodyErrorBoundary?.Recover();
-        if (NotificationService.HasNotification)
-        {
-            NotificationService.Clear();
-        }
         if (!_isDisposed)
         {
             if (isDrawerOpen)
