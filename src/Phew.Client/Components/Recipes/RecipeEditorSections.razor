@@ -1,0 +1,114 @@
+@namespace Phew.Client.Components.Recipes
+
+<div class="form-section">
+    <h2 class="form-section-title">Grunduppgifter</h2>
+    <RecipeBasicInfoFields Recipe="Recipe"
+                           IdPrefix="@(ImportReview ? "import" : "edit")"
+                           ShowValidationErrors="ShowValidationErrors"
+                           OnValidationStateChanged="OnValidationStateChanged" />
+</div>
+
+<div class="form-section">
+    <h2 class="form-section-title">Receptbild</h2>
+    @if (!string.IsNullOrEmpty(ImageNotice))
+    {
+        <p class="import-notice" role="status">@ImageNotice</p>
+    }
+    <div class="recipe-image-editor">
+        @if (!string.IsNullOrWhiteSpace(Recipe.ImagePath) && !ImageLoadFailed)
+        {
+            <div class="recipe-image-preview">
+                <img src="@($"/{Recipe.ImagePath}")" alt="Förhandsvisning av receptbild" class="recipe-image-preview-img" @onerror="OnImageError" />
+            </div>
+
+            <div class="recipe-image-actions">
+                <label class="btn-secondary-custom recipe-image-replace-label" for="@UploadId">
+                    <InputFile id="@UploadId"
+                               class="image-upload-input"
+                               OnChange="OnImageSelected" disabled="@ImageBusy"
+                               accept=".jpg,.jpeg,.png,.webp"
+                               aria-label="Byt receptbild" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUpload())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                    <span>Byt bild</span>
+                </label>
+                <button type="button"
+                        class="btn-danger-custom recipe-image-remove-btn"
+                        @onclick="RemoveImage" disabled="@ImageBusy"
+                        aria-label="Ta bort bild">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                    <span>Ta bort bild</span>
+                </button>
+            </div>
+        }
+        else
+        {
+            <label class="image-upload-dropzone recipe-image-empty-dropzone" for="@UploadId">
+                <InputFile id="@UploadId"
+                           class="image-upload-input"
+                           OnChange="OnImageSelected" disabled="@ImageBusy"
+                           accept=".jpg,.jpeg,.png,.webp"
+                           aria-label="Välj receptbild att ladda upp" />
+                <FluentIcon Value="@(new Icons.Regular.Size24.ArrowUpload())" Color="Color.Neutral" aria-hidden="true" />
+                <span class="recipe-image-empty-title">Lägg till bild</span>
+                <span class="recipe-image-empty-hint">JPG, PNG eller WebP (max 10 MB)</span>
+            </label>
+        }
+
+        @if (Uploading || Downloading)
+        {
+            <div class="recipe-image-uploading" role="status" aria-live="polite">
+                <FluentProgressRing Style="width: 20px; height: 20px;" />
+                <span>@(Downloading ? "Hämtar och optimerar receptbild..." : "Bearbetar och optimerar bild...")</span>
+            </div>
+        }
+
+        <ContextualFeedback State="ImageFeedback" Floating="@(!ImportReview && ImageFeedback.IsSuccess)" CssClass="image-upload-feedback" />
+    </div>
+</div>
+
+<RecipeCategorySelector Categories="Categories"
+                        SelectedCategoryIds="SelectedCategoryIds"
+                        Title="@(ImportReview ? "Välj kategorier" : "Kategorier")"
+                        HeadingLevel="2" />
+
+<RecipeIngredientEditor Ingredients="Recipe.Ingredients"
+                        Title="Ingredienser"
+                        TitleFormatter="@(ImportReview ? count => $"Tolkade ingredienser ({count})" : null)"
+                        HeadingLevel="2"
+                        HelpText='Lägg till sektioner (t.ex. "Pajdeg") och dra med ⠿ för att ordna.'
+                        AddButtonText="Lägg till ingrediens"
+                        ShowAddIcon="true" />
+
+<RecipeInstructionEditor Instructions="Recipe.Instructions"
+                         Title="Instruktioner"
+                         TitleFormatter="@(ImportReview ? count => $"Tolkade instruktionssteg ({count})" : null)"
+                         HeadingLevel="2"
+                         AddButtonText="Lägg till steg"
+                         ShowAddIcon="true" />
+
+<div class="form-section">
+    <h2 class="form-section-title">@(ImportReview ? "Egna anteckningar" : "Anteckningar & Tips")</h2>
+    <FluentTextArea @bind-Value="Recipe.Notes" Label="Egna tips, serveringsförslag eller vinmatchningar"
+                    Placeholder="Skriv dina personliga råd här..." Style="width: 100%;" Rows="3" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Recipe Recipe { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<CategorySummaryDto> Categories { get; set; } = [];
+    [Parameter, EditorRequired] public ISet<int> SelectedCategoryIds { get; set; } = default!;
+    [Parameter] public bool ImportReview { get; set; }
+    [Parameter] public bool ShowValidationErrors { get; set; }
+    [Parameter] public EventCallback OnValidationStateChanged { get; set; }
+    [Parameter] public bool Uploading { get; set; }
+    [Parameter] public bool Downloading { get; set; }
+    [Parameter] public bool Saving { get; set; }
+    [Parameter] public string? ImageNotice { get; set; }
+    [Parameter] public bool ImageLoadFailed { get; set; }
+    [Parameter, EditorRequired] public FeedbackState ImageFeedback { get; set; } = default!;
+    [Parameter] public EventCallback OnImageError { get; set; }
+    [Parameter] public EventCallback<InputFileChangeEventArgs> OnImageSelected { get; set; }
+    [Parameter] public EventCallback RemoveImage { get; set; }
+
+    private string UploadId => ImportReview ? "import-image-upload" : "recipe-image-upload";
+    private bool ImageBusy => Uploading || Downloading || Saving;
+}

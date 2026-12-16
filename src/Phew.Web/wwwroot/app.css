@@ -579,13 +579,11 @@ a:hover {
 .shopping-recipe-feedback:not(.rb-feedback-floating),
 .category-form-feedback:not(.rb-feedback-floating),
 .import-discard-feedback:not(.rb-feedback-floating),
-.recipe-save-feedback-bottom:not(.rb-feedback-floating),
-.import-save-feedback-bottom:not(.rb-feedback-floating) {
+.recipe-save-feedback-bottom:not(.rb-feedback-floating) {
   margin-top: 16px;
   margin-bottom: 0;
 }
 
-.import-error-feedback,
 .weekly-pantry-feedback {
   margin-top: 0;
   margin-bottom: 0;
@@ -1085,6 +1083,17 @@ button.category-badge {
   background-color: var(--rb-bg-elevated);
   border-color: var(--rb-border);
   color: var(--rb-text-primary);
+}
+
+/* Extend the hit area into half the 8px gap without resizing the chips. */
+.recipe-category-selector button.category-badge {
+  position: relative;
+}
+
+.recipe-category-selector button.category-badge::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 
 .recipe-category-selector .category-badge:hover {
@@ -3345,121 +3354,189 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   }
 }
 
-/* Recipe import: error box and JSON-LD fallback section */
-.import-error-box {
-  margin-top: 16px;
+/* Recipe import */
+.recipe-import {
+  max-width: 860px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.recipe-import .page-title {
+  margin-block: 4px 8px;
+  scroll-margin-top: 120px;
+}
+
+.recipe-import .page-subtitle,
+.recipe-import #resume-draft,
+.recipe-import .import-url {
+  margin-bottom: 18px;
+}
+
+.import-url,
+.import-options > .import-notice,
+.jsonld-panel,
+.recipe-text-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   padding: 16px;
-  border-radius: var(--rb-radius-md);
-  background-color: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.4);
 }
 
-.import-error-title {
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--rb-danger);
-  margin-bottom: 6px;
+.import-url fluent-text-field::part(root) {
+  min-height: 44px;
 }
 
-.import-error-desc {
-  font-size: 14px;
-  color: var(--rb-text-primary);
-  margin-bottom: 8px;
-  line-height: 1.5;
+.import-url .form-section-title {
+  margin-bottom: 0;
 }
 
-.import-error-hint {
-  font-size: 14px;
-  color: var(--rb-text-secondary);
-  margin-bottom: 14px;
-  line-height: 1.5;
+.recipe-import .recipe-image-editor label:focus-within {
+  outline: 2px solid var(--rb-accent);
+  outline-offset: 3px;
 }
 
-.import-alternative-actions {
-  display: flex;
-  flex-direction: column;
+.recipe-import :is(.btn-primary-custom, .btn-secondary-custom) {
+  min-height: 44px;
+  justify-content: center;
+}
+
+.recipe-import .btn-primary-custom[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+  --accent-fill-rest: currentColor;
+  --accent-foreground-rest: currentColor;
+}
+
+.import-options {
+  background: var(--rb-bg-card);
+  border: 1px solid var(--rb-border);
+  border-radius: var(--rb-radius-lg);
+}
+
+.import-toggle {
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
   gap: 12px;
-}
-
-.import-action-primary {
-  display: flex;
-  align-items: center;
-}
-
-.import-action-secondary-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.import-alt-label {
-  font-size: 13px;
-  color: var(--rb-text-muted);
-}
-
-.import-alt-buttons {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.import-fallback-hint {
-  font-size: 13px;
-  color: var(--rb-text-secondary);
-  margin-bottom: 12px;
-}
-
-.jsonld-import,
-.recipe-text-import {
-  margin-top: 20px;
-  border-top: 1px solid var(--rb-border-subtle);
-  padding-top: 14px;
-}
-
-.jsonld-toggle,
-.recipe-text-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: none;
+  background: transparent;
   border: none;
-  padding: 6px 4px;
   color: var(--rb-text-primary);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
-  border-radius: var(--rb-radius-sm);
 }
 
-.jsonld-toggle:hover,
-.recipe-text-toggle:hover {
+.import-toggle:not(:first-child) {
+  border-top: 1px solid var(--rb-border-subtle);
+}
+
+.import-toggle[aria-expanded="true"],
+.import-toggle:hover {
   color: var(--rb-accent);
 }
 
-.jsonld-toggle:focus-visible,
-.recipe-text-toggle:focus-visible {
+.import-toggle[aria-expanded="true"] > :last-child,
+.jsonld-help[open] > summary > :last-child {
+  transform: rotate(180deg);
+}
+
+.import-toggle:focus-visible {
   outline: 2px solid var(--rb-accent);
-  outline-offset: 2px;
+  outline-offset: -3px;
+  border-radius: var(--rb-radius-md);
 }
 
-.jsonld-toggle-icon,
-.recipe-text-toggle-icon {
-  width: 14px;
-  display: inline-block;
+.import-status,
+.import-reminder,
+.import-notice h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.import-status {
   color: var(--rb-accent);
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.import-notice,
+.import-reminder {
+  border-radius: var(--rb-radius-lg);
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.import-reminder {
+  color: var(--rb-text-secondary);
+  background: var(--rb-bg-surface);
+  border: 1px solid var(--rb-border-subtle);
+}
+
+.import-notice {
+  color: var(--rb-accent-gold);
+  background: var(--rb-accent-gold-subtle);
+  border: 1px solid var(--rb-accent-gold);
+}
+
+.import-options > .import-notice {
+  border-radius: var(--rb-radius-lg) var(--rb-radius-lg) 0 0;
+  margin: -1px;
+}
+
+.import-notice h2 {
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.import-notice p {
+  color: var(--rb-text-primary);
+}
+
+.recipe-import #import-feedback {
+  scroll-margin-top: 120px;
+}
+
+.recipe-import .recipe-edit-sections :focus-within {
+  scroll-margin-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 768px) {
+  .recipe-import .recipe-edit-bottom-actions {
+    bottom: var(--import-keyboard, 0px);
+  }
+
+  .recipe-import .recipe-edit-bottom-actions button {
+    padding-inline: 8px;
+  }
+
+  .recipe-import .recipe-edit-sections {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px) + var(--import-keyboard, 0px));
+  }
+}
+
+@media (min-width: 769px) {
+  .recipe-import .recipe-edit-bottom-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 80;
+    padding: 12px;
+    background: var(--rb-bg-card);
+    border-radius: var(--rb-radius-lg);
+    border: 1px solid var(--rb-border);
+  }
 }
 
 .jsonld-panel,
 .recipe-text-panel {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: var(--rb-radius-md);
-  background-color: var(--rb-bg-surface);
-  border: 1px solid var(--rb-border-subtle);
+  padding-top: 4px;
 }
 
 .jsonld-intro,
@@ -3467,12 +3544,6 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   font-size: 14px;
   color: var(--rb-text-secondary);
   line-height: 1.5;
-}
-
-.jsonld-actions,
-.recipe-text-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .jsonld-error,
@@ -3490,7 +3561,17 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   padding-top: 10px;
 }
 
+.jsonld-help summary::-webkit-details-marker {
+  display: none;
+}
+
 .jsonld-help summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  min-height: 44px;
   cursor: pointer;
   font-size: 14px;
   font-weight: 600;
@@ -3543,7 +3624,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
 
 .jsonld-help-code {
   margin-top: 0;
-  padding: 12px 12px 42px 12px;
+  padding: 12px 12px 60px;
   background-color: var(--rb-bg-base);
   border: 1px solid var(--rb-border);
   border-radius: var(--rb-radius-sm);
@@ -3552,6 +3633,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
 }
 
 .jsonld-copy-btn {
+  min-height: 44px;
   position: absolute;
   bottom: 8px;
   right: 8px;
@@ -10452,7 +10534,6 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 [data-theme="light"] .field-validation-error,
 [data-theme="light"] .calendar-form-error,
 [data-theme="light"] .rating-modal-error,
-[data-theme="light"] .import-error-box,
 [data-theme="light"] .jsonld-error,
 [data-theme="light"] .recipe-text-error {
   background-color: #fee2e2;

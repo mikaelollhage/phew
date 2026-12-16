@@ -1,113 +1,94 @@
 @page "/import"
 @page "/importera"
 @page "/importera/forhandsgranska"
-@implements IDisposable
+@implements IAsyncDisposable
 @inject AdminClient AdminClient
 @inject ConnectivityService Connectivity
 @inject AppNotificationService NotificationService
 @inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 
-<PageTitle>Importera recept — PHEW!</PageTitle>
+<PageTitle>@PageHeading — PHEW!</PageTitle>
 
-<div class="page-header">
-    <div>
-        <h1 class="page-title">🔗 Importera recept från webbplats</h1>
-        <p class="page-subtitle">
-            Klistra in en länk från exempelvis ICA, Arla, Köket.se eller Tasteline. Du granskar och godkänner alltid receptet innan det sparas.
-        </p>
-    </div>
-</div>
+<div class="recipe-import" data-phew-unsaved="@(draft != null ? "true" : null)"
+     data-phew-pending="@(Busy ? "true" : null)">
+    @if (reviewing)
+    {
+        <button type="button" class="shopping-contextual-action-btn todo-back-btn" disabled="@Busy" @onclick="() => SetReview(false)">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Tillbaka till import</span>
+        </button>
+    }
+    else
+    {
+        <a href="/recipes" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Alla recept</span>
+        </a>
+    }
+    <h1 class="page-title" id="import-heading" tabindex="-1">@PageHeading</h1>
+    <ContextualFeedback State="discardFeedback" Floating="true" CssClass="import-discard-feedback" />
 
-<ContextualFeedback State="discardFeedback" Floating="true" CssClass="import-discard-feedback" />
-
-@if (!Connectivity.IsEffectivelyOnline)
-{
-    <div class="detail-card" role="status">
-        <p style="margin: 0; color: var(--rb-text-secondary);">Receptimport kräver serveranslutning.</p>
-    </div>
-}
-else
-{
-    <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
-        <h2 class="form-section-title">1. Ange receptets webbadress (URL)</h2>
-        <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
-            <div style="flex: 1; min-width: 280px;">
-                <FluentTextField @bind-Value="importUrl" Immediate="true" Id="import-url-input" Label="Webbadress till receptet"
-                                 Placeholder="https://www.ica.se/recept/..." Style="width: 100%;" />
-            </div>
-            <button type="button" id="fetch-recipe-btn" class="btn-primary-custom" style="height: 38px;"
-                    @onclick="FetchRecipeFromUrl" disabled="@(isImporting || string.IsNullOrWhiteSpace(importUrl))">
-                @if (isImporting)
+    @if (!Connectivity.IsEffectivelyOnline)
+    {
+        <div class="detail-card" role="status">Receptimport kräver serveranslutning.</div>
+    }
+    else if (!reviewing)
+    {
+        <p class="page-subtitle">Importera ett recept från webben. Du granskar alltid receptet innan det sparas.</p>
+        @if (draft != null)
+        {
+            <button type="button" id="resume-draft" class="btn-secondary-custom" disabled="@Busy" @onclick="() => SetReview(true)">
+                Fortsätt granska utkastet @draft.Title
+            </button>
+        }
+        <div class="form-section import-url">
+            <h2 class="form-section-title">Från webblänk</h2>
+            <FluentTextField @bind-Value="importUrl" Immediate="true" Id="import-url-input" Label="Receptets webbadress"
+                             Placeholder="https://www.koket.se/..." Style="width: 100%;" />
+            <button type="button" id="fetch-recipe-btn" class="btn-primary-custom"
+                    aria-busy="@(activeImport == FetchRecipeFromUrl ? "true" : "false")"
+                    @onclick="() => RequestImport(FetchRecipeFromUrl)" disabled="@(Busy || string.IsNullOrWhiteSpace(importUrl))">
+                @if (activeImport == FetchRecipeFromUrl)
                 {
-                    <span>Hämtar och tolkar...</span>
+                    @LoadingContent
                 }
                 else
                 {
-                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Color="Color.Fill" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
                     <span>Hämta recept</span>
                 }
             </button>
         </div>
-
-        @if (isImporting)
+        <span class="visually-hidden" role="status">@LoadingMessage</span>
+        @if (!FetchFailed)
         {
-            <div style="display: flex; align-items: center; gap: 12px; margin-top: 16px;">
-                <FluentProgressRing Style="width: 24px; height: 24px;" />
-                <span style="font-size: 14px; color: var(--rb-text-secondary);">
-                    Läser in och extraherar receptdata säkert...
-                </span>
-            </div>
+            <h2 class="form-section-title">Andra importsätt</h2>
         }
-
-        @if (!string.IsNullOrWhiteSpace(errorMessage))
-        {
-            <div class="import-error-box" role="alert">
-                <div class="import-error-title">Det gick inte att hämta receptet automatiskt</div>
-                <p class="import-error-desc">@GetPrimaryErrorDescription()</p>
-                <p class="import-error-hint">Du kan fortfarande importera det genom att kopiera recepttexten från webbsidan och klistra in den här.</p>
-                <div class="import-alternative-actions">
-                    <div class="import-action-primary">
-                        <button type="button" id="btn-open-textimport" class="btn-primary-custom" @onclick="OpenAndFocusRecipeText">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Fill" />
-                            <span>Klistra in recept</span>
+        <div class="import-options">
+            @if (FetchFailed)
+            {
+                <div class="import-notice" role="status">
+                    <h2><FluentIcon Value="@(new Icons.Regular.Size20.Warning())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> @(urlFailureReason == RecipeImportFailureReason.AccessBlocked ? "Automatisk hämtning blockerad" : "Kunde inte hämta receptet")</h2>
+                    <p>@GetPrimaryErrorDescription() Du kan fortfarande importera receptet genom att kopiera recepttexten.</p>
+                    @if (urlFailureReason.IsTransient())
+                    {
+                        <button type="button" id="retry-fetch-btn" class="btn-secondary-custom" @onclick="() => RequestImport(FetchRecipeFromUrl)"
+                                disabled="@(Busy || string.IsNullOrWhiteSpace(importUrl))">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> Försök igen
                         </button>
-                    </div>
-                    <div class="import-action-secondary-group">
-                        <span class="import-alt-label">Alternativt:</span>
-                        <div class="import-alt-buttons">
-                            @if (urlFailureReason.IsTransient())
-                            {
-                                <button type="button" id="retry-fetch-btn" class="btn-secondary-custom" @onclick="FetchRecipeFromUrl"
-                                        disabled="@(isImporting || string.IsNullOrWhiteSpace(importUrl))">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" />
-                                    <span>Försök igen</span>
-                                </button>
-                            }
-                            @if (urlFailureReason.SuggestsStructuredDataFallback())
-                            {
-                                <button type="button" id="btn-open-jsonld" class="btn-secondary-custom" @onclick="OpenAndFocusJsonLd">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" />
-                                    <span>Importera receptdata (JSON-LD)</span>
-                                </button>
-                            }
-                            <button type="button" id="btn-manual-input" class="btn-secondary-custom" @onclick="StartManualFromFailedUrl">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" />
-                                <span>Fyll i receptet manuellt</span>
-                            </button>
-                        </div>
-                    </div>
+                    }
+                    <button type="button" id="btn-open-textimport" class="btn-primary-custom"
+                            aria-expanded="@Expanded(isRecipeTextSectionOpen)" aria-controls="recipe-text-panel" @onclick="ToggleRecipeTextSection">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.ClipboardPaste())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> Klistra in recept
+                    </button>
                 </div>
-            </div>
-        }
-
-        <div class="recipe-text-import">
-            <button type="button" id="recipe-text-toggle" class="recipe-text-toggle"
-                    aria-expanded="@(isRecipeTextSectionOpen ? "true" : "false")" aria-controls="recipe-text-panel"
-                    @onclick="ToggleRecipeTextSection">
-                <span class="recipe-text-toggle-icon" aria-hidden="true">@(isRecipeTextSectionOpen ? "▾" : "▸")</span>
-                <span>Klistra in recept</span>
-            </button>
+            }
+            else
+            {
+                <button type="button" id="recipe-text-toggle" class="import-toggle"
+                        aria-expanded="@Expanded(isRecipeTextSectionOpen)" aria-controls="recipe-text-panel" @onclick="ToggleRecipeTextSection">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.ClipboardPaste())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Klistra in recept</span> <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                </button>
+            }
 
             @if (isRecipeTextSectionOpen)
             {
@@ -125,12 +106,18 @@ else
                                     Label="Recepttext" Placeholder="Klistra in receptet här..."
                                     Rows="8" Maxlength="@RecipeImportLimits.MaxRecipeTextLength" Style="width: 100%;" />
 
-                    <div class="recipe-text-actions" style="display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap;">
-                        <button type="button" id="parse-recipe-text-btn" class="btn-primary-custom"
-                                @onclick="ParseRecipeText" disabled="@(isImporting || string.IsNullOrWhiteSpace(recipeTextInput))">
-                            Tolka recept
-                        </button>
-                    </div>
+                    <button type="button" id="parse-recipe-text-btn" class="btn-primary-custom"
+                            aria-busy="@(activeImport == ParseRecipeText ? "true" : "false")"
+                            @onclick="() => RequestImport(ParseRecipeText)" disabled="@(Busy || string.IsNullOrWhiteSpace(recipeTextInput))">
+                        @if (activeImport == ParseRecipeText)
+                        {
+                            @LoadingContent
+                        }
+                        else
+                        {
+                            <span>Tolka recept</span>
+                        }
+                    </button>
 
                     @if (!string.IsNullOrWhiteSpace(recipeTextErrorMessage))
                     {
@@ -138,16 +125,10 @@ else
                     }
                 </div>
             }
-        </div>
-
-        <div class="jsonld-import">
-            <button type="button" id="jsonld-toggle" class="jsonld-toggle"
-                    aria-expanded="@(isJsonLdSectionOpen ? "true" : "false")" aria-controls="jsonld-panel"
-                    @onclick="ToggleJsonLdSection">
-                <span class="jsonld-toggle-icon" aria-hidden="true">@(isJsonLdSectionOpen ? "▾" : "▸")</span>
-                <span>Importera från receptdata (JSON-LD)</span>
+            <button type="button" id="jsonld-toggle" class="import-toggle"
+                    aria-expanded="@Expanded(isJsonLdSectionOpen)" aria-controls="jsonld-panel" @onclick="ToggleJsonLdSection">
+                <FluentIcon Value="@(new Icons.Regular.Size20.CodeText())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Importera receptdata (JSON-LD)</span> <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
             </button>
-
             @if (isJsonLdSectionOpen)
             {
                 <div id="jsonld-panel" class="jsonld-panel">
@@ -160,12 +141,18 @@ else
                                     Label="Receptdata (JSON-LD)" Placeholder="Klistra in JSON-LD här..."
                                     Rows="8" Maxlength="@RecipeImportLimits.MaxJsonLdLength" Style="width: 100%;" />
 
-                    <div class="jsonld-actions">
-                        <button type="button" id="parse-jsonld-btn" class="btn-primary-custom"
-                                @onclick="ParseJsonLd" disabled="@(isImporting || string.IsNullOrWhiteSpace(jsonLdInput))">
-                            Tolka receptdata
-                        </button>
-                    </div>
+                    <button type="button" id="parse-jsonld-btn" class="btn-primary-custom"
+                            aria-busy="@(activeImport == ParseJsonLd ? "true" : "false")"
+                            @onclick="() => RequestImport(ParseJsonLd)" disabled="@(Busy || string.IsNullOrWhiteSpace(jsonLdInput))">
+                        @if (activeImport == ParseJsonLd)
+                        {
+                            @LoadingContent
+                        }
+                        else
+                        {
+                            <span>Tolka receptdata</span>
+                        }
+                    </button>
 
                     @if (!string.IsNullOrWhiteSpace(jsonLdErrorMessage))
                     {
@@ -173,7 +160,10 @@ else
                     }
 
                     <details class="jsonld-help">
-                        <summary>Hur hittar jag receptdata?</summary>
+                        <summary>
+                            <span>Hur hittar jag receptdata på en dator?</span>
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                        </summary>
                         <div class="jsonld-help-body">
                             <p>
                                 Många receptwebbplatser publicerar receptet i ett strukturerat format (JSON-LD) som är dolt i sidans kod.
@@ -185,7 +175,7 @@ else
                                 <li>Tryck <kbd>F12</kbd> och välj fliken <strong>Console</strong>.</li>
                                 <li>
                                     Klistra in och kör följande kod (tryck <kbd>Enter</kbd>). Om webbläsaren varnar för inklistring kan du
-                                    behöver skriva <code>allow pasting</code> först.
+                                    behöva skriva <code>allow pasting</code> först.
                                     <div class="jsonld-help-code-container">
                                         <pre class="jsonld-help-code" id="jsonld-help-code"><code>@JsonLdConsoleSnippet</code></pre>
                                         <button type="button" id="copy-jsonld-snippet-btn" class="jsonld-copy-btn @(isSnippetCopied ? "copied" : "")"
@@ -222,171 +212,51 @@ else
                     </details>
                 </div>
             }
+            @if (FetchFailed)
+            {
+                <button type="button" id="btn-manual-input" class="import-toggle" disabled="@Busy" @onclick="() => RequestImport(StartManualFromFailedUrl)">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Fyll i receptet manuellt</span> <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
+                </button>
+            }
         </div>
-    </div>
+    }
 
-    @if (draft != null)
+    @if (draft != null && Connectivity.IsEffectivelyOnline)
     {
-        <div data-phew-unsaved="true"
-             data-phew-pending="@(isSaving ? "true" : null)"
-             style="margin-bottom: 24px; padding: 18px 24px; border-radius: var(--rb-radius-lg); background-color: var(--rb-accent-gold-subtle); border: 1px solid var(--rb-accent-gold); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
-            <div>
-                <div style="font-weight: 700; font-size: 16px; color: var(--rb-accent-gold);">
-                    👁️ Förhandsgranskning — Väntar på ditt godkännande
+        <div hidden="@(!reviewing)" @key="draft">
+            <p class="import-status">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CheckmarkCircle())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> @sourceLabel
+            </p>
+            <div class="import-reminder" role="status">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Info())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>Receptet är inte sparat ännu. Kontrollera uppgifterna innan du sparar.</span>
+            </div>
+            <ContextualFeedback State="qualityWarningFeedback" CssClass="import-quality-warning" />
+            <div id="import-feedback" tabindex="-1">
+                <ContextualFeedback State="saveFeedback" CssClass="import-save-feedback" />
+            </div>
+            <div class="recipe-edit-sections">
+                <RecipeEditorSections Recipe="draft" ImportReview="true" Categories="availableCategories" SelectedCategoryIds="selectedCategoryIds"
+                                      ShowValidationErrors="showValidationErrors" OnValidationStateChanged="HandleValidationStateChanged"
+                                      Uploading="isUploadingImage" Downloading="isDownloadingImage" Saving="@(isSaving || isDiscarding)"
+                                      ImageNotice="@imageFetchNotice" ImageLoadFailed="imageLoadFailed" OnImageError="HandleImageError"
+                                      ImageFeedback="imageUploadFeedback" OnImageSelected="HandleImageFileSelected" RemoveImage="RemoveImage" />
+                <div class="recipe-edit-bottom-actions">
+                    <button type="button" class="btn-secondary-custom recipe-edit-cancel-btn" @onclick="() => confirmDiscard = true" disabled="@Busy">
+                        Förkasta
+                    </button>
+                    <button type="button" class="btn-primary-custom recipe-edit-save-btn" @onclick="ApproveAndSaveRecipe" disabled="@Busy">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" /> <span>@(isSaving ? "Sparar..." : "Spara recept")</span>
+                    </button>
                 </div>
-                <div style="font-size: 14px; color: var(--rb-text-primary);">
-                    Receptet har <strong>inte</strong> sparats ännu. Kontrollera tolkningen nedan, välj kategorier och klicka på <em>Godkänn &amp; Spara recept</em>.
-                </div>
-            </div>
-            <div style="display: flex; gap: 12px;">
-                <button type="button" class="btn-danger-custom" @onclick="DiscardDraft" disabled="@isSaving">
-                    Förkasta utkast
-                </button>
-                <button type="button" class="btn-primary-custom" @onclick="() => ApproveAndSaveRecipe(FeedbackPlacement.Top)" disabled="@isSaving">
-                    @(isSaving ? "Sparar..." : "✓ Godkänn & Spara recept")
-                </button>
-            </div>
-        </div>
-
-        <ContextualFeedback State="qualityWarningFeedback" CssClass="import-quality-warning" />
-
-        @if (saveFeedback.Placement == FeedbackPlacement.Top)
-        {
-            <ContextualFeedback State="saveFeedback" CssClass="import-save-feedback import-save-feedback-top" />
-        }
-
-        <div class="recipe-detail-hero" style="height: 280px; margin-bottom: 24px;">
-            @if (!string.IsNullOrWhiteSpace(draft.ImagePath) && !imageLoadFailed)
-            {
-                <img src="@($"/{draft.ImagePath}")" alt="@draft.Title" class="recipe-detail-hero-img" @onerror="HandleImageError" />
-            }
-            else
-            {
-                <div class="recipe-card-placeholder">🍲</div>
-            }
-            <div class="recipe-detail-hero-overlay">
-                <div>
-                    <span style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--rb-accent-gold); font-weight: 700;">
-                        Förhandsvisning från @(draft.SourceHost ?? "webbplats")
-                    </span>
-                    <h2 style="font-size: 28px; font-weight: 700; color: #fff; margin-top: 4px;">@draft.Title</h2>
-                    @if (!string.IsNullOrWhiteSpace(draft.Description))
-                    {
-                        <p style="color: var(--rb-text-secondary); max-width: 700px; font-size: 14px;">@draft.Description</p>
-                    }
-                </div>
-            </div>
-        </div>
-
-        <div style="display: flex; flex-direction: column; gap: 24px;">
-            <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
-                <h3 class="form-section-title">Grunduppgifter</h3>
-                <RecipeBasicInfoFields Recipe="draft"
-                                       IdPrefix="import"
-                                       ShowValidationErrors="showValidationErrors"
-                                       OnValidationStateChanged="HandleValidationStateChanged" />
-            </div>
-
-            <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
-                <h3 class="form-section-title">Receptbild</h3>
-
-                @if (!string.IsNullOrWhiteSpace(imageFetchNotice))
-                {
-                    <div class="import-image-notice" style="margin-bottom: 16px; padding: 12px 16px; border-radius: var(--rb-radius-md); background-color: rgba(230, 160, 40, 0.12); border-left: 4px solid var(--rb-accent-gold); display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--rb-text-primary);" role="status">
-                        <span style="font-size: 18px;" aria-hidden="true">ℹ️</span>
-                        <span>@imageFetchNotice</span>
-                    </div>
-                }
-
-                <div class="image-upload-grid">
-                    <div>
-                        <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 12px;">
-                            Ladda upp en matbild i JPG-, PNG- eller WebP-format (max 10 MB). Bilden konverteras och sparas lokalt.
-                        </p>
-                        <label class="image-upload-dropzone" for="import-image-upload">
-                            <InputFile id="import-image-upload"
-                                       class="image-upload-input"
-                                       OnChange="HandleImageFileSelected"
-                                       accept=".jpg,.jpeg,.png,.webp"
-                                       aria-label="Välj receptbild att ladda upp" />
-                            <FluentIcon Value="@(new Icons.Regular.Size32.ArrowUpload())" Color="Color.Neutral" aria-hidden="true" />
-                            <div style="margin-top: 8px; font-weight: 600; font-size: 14px;">
-                                Klicka för att välja bild från datorn
-                            </div>
-                            <div style="font-size: 12px; color: var(--rb-text-muted);">
-                                JPG, PNG eller WebP upp till 10 MB
-                            </div>
-                        </label>
-
-                        @if (isUploadingImage || isDownloadingImage)
-                        {
-                            <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
-                                <FluentProgressRing Style="width: 20px; height: 20px;" />
-                                <span style="font-size: 13px;">@(isDownloadingImage ? "Hämtar och optimerar receptbild..." : "Bearbetar och optimerar bild...")</span>
-                            </div>
-                        }
-
-                        <ContextualFeedback State="imageUploadFeedback" Floating="@imageUploadFeedback.IsSuccess" CssClass="image-upload-feedback" />
-                    </div>
-
-                    <div>
-                        @if (!string.IsNullOrWhiteSpace(draft.ImagePath) && !imageLoadFailed)
-                        {
-                            <div class="image-preview-box">
-                                <img src="@($"/{draft.ImagePath}")" alt="Förhandsvisning" class="image-preview-img" @onerror="HandleImageError" />
-                                <button type="button" class="btn-danger-custom" style="margin-top: 8px; width: 100%; text-align: center;" @onclick="RemoveImage">
-                                    Ta bort bild
-                                </button>
-                            </div>
-                        }
-                        else
-                        {
-                            <div style="width: 100%; height: 160px; border-radius: var(--rb-radius-md); background-color: var(--rb-bg-surface); border: 1px solid var(--rb-border); display: flex; align-items: center; justify-content: center; font-size: 36px;">
-                                📷
-                            </div>
-                        }
-                    </div>
-                </div>
-            </div>
-
-            <RecipeCategorySelector Categories="availableCategories"
-                                    SelectedCategoryIds="selectedCategoryIds"
-                                    Title="Välj kategorier"
-                                    HeadingLevel="3" />
-
-            <RecipeIngredientEditor Ingredients="draft.Ingredients"
-                                    TitleFormatter="@(count => $"Tolkade ingredienser ({count})")"
-                                    HeadingLevel="3"
-                                    AddButtonText="+ Lägg till rad"
-                                    ShowAddIcon="false" />
-
-            <RecipeInstructionEditor Instructions="draft.Instructions"
-                                     TitleFormatter="@(count => $"Tolkade instruktionssteg ({count})")"
-                                     HeadingLevel="3"
-                                     AddButtonText="+ Lägg till steg"
-                                     ShowAddIcon="false" />
-
-            <div class="form-section" data-phew-pending="@(isImporting ? "true" : null)">
-                <h3 class="form-section-title">Egna anteckningar</h3>
-                <FluentTextArea @bind-Value="draft.Notes" Placeholder="Lägg till egna kommentarer..." Style="width: 100%;" Rows="2" />
-            </div>
-
-            @if (saveFeedback.Placement == FeedbackPlacement.Bottom)
-            {
-                <ContextualFeedback State="saveFeedback" CssClass="import-save-feedback import-save-feedback-bottom" />
-            }
-
-            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-bottom: 40px;">
-                <button type="button" class="btn-danger-custom" @onclick="DiscardDraft" disabled="@isSaving">
-                    Förkasta utkast
-                </button>
-                <button type="button" class="btn-primary-custom" @onclick="() => ApproveAndSaveRecipe(FeedbackPlacement.Bottom)" disabled="@isSaving">
-                    @(isSaving ? "Sparar..." : "✓ Godkänn & Spara recept")
-                </button>
             </div>
         </div>
     }
-}
+</div>
+
+<ConfirmDialog IsVisible="confirmDiscard" Title="Förkasta utkastet?" Message="Dina ändringar och utkastets bild tas bort."
+               ConfirmText="Förkasta" OnConfirm="DiscardDraft" OnCancel="() => confirmDiscard = false" />
+<ConfirmDialog IsVisible="@(pendingImport != null)" Title="Ersätta utkastet?" Message="Om importen lyckas ersätts ditt nuvarande utkast och dess bild."
+               ConfirmText="Ersätt" OnConfirm="RunPendingImport" OnCancel="() => pendingImport = null" />
 
 @code {
     private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -416,7 +286,83 @@ else
     private CancellationTokenSource? copyResetCts;
 
     private string importUrl = string.Empty;
-    private bool isImporting;
+    private bool reviewing;
+    private bool isDiscarding;
+    private bool confirmDiscard;
+    private Func<Task>? pendingImport;
+    private Func<Task>? activeImport;
+    private string? LoadingMessage => activeImport == FetchRecipeFromUrl ? "Hämtar och tolkar receptet…"
+        : activeImport == ParseRecipeText ? "Tolkar receptet…"
+        : activeImport == ParseJsonLd ? "Tolkar receptdata…"
+        : null;
+
+    private RenderFragment LoadingContent => @<text>
+        <FluentProgressRing Style="width: 18px; height: 18px;" aria-hidden="true" />
+        <span>@LoadingMessage</span>
+    </text>;
+
+    private string? focusTarget;
+    private string? sourceLabel;
+    private string PageHeading => reviewing ? "Granska recept" : "Importera recept";
+    private bool Busy => isSaving || activeImport != null || isUploadingImage || isDownloadingImage || isDiscarding;
+    private bool FetchFailed => !string.IsNullOrWhiteSpace(errorMessage);
+    private static string Expanded(bool open) => open ? "true" : "false";
+
+    private void SetReview(bool value)
+    {
+        reviewing = value;
+        focusTarget = "import-heading";
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JSRuntime.InvokeVoidAsync("phew.trackImportViewport", true);
+        if (focusTarget is { } target)
+        {
+            focusTarget = null;
+            await JSRuntime.InvokeVoidAsync("phew.focusElement", target);
+        }
+    }
+
+    private Task RequestImport(Func<Task> import)
+    {
+        if (Busy || pendingImport != null) return Task.CompletedTask;
+        pendingImport = import;
+        return draft == null ? RunPendingImport() : Task.CompletedTask;
+    }
+
+    private async Task RunPendingImport()
+    {
+        if (pendingImport == null || Busy) return;
+        activeImport = pendingImport;
+        pendingImport = null;
+        discardFeedback.Clear();
+        try
+        {
+            await activeImport();
+        }
+        finally
+        {
+            activeImport = null;
+        }
+    }
+
+    private async Task BeginReview(Recipe recipe, string fallbackLabel)
+    {
+        if (draft?.ImagePath != recipe.ImagePath)
+            await DeleteDraftImageIfAnyAsync();
+
+        ResetPreviewFeedback();
+        selectedCategoryIds.Clear();
+        draft = recipe;
+        sourceLabel = string.IsNullOrWhiteSpace(recipe.SourceHost) ? fallbackLabel : $"Importerat från {recipe.SourceHost}";
+        imageLoadFailed = false;
+        imageFetchNotice = null;
+        errorMessage = null;
+        urlFailureReason = RecipeImportFailureReason.None;
+        SetReview(true);
+    }
+
     private bool isSaving;
     private bool isUploadingImage;
     private bool isDownloadingImage;
@@ -516,77 +462,55 @@ else
         Instructions = dto.Instructions.Select((s, idx) => new InstructionStep
         {
             StepNumber = idx + 1,
-            InstructionText = s.Text
+            InstructionText = s.Text,
+            GroupHeader = s.GroupHeader
         }).ToList()
     };
 
     private async Task FetchRecipeFromUrl()
     {
-        if (string.IsNullOrWhiteSpace(importUrl) || isImporting)
+        if (string.IsNullOrWhiteSpace(importUrl))
             return;
-
-        errorMessage = null;
-        urlFailureReason = RecipeImportFailureReason.None;
-        ResetPreviewFeedback();
-        isImporting = true;
 
         try
         {
-            await DeleteDraftImageIfAnyAsync();
-
             var result = await AdminClient.ImportFromUrlAsync(importUrl.Trim());
+            isJsonLdSectionOpen = isRecipeTextSectionOpen = false;
             if (!result.Success)
             {
-                draft = null;
                 urlFailureReason = result.FailureReason;
                 errorMessage = result.ErrorMessage ?? "Kunde inte tolka receptet från den angivna länken.";
-
-                if (result.FailureReason.SuggestsStructuredDataFallback())
-                {
-                    isJsonLdSectionOpen = true;
-                }
             }
             else
             {
-                draft = MapDraftFromDto(result);
-                selectedCategoryIds.Clear();
-                imageLoadFailed = false;
-                imageFetchNotice = null;
+                await BeginReview(MapDraftFromDto(result), "Importerat från webblänk");
 
-                if (string.IsNullOrWhiteSpace(draft.ImagePath) && (result.HasImageProperty || !string.IsNullOrWhiteSpace(result.RemoteImageUrl)))
+                if (string.IsNullOrWhiteSpace(result.ImagePath) && (result.HasImageProperty || !string.IsNullOrWhiteSpace(result.RemoteImageUrl)))
                 {
-                    imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild från din dator nedan eller spara utan bild.";
+                    imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild nedan eller spara utan bild.";
                 }
             }
         }
         catch (Exception ex)
         {
+            urlFailureReason = RecipeImportFailureReason.None;
             errorMessage = $"Ett oväntat fel uppstod: {ex.Message}";
-        }
-        finally
-        {
-            isImporting = false;
         }
     }
 
     private void ToggleRecipeTextSection()
     {
         isRecipeTextSectionOpen = !isRecipeTextSectionOpen;
-        if (isRecipeTextSectionOpen) isJsonLdSectionOpen = false;
-    }
-
-    private async Task OpenAndFocusRecipeText()
-    {
-        isRecipeTextSectionOpen = true;
-        isJsonLdSectionOpen = false;
-        StateHasChanged();
-        try { await JSRuntime.InvokeVoidAsync("phew.focusElement", "recipe-text-input"); } catch { }
+        if (isRecipeTextSectionOpen)
+        {
+            isJsonLdSectionOpen = false;
+            if (FetchFailed) focusTarget = "recipe-text-input";
+        }
     }
 
     private async Task ParseRecipeText()
     {
         recipeTextErrorMessage = null;
-        ResetPreviewFeedback();
 
         if (string.IsNullOrWhiteSpace(recipeTextInput))
         {
@@ -613,16 +537,9 @@ else
             return;
         }
 
-        await DeleteDraftImageIfAnyAsync();
-
-        draft = MapDraftFromDto(result);
-        selectedCategoryIds.Clear();
-        errorMessage = null;
-        urlFailureReason = RecipeImportFailureReason.None;
+        await BeginReview(MapDraftFromDto(result), "Importerat från recepttext");
         recipeTextInput = string.Empty;
         isRecipeTextSectionOpen = false;
-        imageLoadFailed = false;
-        imageFetchNotice = null;
 
         if (!string.IsNullOrWhiteSpace(result.WarningMessage))
         {
@@ -631,7 +548,7 @@ else
 
         if (!string.IsNullOrWhiteSpace(result.RemoteImageUrl))
         {
-            imageFetchNotice = "Receptet innehöll en bildreferens. Av säkerhetsskäl hämtas den inte automatiskt vid textimport. Du kan ladda upp en bild från din dator nedan.";
+            imageFetchNotice = "Receptet innehöll en bildreferens. Av säkerhetsskäl hämtas den inte automatiskt vid textimport. Du kan ladda upp en bild nedan.";
         }
     }
 
@@ -639,14 +556,6 @@ else
     {
         isJsonLdSectionOpen = !isJsonLdSectionOpen;
         if (isJsonLdSectionOpen) isRecipeTextSectionOpen = false;
-    }
-
-    private async Task OpenAndFocusJsonLd()
-    {
-        isJsonLdSectionOpen = true;
-        isRecipeTextSectionOpen = false;
-        StateHasChanged();
-        try { await JSRuntime.InvokeVoidAsync("phew.focusElement", "jsonld-input"); } catch { }
     }
 
     private async Task CopyJsonLdSnippetAsync()
@@ -694,7 +603,6 @@ else
     private async Task ParseJsonLd()
     {
         jsonLdErrorMessage = null;
-        ResetPreviewFeedback();
 
         if (string.IsNullOrWhiteSpace(jsonLdInput))
         {
@@ -721,16 +629,10 @@ else
             return;
         }
 
-        await DeleteDraftImageIfAnyAsync();
-
-        draft = MapDraftFromDto(result);
-        selectedCategoryIds.Clear();
-        errorMessage = null;
-        urlFailureReason = RecipeImportFailureReason.None;
+        var recipe = MapDraftFromDto(result);
+        await BeginReview(recipe, "Importerat från receptdata (JSON-LD)");
         jsonLdInput = string.Empty;
         isJsonLdSectionOpen = false;
-        imageLoadFailed = false;
-        imageFetchNotice = null;
 
         if (!string.IsNullOrWhiteSpace(result.RemoteImageUrl))
         {
@@ -738,15 +640,15 @@ else
             StateHasChanged();
             try
             {
-                draft.ImagePath = await AdminClient.DownloadRemoteRecipeImageAsync(result.RemoteImageUrl, draft.SourceUrl);
-                if (string.IsNullOrWhiteSpace(draft.ImagePath))
+                recipe.ImagePath = await AdminClient.DownloadRemoteRecipeImageAsync(result.RemoteImageUrl, recipe.SourceUrl);
+                if (string.IsNullOrWhiteSpace(recipe.ImagePath))
                 {
-                    imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild från din dator nedan eller spara utan bild.";
+                    imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild nedan eller spara utan bild.";
                 }
             }
             catch
             {
-                imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild från din dator nedan eller spara utan bild.";
+                imageFetchNotice = "Receptet innehöll en bildadress, men bilden kunde inte hämtas från webbplatsen. Du kan välja en bild nedan eller spara utan bild.";
             }
             finally
             {
@@ -755,7 +657,7 @@ else
         }
         else if (result.HasImageProperty)
         {
-            imageFetchNotice = "Receptets bildadress var ogiltig eller osäker och ignorerades. Du kan välja en bild från din dator nedan eller spara utan bild.";
+            imageFetchNotice = "Receptets bildadress var ogiltig eller osäker och ignorerades. Du kan välja en bild nedan eller spara utan bild.";
         }
     }
 
@@ -769,9 +671,7 @@ else
 
     private async Task StartManualFromFailedUrl()
     {
-        await DeleteDraftImageIfAnyAsync();
-        ResetPreviewFeedback();
-        draft = new Recipe
+        await BeginReview(new Recipe
         {
             Title = "Nytt recept",
             SourceUrl = importUrl.Trim(),
@@ -779,10 +679,7 @@ else
             ServingsUnit = "portioner",
             Ingredients = [new Ingredient { Name = string.Empty }],
             Instructions = [new InstructionStep { InstructionText = string.Empty }]
-        };
-        imageLoadFailed = false;
-        imageFetchNotice = null;
-        errorMessage = null;
+        }, "Manuellt utkast");
     }
 
     private void HandleImageError()
@@ -800,7 +697,7 @@ else
     private async Task HandleImageFileSelected(InputFileChangeEventArgs e)
     {
         var file = e.File;
-        if (file == null || draft == null) return;
+        if (file == null || draft == null || Busy) return;
 
         imageUploadFeedback.Clear();
 
@@ -819,12 +716,17 @@ else
         try
         {
             isUploadingImage = true;
-            await DeleteDraftImageIfAnyAsync();
-            draft.ImagePath = await AdminClient.UploadRecipeImageAsync(file);
+            var uploadedPath = await AdminClient.UploadRecipeImageAsync(file);
+            if (string.IsNullOrWhiteSpace(uploadedPath))
+            {
+                imageUploadFeedback.ShowError("Bilden kunde inte laddas upp. Försök med en annan bildfil.");
+                return;
+            }
+            if (uploadedPath != draft.ImagePath) await DeleteDraftImageIfAnyAsync();
+            draft.ImagePath = uploadedPath;
             imageLoadFailed = false;
             imageFetchNotice = null;
-            if (discardFeedback.IsSuccess) discardFeedback.Clear();
-            imageUploadFeedback.ShowSuccess("Bilden har laddats upp och sparats!");
+            imageUploadFeedback.ShowSuccess("Bilden har laddats upp.");
         }
         catch
         {
@@ -838,7 +740,10 @@ else
 
     private async Task RemoveImage()
     {
+        if (Busy) return;
+        isUploadingImage = true;
         await DeleteDraftImageIfAnyAsync();
+        isUploadingImage = false;
         if (draft != null) draft.ImagePath = null;
         imageLoadFailed = false;
         imageFetchNotice = null;
@@ -847,23 +752,29 @@ else
 
     private async Task DiscardDraft()
     {
+        confirmDiscard = false;
+        if (Busy) return;
+        isDiscarding = true;
         await DeleteDraftImageIfAnyAsync();
+        isDiscarding = false;
         draft = null;
+        SetReview(false);
         imageLoadFailed = false;
         imageFetchNotice = null;
         ResetPreviewFeedback();
         discardFeedback.ShowSuccess("Utkastet förkastades. Inget har sparats.");
     }
 
-    private async Task ApproveAndSaveRecipe(FeedbackPlacement placement = FeedbackPlacement.Top)
+    private async Task ApproveAndSaveRecipe()
     {
-        if (draft == null) return;
+        if (draft == null || Busy || confirmDiscard) return;
 
         var validationErrors = RecipeFormValidator.Validate(draft);
         if (validationErrors.Count > 0)
         {
             showValidationErrors = true;
-            saveFeedback.ShowError(string.Join(" ", validationErrors), "Kontrollera uppgifterna", placement);
+            saveFeedback.ShowError(string.Join(" ", validationErrors), "Kontrollera uppgifterna");
+            focusTarget = "import-feedback";
             return;
         }
 
@@ -926,7 +837,8 @@ else
                 Instructions = cleanedInstructions.Select((s, idx) => new InstructionStepDto
                 {
                     StepNumber = idx + 1,
-                    Text = s.InstructionText
+                    Text = s.InstructionText,
+                    GroupHeader = s.GroupHeader
                 }).ToList()
             });
             var savedTitle = draft.Title.Trim();
@@ -940,7 +852,8 @@ else
         }
         catch
         {
-            saveFeedback.ShowError("Kunde inte spara receptet. Kontrollera uppgifterna och försök igen.", placement: placement);
+            saveFeedback.ShowError("Kunde inte spara receptet. Kontrollera uppgifterna och försök igen.");
+            focusTarget = "import-feedback";
         }
         finally
         {
@@ -952,7 +865,7 @@ else
     {
         return urlFailureReason switch
         {
-            RecipeImportFailureReason.AccessBlocked => "Webbplatsen blockerar automatisk hämtning.",
+            RecipeImportFailureReason.AccessBlocked => "Webbplatsen tillåter inte automatisk hämtning.",
             RecipeImportFailureReason.RateLimited => "Webbplatsen begränsar antalet förfrågningar just nu.",
             RecipeImportFailureReason.NoRecipeData => "Inget strukturerat recept kunde hittas automatiskt på sidan.",
             RecipeImportFailureReason.NotFound => "Receptsidan kunde inte hittas. Kontrollera att webbadressen är korrekt.",
@@ -965,9 +878,10 @@ else
         };
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         copyResetCts?.Cancel();
         copyResetCts?.Dispose();
+        await JSRuntime.InvokeVoidAsync("phew.trackImportViewport", false);
     }
 }

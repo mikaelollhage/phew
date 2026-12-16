@@ -92,6 +92,33 @@ window.phew = {
         return copied;
     },
 
+    trackImportViewport: function (enabled) {
+        this._importViewportEvents?.abort();
+        const viewport = window.visualViewport;
+        const page = document.querySelector('.recipe-import');
+        if (!enabled || !viewport || !page) return;
+
+        const events = this._importViewportEvents = new AbortController();
+        const update = () => {
+            const inset = viewport.scale === 1
+                ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+            page.style.setProperty('--import-keyboard', inset + 'px');
+            const bar = page.querySelector('.recipe-edit-bottom-actions');
+            const field = document.activeElement;
+            if (!bar || !bar.offsetHeight || !page.contains(field) || bar.contains(field)) return;
+            if (!field.matches('input, textarea, fluent-text-field, fluent-number-field, fluent-text-area')) return;
+            const bottom = bar.getBoundingClientRect().top - 8;
+            const rect = field.getBoundingClientRect();
+            if (rect.bottom > bottom && rect.height < bottom - viewport.offsetTop) {
+                window.scrollBy(0, rect.bottom - bottom);
+            }
+        };
+        viewport.addEventListener('resize', update, { signal: events.signal });
+        viewport.addEventListener('scroll', update, { signal: events.signal });
+        page.addEventListener('focusin', update, { signal: events.signal });
+        update();
+    },
+
     focusElement: function (elementId, fallbackElementId) {
         try {
             let el = elementId ? document.getElementById(elementId) : null;
@@ -2438,7 +2465,7 @@ window.phew = {
                 }
             }
             const stickySaveBar = document.querySelector('.recipe-edit-bottom-actions');
-            if (stickySaveBar && getComputedStyle(stickySaveBar).position === 'fixed') {
+            if (stickySaveBar && ['fixed', 'sticky'].includes(getComputedStyle(stickySaveBar).position)) {
                 const r = stickySaveBar.getBoundingClientRect();
                 if (r.height > 0 && r.top < bottom) {
                     bottom = Math.min(bottom, r.top - margin);

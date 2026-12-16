@@ -12,6 +12,7 @@ using Phew.Client.Components.Recipes;
 using Phew.Client.Models;
 using Phew.Client.Pages;
 using Phew.Client.Services;
+using Phew.Core.Interfaces;
 using Phew.Core.Models;
 using Phew.Core.Services;
 
@@ -721,13 +722,196 @@ public class WasmProductionComponentTests : TestContext
     public void ImportPage_RendersUrl_RecipeText_AndJsonLdFallbackSections()
     {
         var cut = RenderComponent<ImportPage>();
-        cut.Markup.Should().Contain("Importera recept från webbplats");
+        cut.Find("h1").TextContent.Should().Be("Importera recept");
+        cut.Find(".todo-back-btn").GetAttribute("href").Should().Be("/recipes");
+        cut.Find("#fetch-recipe-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll("#jsonld-input, #recipe-text-input, .recipe-edit-bottom-actions").Should().BeEmpty();
         cut.Find("#recipe-text-toggle").Should().NotBeNull();
         cut.Find("#jsonld-toggle").Should().NotBeNull();
 
         cut.Find("#jsonld-toggle").Click();
         cut.Find("#jsonld-input").Should().NotBeNull();
+        cut.Find(".jsonld-help summary").TextContent.Trim().Should().Be("Hur hittar jag receptdata på en dator?");
         cut.Find("#copy-jsonld-snippet-btn").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ImportPage_FetchShowsProgressInButtonAndRecoversAfterFailure()
+    {
+        var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _httpHandler.MapPost("/api/v1/import/url", _ => response.Task);
+        var cut = RenderComponent<ImportPage>();
+        cut.Find("#import-url-input").Input("https://koket.se/soppa");
+        var fetch = cut.Find("#fetch-recipe-btn").ClickAsync(new());
+        cut.WaitForAssertion(() =>
+        {
+            var button = cut.Find("#fetch-recipe-btn");
+            button.HasAttribute("disabled").Should().BeTrue();
+            button.GetAttribute("aria-busy").Should().Be("true");
+            button.TextContent.Should().Contain("Hämtar och tolkar receptet…");
+            cut.FindAll(".import-status").Should().BeEmpty();
+        });
+        response.SetResult(await ImportResponse(new() { FailureReason = RecipeImportFailureReason.AccessBlocked }));
+        await fetch;
+        cut.Find("#fetch-recipe-btn").HasAttribute("disabled").Should().BeFalse();
+        cut.Find("#fetch-recipe-btn").TextContent.Trim().Should().Be("Hämta recept");
+    }
+
+    private static Task<HttpResponseMessage> ImportResponse(ImportedRecipeDraftDto dto) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(dto) });
+
+    private IRenderedComponent<ImportPage> FetchImport(ImportedRecipeDraftDto result)
+    {
+        _httpHandler.MapPost("/api/v1/import/url", _ => ImportResponse(result));
+        var cut = RenderComponent<ImportPage>();
+        cut.Find("#import-url-input").Input("https://koket.se/soppa");
+        cut.Find("#fetch-recipe-btn").Click();
+        return cut;
+    }
+
+    [Fact]
+    public void ImportPage_BlockedUrlOffersPasteJsonAndManualWithOriginalSource()
+    {
+        var cut = FetchImport(new() { FailureReason = RecipeImportFailureReason.AccessBlocked });
+        cut.WaitForAssertion(() => cut.Find(".import-notice h2").TextContent.Should().Contain("Automatisk hämtning blockerad"));
+        cut.FindAll("#jsonld-input, #retry-fetch-btn").Should().BeEmpty();
+        cut.Find("#btn-open-textimport").Click();
+        cut.Find("#recipe-text-input").Should().NotBeNull();
+        cut.Find("#jsonld-toggle").Click();
+        cut.FindAll("#recipe-text-input").Should().BeEmpty();
+        cut.Find("#copy-jsonld-snippet-btn").Should().NotBeNull();
+        cut.Find("#btn-manual-input").Click();
+        cut.FindComponent<RecipeBasicInfoFields>().Instance.Recipe!.SourceUrl.Should().Be("https://koket.se/soppa");
+        cut.Find(".import-status").TextContent.Should().Contain("Manuellt utkast");
+    }
+
+    [Theory]
+    [InlineData("text", "recipe-text", "Soppa")]
+    [InlineData("jsonld", "jsonld", "{\"name\":\"Soppa\"}")]
+    public void ImportPage_AlternateMethodsKeepModeSourceAndReview(string mode, string prefix, string input)
+    {
+        ImportTextRequest? request = null;
+        _httpHandler.MapPost("/api/v1/import/text", async req =>
+        {
+            request = await req.Content!.ReadFromJsonAsync<ImportTextRequest>();
+            return await ImportResponse(new() { Success = true, Title = "Soppa", HasImageProperty = true, WarningMessage = "Granska stegen" });
+        });
+        var cut = RenderComponent<ImportPage>();
+        cut.Find("#import-url-input").Input("https://koket.se/soppa");
+        cut.Find($"#{prefix}-toggle").Click();
+        cut.Find($"#{prefix}-input").Input(input);
+        cut.Find($"#parse-{prefix}-btn").Click();
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Should().Be("Granska recept"));
+        request!.Mode.Should().Be(mode);
+        request.Text.Should().Be(input);
+        request.FallbackSourceUrl.Should().Be("https://koket.se/soppa");
+        cut.Markup.Should().Contain(mode == "text" ? "Granska stegen" : "ogiltig eller osäker");
+    }
+
+    [Fact]
+    public void ImportPage_FailedReplacementKeepsEditedDraftImageAndConfirmedDiscardDeletesIt()
+    {
+        int deletes = 0;
+        _httpHandler.MapPost("/api/v1/recipes/image/delete", _ =>
+        {
+            deletes++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        var cut = FetchImport(new() { Success = true, Title = "Soppa", ImagePath = "images/soup.webp" });
+        cut.WaitForAssertion(() => cut.Find(".recipe-image-preview-img").GetAttribute("src").Should().Be("/images/soup.webp"));
+        cut.Find("#import-title").Input("Min soppa");
+        cut.Find(".todo-back-btn").Click();
+        cut.Find("#resume-draft").TextContent.Should().Contain("Min soppa");
+        _httpHandler.MapPost("/api/v1/import/url", _ => ImportResponse(new() { FailureReason = RecipeImportFailureReason.Timeout }));
+        cut.Find("#fetch-recipe-btn").Click();
+        cut.Find("[role=dialog] .btn-danger-custom").Click();
+        cut.WaitForAssertion(() => cut.Find("#retry-fetch-btn").Should().NotBeNull());
+        cut.Find("#resume-draft").Click();
+        cut.FindComponent<RecipeBasicInfoFields>().Instance.Recipe!.Title.Should().Be("Min soppa");
+        cut.Find(".recipe-edit-cancel-btn").Click();
+        cut.Find("[role=dialog] .btn-secondary-custom").Click();
+        deletes.Should().Be(0);
+        cut.Find(".recipe-edit-cancel-btn").Click();
+        cut.Find("[role=dialog] .btn-danger-custom").Click();
+        cut.WaitForAssertion(() => cut.Find("#fetch-recipe-btn").Should().NotBeNull());
+        cut.FindAll("#resume-draft, .recipe-edit-sections").Should().BeEmpty();
+        deletes.Should().Be(1);
+    }
+
+    [Fact]
+    public void ImportPage_ImageReplacementKeepsPreviewOnFailureAndShowsInlineSuccess()
+    {
+        var cut = FetchImport(new() { Success = true, Title = "Soppa", ImagePath = "images/old.webp" });
+        cut.WaitForAssertion(() => cut.Find(".recipe-image-preview-img").Should().NotBeNull());
+        var file = InputFileContent.CreateFromBinary([1, 2, 3], "soup.png");
+        _httpHandler.MapPost("/api/v1/recipes/image", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)));
+        cut.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(file);
+        cut.WaitForAssertion(() => cut.Find(".image-upload-feedback").TextContent.Should().Contain("kunde inte laddas upp"));
+        cut.Find(".recipe-image-preview-img").GetAttribute("src").Should().Be("/images/old.webp");
+
+        _httpHandler.MapPost("/api/v1/recipes/image", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { imagePath = "images/new.webp" })
+        }));
+        cut.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(file);
+        cut.WaitForAssertion(() => cut.Find(".recipe-image-preview-img").GetAttribute("src").Should().Be("/images/new.webp"));
+        cut.Find(".image-upload-feedback").ClassList.Should().NotContain("rb-feedback-floating");
+    }
+
+    [Fact]
+    public async Task ImportPage_ReviewValidatesAndSavesEditedFieldsOnce()
+    {
+        var completion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SaveRecipeRequest? saved = null;
+        int saves = 0;
+        _httpHandler.MapPost("/api/v1/recipes", async req =>
+        {
+            saves++;
+            saved = await req.Content!.ReadFromJsonAsync<SaveRecipeRequest>();
+            return await completion.Task;
+        });
+        var cut = FetchImport(new()
+        {
+            Success = true, Title = "Soppa", SourceHost = "koket.se", ImagePath = "images/soup.webp",
+            Ingredients = [new() { Name = "vatten", Quantity = 2, Unit = "dl" }],
+            Instructions = [new() { Text = "Koka.", GroupHeader = "Soppa" }, new() { Text = "Servera." }]
+        });
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Should().Be("Granska recept"));
+        cut.FindAll("#import-url-input, #jsonld-toggle").Should().BeEmpty();
+        cut.Find(".import-status").TextContent.Should().Contain("Importerat från koket.se");
+        cut.Find(".import-reminder").TextContent.Should().Contain("inte sparat");
+        cut.Find("#import-title").Input("");
+        cut.Find(".recipe-edit-save-btn").Click();
+        cut.Find(".field-validation-error").TextContent.Should().Contain("Ange en titel");
+        saves.Should().Be(0);
+        cut.Find("#import-title").Input("Min soppa");
+        cut.Find(".recipe-image-remove-btn").Click();
+        cut.Find("#import-image-upload").GetAttribute("accept").Should().Contain(".webp");
+        cut.Find(".recipe-category-selector button").Click();
+        cut.Find(".ingredient-summary-trigger").Click();
+        cut.Find(".ingredient-editor-inputs fluent-text-field:nth-of-type(3)").Input("mjölk");
+        cut.Find(".instruction-summary-trigger").Click();
+        cut.Find(".instruction-editor-inputs fluent-text-area").Input("Sjud.");
+        cut.WaitForAssertion(() =>
+        {
+            var recipe = cut.FindComponent<RecipeBasicInfoFields>().Instance.Recipe!;
+            recipe.Ingredients.Single().Name.Should().Be("mjölk");
+            recipe.Instructions.First().InstructionText.Should().Be("Sjud.");
+        });
+        var saving = cut.Find(".recipe-edit-save-btn").ClickAsync(new());
+        cut.WaitForAssertion(() => cut.Find(".recipe-edit-save-btn").HasAttribute("disabled").Should().BeTrue());
+        cut.Find(".recipe-edit-save-btn").Click();
+        completion.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = 42 }) });
+        await saving;
+        saves.Should().Be(1);
+        saved!.Title.Should().Be("Min soppa");
+        saved.ImagePath.Should().BeNull();
+        saved.CategoryIds.Should().Equal(1);
+        saved.Ingredients.Single().Name.Should().Be("mjölk");
+        saved.Ingredients.Single().Quantity.Should().Be(2);
+        saved.Instructions.Select(s => s.Text).Should().Equal("Sjud.", "Servera.");
+        saved.Instructions.First().GroupHeader.Should().Be("Soppa");
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/recipes/42");
     }
 
     [Fact]
@@ -2479,7 +2663,7 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public void CookingModePage_ModernizedFocusedFlow_PreservesStepIngredientsAndScaling()
+    public async Task CookingModePage_ModernizedFocusedFlow_PreservesStepIngredientsAndScaling()
     {
         _httpHandler.MapGet("/api/v1/recipes/10", () => new RecipeDetailDto
         {
@@ -2514,7 +2698,7 @@ public class WasmProductionComponentTests : TestContext
         });
 
         // Advance to final step
-        cut.Find("#cooking-next-btn").Click();
+        await cut.Find("#cooking-next-btn").ClickAsync(new());
         cut.Find("#cooking-step-counter").TextContent.Trim().Should().Be("Steg 2 av 2");
         cut.Find("#cooking-progress-percent").TextContent.Trim().Should().Be("100 %");
         cut.Find("#cooking-prev-btn").HasAttribute("disabled").Should().BeFalse();
@@ -2522,21 +2706,24 @@ public class WasmProductionComponentTests : TestContext
         cut.Find("#cooking-done-btn").TextContent.Should().Contain("Klart!");
 
         // Open full-screen ingredients overlay, scale servings, check first ingredient, then return to step 2
-        cut.Find("#cooking-ingredients-btn").Click();
+        await cut.Find("#cooking-ingredients-btn").ClickAsync(new());
         cut.Find("#cooking-ingredients-overlay").Should().NotBeNull();
         cut.Find("#cooking-ingredients-heading").TextContent.Trim().Should().Be("Ingredienser");
-        cut.Find(".cooking-ingredients-overlay button[aria-label='Öka portioner']").Click();
-        cut.Find("#cooking-ing-0").Change(true);
-        cut.Find(".cooking-ingredients-overlay .recipe-ingredient-row").ClassList.Should().Contain("checked");
-        cut.Find("#cooking-ingredients-back-btn").Click();
+        await cut.Find(".cooking-ingredients-overlay button[aria-label='Öka portioner']").ClickAsync(new());
+        cut.WaitForAssertion(() => cut.Find(".cooking-ingredients-servings").TextContent.Should().Contain("5 portioner"));
+        await cut.Find("#cooking-ing-0").ChangeAsync(new ChangeEventArgs { Value = true });
+        cut.WaitForAssertion(() =>
+            cut.Find("#cooking-ing-0").ParentElement!.ClassList.Should().Contain("checked"));
+        await cut.Find("#cooking-ingredients-back-btn").ClickAsync(new());
 
         // Current step preserved
         cut.FindAll("#cooking-ingredients-overlay").Should().BeEmpty();
         cut.Find("#cooking-step-counter").TextContent.Trim().Should().Be("Steg 2 av 2");
 
         // Reopening preserves checked state and scaled servings (5 portioner)
-        cut.Find("#cooking-ingredients-btn").Click();
-        cut.Find(".cooking-ingredients-overlay .recipe-ingredient-row").ClassList.Should().Contain("checked");
+        await cut.Find("#cooking-ingredients-btn").ClickAsync(new());
+        cut.WaitForAssertion(() =>
+            cut.Find("#cooking-ing-0").ParentElement!.ClassList.Should().Contain("checked"));
         cut.Find(".cooking-ingredients-servings").TextContent.Should().Contain("5 portioner");
     }
 

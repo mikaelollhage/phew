@@ -60,91 +60,10 @@ else
     <div class="recipe-edit-sections"
          data-phew-dirty-on-input="recipe-edit"
          data-phew-pending="@(isSaving || isUploadingImage ? "true" : null)">
-        <div class="form-section">
-            <h2 class="form-section-title">Grunduppgifter</h2>
-            <RecipeBasicInfoFields Recipe="model"
-                                   IdPrefix="edit"
-                                   ShowValidationErrors="showValidationErrors"
-                                   OnValidationStateChanged="HandleValidationStateChanged" />
-        </div>
-
-        <div class="form-section">
-            <h2 class="form-section-title">Receptbild</h2>
-            <div class="recipe-image-editor">
-                @if (!string.IsNullOrWhiteSpace(model.ImagePath))
-                {
-                    <div class="recipe-image-preview">
-                        <img src="@($"/{model.ImagePath}")" alt="Förhandsvisning av receptbild" class="recipe-image-preview-img" />
-                    </div>
-
-                    <div class="recipe-image-actions">
-                        <label class="btn-secondary-custom recipe-image-replace-label" for="recipe-image-upload">
-                            <InputFile id="recipe-image-upload"
-                                       class="image-upload-input"
-                                       OnChange="HandleImageFileSelected"
-                                       accept=".jpg,.jpeg,.png,.webp"
-                                       aria-label="Byt receptbild" />
-                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUpload())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
-                            <span>Byt bild</span>
-                        </label>
-                        <button type="button"
-                                class="btn-danger-custom recipe-image-remove-btn"
-                                @onclick="RemoveImage"
-                                aria-label="Ta bort bild">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" aria-hidden="true" />
-                            <span>Ta bort bild</span>
-                        </button>
-                    </div>
-                }
-                else
-                {
-                    <label class="image-upload-dropzone recipe-image-empty-dropzone" for="recipe-image-upload">
-                        <InputFile id="recipe-image-upload"
-                                   class="image-upload-input"
-                                   OnChange="HandleImageFileSelected"
-                                   accept=".jpg,.jpeg,.png,.webp"
-                                   aria-label="Välj receptbild att ladda upp" />
-                        <FluentIcon Value="@(new Icons.Regular.Size24.ArrowUpload())" Color="Color.Neutral" aria-hidden="true" />
-                        <span class="recipe-image-empty-title">Lägg till bild</span>
-                        <span class="recipe-image-empty-hint">JPG, PNG eller WebP (max 10 MB)</span>
-                    </label>
-                }
-
-                @if (isUploadingImage)
-                {
-                    <div class="recipe-image-uploading" role="status" aria-live="polite">
-                        <FluentProgressRing Style="width: 20px; height: 20px;" />
-                        <span>Bearbetar och optimerar bild...</span>
-                    </div>
-                }
-
-                <ContextualFeedback State="imageUploadFeedback" Floating="@imageUploadFeedback.IsSuccess" CssClass="image-upload-feedback" />
-            </div>
-        </div>
-
-        <RecipeCategorySelector Categories="availableCategories"
-                                SelectedCategoryIds="selectedCategoryIds"
-                                Title="Kategorier"
-                                HeadingLevel="2" />
-
-        <RecipeIngredientEditor Ingredients="model.Ingredients"
-                                Title="Ingredienser"
-                                HeadingLevel="2"
-                                HelpText='Lägg till sektioner (t.ex. "Pajdeg") och dra med ⠿ för att ordna.'
-                                AddButtonText="Lägg till ingrediens"
-                                ShowAddIcon="true" />
-
-        <RecipeInstructionEditor Instructions="model.Instructions"
-                                 Title="Instruktioner"
-                                 HeadingLevel="2"
-                                 AddButtonText="Lägg till steg"
-                                 ShowAddIcon="true" />
-
-        <div class="form-section">
-            <h2 class="form-section-title">Anteckningar &amp; Tips</h2>
-            <FluentTextArea @bind-Value="model.Notes" Label="Egna tips, serveringsförslag eller vinmatchningar"
-                            Placeholder="Skriv dina personliga råd här..." Style="width: 100%;" Rows="3" />
-        </div>
+        <RecipeEditorSections Recipe="model" Categories="availableCategories" SelectedCategoryIds="selectedCategoryIds"
+                              ShowValidationErrors="showValidationErrors" OnValidationStateChanged="HandleValidationStateChanged"
+                              Uploading="isUploadingImage" ImageFeedback="imageUploadFeedback"
+                              OnImageSelected="HandleImageFileSelected" RemoveImage="RemoveImage" />
 
         @if (saveFeedback.Placement == FeedbackPlacement.Bottom)
         {

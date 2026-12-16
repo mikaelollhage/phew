@@ -93,6 +93,52 @@ test('clamps contextual menu bounds above fixed recipe-edit-bottom-actions save 
     }
 });
 
+test('import review lifts the save bar and focused field above the keyboard and releases listeners', () => {
+    const listeners = {};
+    let inset;
+    let scrolled;
+    const viewport = {
+        height: 844, offsetTop: 0, scale: 1,
+        addEventListener(name, callback, options) {
+            listeners[name] = callback;
+            options.signal.addEventListener('abort', () => delete listeners[name]);
+        }
+    };
+    const bar = {
+        offsetHeight: 65,
+        contains: () => false,
+        getBoundingClientRect: () => ({ top: 779 - parseInt(inset, 10) })
+    };
+    const page = {
+        style: { setProperty: (name, value) => { inset = value; } },
+        contains: () => true,
+        querySelector: () => bar,
+        addEventListener: viewport.addEventListener
+    };
+    const context = {
+        AbortController,
+        window: { innerHeight: 844, visualViewport: viewport, scrollBy: (_, y) => { scrolled = y; } },
+        document: {
+            querySelector: () => page,
+            activeElement: { matches: () => true, getBoundingClientRect: () => ({ height: 44, bottom: 600 }) }
+        }
+    };
+    vm.runInNewContext(code, context);
+    context.window.phew.trackImportViewport(true);
+    assert.equal(inset, '0px');
+    assert.equal(scrolled, undefined);
+    viewport.height = 504;
+    viewport.offsetTop = 20;
+    listeners.resize();
+    assert.equal(inset, '320px');
+    assert.equal(scrolled, 149);
+    viewport.scale = 2;
+    listeners.scroll();
+    assert.equal(inset, '0px');
+    context.window.phew.trackImportViewport(false);
+    assert.deepEqual(Object.keys(listeners), []);
+});
+
 let passed = 0;
 for (const t of tests) {
     t.fn();

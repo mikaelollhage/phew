@@ -1502,8 +1502,11 @@ public class ZipBackupServiceTests : IDisposable
         restoredParticipant.FamilyMember!.Name.Should().Be("Erik");
     }
 
-    [Fact]
-    public async Task Restore_LegacyMixedAndUnknownColorKeys_ShouldAssignDeterministicValidColorsWithoutStealingExplicitOnes()
+    [Theory]
+    [InlineData("#ff0000", "#ff0000", "dusty-blue")]
+    [InlineData("#ff000g", "dusty-blue", "terracotta")]
+    public async Task Restore_LegacyMixedAndUnknownColorKeys_ShouldAssignDeterministicValidColorsWithoutStealingExplicitOnes(
+        string lisaColor, string expectedLisaColor, string expectedOlleColor)
     {
         using var ms = new MemoryStream();
         using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
@@ -1519,7 +1522,7 @@ public class ZipBackupServiceTests : IDisposable
             await using (var s = dataEntry.Open())
             await using (var w = new StreamWriter(s))
             {
-                await w.WriteAsync("""
+                await w.WriteAsync($$"""
                 {
                   "categories": [],
                   "recipes": [],
@@ -1528,7 +1531,7 @@ public class ZipBackupServiceTests : IDisposable
                   "familyMembers": [
                     {"id":1,"name":"Anna","isActive":true,"sortOrder":1},
                     {"id":2,"name":"Erik","colorKey":"sage","isActive":true,"sortOrder":2},
-                    {"id":3,"name":"Lisa","colorKey":"#ff0000","isActive":true,"sortOrder":3},
+                    {"id":3,"name":"Lisa","colorKey":"{{lisaColor}}","isActive":true,"sortOrder":3},
                     {"id":4,"name":"Olle","colorKey":"copper","isActive":true,"sortOrder":4}
                   ]
                 }
@@ -1545,12 +1548,11 @@ public class ZipBackupServiceTests : IDisposable
         await using var targetDb = _targetDbFactory.CreateDbContext();
         var members = await targetDb.FamilyMembers.AsNoTracking().ToListAsync();
 
-        // Erik's explicit valid 'sage' is preserved; Anna (missing), Lisa (CSS hex), Olle (rejected copper)
-        // receive distinct valid palette keys without duplicating 'sage'.
+        // Reserve sage before assigning fallbacks. Only malformed hex consumes a fallback slot.
         members.Single(m => m.Name == "Erik").ColorKey.Should().Be("sage");
         members.Single(m => m.Name == "Anna").ColorKey.Should().Be("lavender");
-        members.Single(m => m.Name == "Lisa").ColorKey.Should().Be("dusty-blue");
-        members.Single(m => m.Name == "Olle").ColorKey.Should().Be("terracotta");
+        members.Single(m => m.Name == "Lisa").ColorKey.Should().Be(expectedLisaColor);
+        members.Single(m => m.Name == "Olle").ColorKey.Should().Be(expectedOlleColor);
         members.All(m => FamilyMemberColorPalette.IsValidKey(m.ColorKey)).Should().BeTrue();
     }
 
