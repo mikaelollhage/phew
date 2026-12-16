@@ -494,3 +494,6 @@ $RECYCLE.BIN/
 .vs/
 
 /temp-docs/
+
+# PowerShell module analysis cache
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache

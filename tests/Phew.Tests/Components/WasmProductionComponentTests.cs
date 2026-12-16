@@ -171,6 +171,18 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void NavMenu_GroupsEverydayPlanningAndSettingsLinks()
+    {
+        var cut = RenderComponent<NavMenu>();
+
+        cut.FindAll(".sidebar-nav > *")
+            .Select(item => item.GetAttribute("href") ?? "divider")
+            .Should().Equal("", "calendar", "todo", "divider",
+                "weekly-menu", "recipes", "shopping-list", "divider",
+                "settings", "backup");
+    }
+
+    [Fact]
     public void NavMenu_UsesEnglishKebabCaseRoutes_WithSwedishLabels()
     {
         var cut = RenderComponent<NavMenu>();

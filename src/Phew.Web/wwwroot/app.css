@@ -243,7 +243,7 @@ a:hover {
 }
 
 .brand-section {
-  padding: 10px 16px 8px;
+  padding: 12px 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -278,7 +278,7 @@ a:hover {
 
 .brand-logo-full {
   display: block;
-  width: 148px;
+  width: 116px;
   max-width: 100%;
   height: auto;
   aspect-ratio: 1 / 1;
@@ -343,7 +343,7 @@ a:hover {
   gap: 12px;
   padding: 10px 14px;
   border-radius: var(--rb-radius-md);
-  color: var(--rb-text-secondary);
+  color: color-mix(in srgb, var(--rb-text-secondary) 80%, var(--rb-text-primary));
   font-size: 14px;
   font-weight: 500;
   transition: background-color 0.15s ease, color 0.15s ease;
@@ -372,7 +372,7 @@ a:hover {
 }
 
 .sidebar-divider {
-  margin: 16px 0;
+  margin: 10px 0;
   border-top: 1px solid var(--rb-border-subtle);
 }
 
@@ -3262,7 +3262,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   }
 
   .app-sidebar .brand-section {
-    padding: 2px 16px 10px;
+    padding: 0 16px 12px;
   }
 
   .app-sidebar .sidebar-nav {
@@ -3298,7 +3298,7 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
   }
 
   .app-sidebar .brand-logo-full {
-    width: 112px;
+    width: 88px;
   }
 
   .app-sidebar .sidebar-nav {

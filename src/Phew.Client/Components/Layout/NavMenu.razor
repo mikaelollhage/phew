@@ -5,8 +5,8 @@
     <a href="" class="brand-link" aria-label="PHEW! – Family life, sorted." @onclick="NotifyNavigateAsync">
         <img src="/phew-logo.webp"
              alt=""
-             width="148"
-             height="148"
+             width="116"
+             height="116"
              class="brand-logo-full"
              aria-hidden="true"
              decoding="async" />
@@ -15,48 +15,46 @@
 
 <nav class="sidebar-nav" aria-label="Sidomeny">
     <NavLink class="nav-link-custom" href="" Match="NavLinkMatch.All" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Home())" Color="Color.Neutral" />
+        <FluentIcon Value="@(new Icons.Regular.Size20.Home())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Hem</span>
     </NavLink>
 
     <NavLink class="nav-link-custom" href="calendar" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Neutral" />
+        <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Kalender</span>
     </NavLink>
 
-    <div class="sidebar-divider"></div>
-
-    <NavLink class="nav-link-custom" href="weekly-menu" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.CalendarLtr())" Color="Color.Neutral" />
-        <span>Veckomeny</span>
-    </NavLink>
-
-    <NavLink class="@($"nav-link-custom {(IsRecipeSectionActive ? "active" : "")}")" href="recipes" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Neutral" />
-        <span>Recept</span>
-    </NavLink>
-
-    <div class="sidebar-divider"></div>
-
-    <NavLink class="nav-link-custom" href="shopping-list" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Neutral" />
-        <span>Inköpslista</span>
-    </NavLink>
-
     <NavLink class="nav-link-custom" href="todo" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.CheckboxChecked())" Color="Color.Neutral" />
+        <FluentIcon Value="@(new Icons.Regular.Size20.CheckboxChecked())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Att göra</span>
     </NavLink>
 
     <div class="sidebar-divider"></div>
 
+    <NavLink class="nav-link-custom" href="weekly-menu" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Food())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Veckomeny</span>
+    </NavLink>
+
+    <NavLink class="@($"nav-link-custom {(IsRecipeSectionActive ? "active" : "")}")" href="recipes" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Recept</span>
+    </NavLink>
+
+    <NavLink class="nav-link-custom" href="shopping-list" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Inköpslista</span>
+    </NavLink>
+
+    <div class="sidebar-divider"></div>
+
     <NavLink class="nav-link-custom" href="settings" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Settings())" Color="Color.Neutral" />
+        <FluentIcon Value="@(new Icons.Regular.Size20.Settings())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Inställningar</span>
     </NavLink>
 
     <NavLink class="nav-link-custom" href="backup" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.ArrowSync())" Color="Color.Neutral" />
+        <FluentIcon Value="@(new Icons.Regular.Size20.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Säkerhetskopia</span>
     </NavLink>
 </nav>
