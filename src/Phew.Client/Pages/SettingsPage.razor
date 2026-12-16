@@ -25,13 +25,13 @@
 
 <div class="settings-page-container">
     <div class="page-header settings-page-header">
-        <h1 class="page-title">⚙️ Inställningar</h1>
+        <h1 class="page-title">Inställningar</h1>
     </div>
 
     <div class="settings-sections-grid">
         <section class="detail-card settings-card settings-appearance-card" aria-label="Utseende">
             <div class="settings-card-header">
-                <h2 class="detail-card-title">🎨 Utseende</h2>
+                <h2 class="detail-card-title">Utseende</h2>
                 <p class="settings-section-desc">
                     Välj hur PHEW! ska se ut på den här enheten.
                 </p>
@@ -62,7 +62,9 @@
                         </span>
                     </span>
                     <span class="settings-theme-option-label-row">
-                        <span class="settings-theme-option-icon" aria-hidden="true">☀️</span>
+                        <span class="settings-theme-option-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.WeatherSunny())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
                         <span class="settings-theme-option-text">Ljust</span>
                     </span>
                 </button>
@@ -91,7 +93,9 @@
                         </span>
                     </span>
                     <span class="settings-theme-option-label-row">
-                        <span class="settings-theme-option-icon" aria-hidden="true">🌙</span>
+                        <span class="settings-theme-option-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.WeatherMoon())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
                         <span class="settings-theme-option-text">Mörkt</span>
                     </span>
                 </button>
@@ -120,7 +124,9 @@
                         </span>
                     </span>
                     <span class="settings-theme-option-label-row">
-                        <span class="settings-theme-option-icon" aria-hidden="true">🖥️</span>
+                        <span class="settings-theme-option-icon" aria-hidden="true">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.Desktop())" Color="Color.Custom" CustomColor="currentColor" />
+                        </span>
                         <span class="settings-theme-option-text">System</span>
                     </span>
                 </button>
@@ -132,7 +138,7 @@
                  data-phew-unsaved="@(activeDraft?.IsDirty == true ? "true" : null)"
                  data-phew-pending="@((isBusy || isSavingMember) ? "true" : null)">
             <div class="settings-card-header">
-                <h2 class="detail-card-title">👥 Familjemedlemmar (@activeMembers.Count)</h2>
+                <h2 class="detail-card-title">Familjemedlemmar (@activeMembers.Count)</h2>
             </div>
 
             @if (!Connectivity.IsEffectivelyOnline)
@@ -182,7 +188,6 @@
                             var editToggleId = $"settings-member-edit-btn-{member.Id}";
                             var editorId = $"settings-member-editor-{member.Id}";
                             var nameInputId = $"settings-member-name-input-{member.Id}";
-                            var colorLabelId = $"settings-member-color-label-{member.Id}";
 
                             <div @key="member.Id"
                                  class="settings-member-row @(isEditing ? "is-editing" : "")"
@@ -196,7 +201,7 @@
                                     <div class="settings-member-actions">
                                         <button type="button"
                                                 id="@editToggleId"
-                                                class="btn-secondary-custom settings-icon-btn settings-member-edit-btn @(isEditing ? "is-open" : "")"
+                                                class="settings-icon-btn settings-member-edit-btn"
                                                 title="@($"Redigera {member.Name}")"
                                                 aria-label="@($"Redigera {member.Name}")"
                                                 aria-expanded="@(isEditing ? "true" : "false")"
@@ -236,45 +241,27 @@
                                             </div>
 
                                             <div class="settings-editor-field">
-                                                <span class="settings-editor-label" id="@colorLabelId">Personlig färg</span>
-                                                <div class="settings-color-grid" role="group" aria-labelledby="@colorLabelId">
-                                                    @foreach (var option in FamilyMemberColorPalette.Options)
-                                                    {
-                                                        var isSelected = string.Equals(activeDraft.DraftColorKey, option.Key, StringComparison.Ordinal);
-                                                        <button type="button"
-                                                                class="settings-color-option @(isSelected ? "is-selected" : "")"
-                                                                data-color-option="@option.Key"
-                                                                aria-label="@option.SwedishName"
-                                                                aria-pressed="@(isSelected ? "true" : "false")"
-                                                                disabled="@isSavingMember"
-                                                                @onclick="@(() => SelectDraftColor(option.Key))">
-                                                            <span class="settings-color-option-swatch"
-                                                                  style="@($"--member-color: {option.Hex};")"
-                                                                  aria-hidden="true">
-                                                                @if (isSelected)
-                                                                {
-                                                                    <span class="settings-color-option-check" aria-hidden="true">✓</span>
-                                                                }
-                                                            </span>
-                                                            <span class="settings-color-option-label">@option.SwedishName</span>
-                                                        </button>
-                                                    }
-                                                </div>
+                                                <span class="settings-editor-label">Personlig färg</span>
+                                                <ColorSwatchPicker Options="MemberColors" Label="Personlig färg" AllowCustom="true"
+                                                                   Value="@activeDraft.DraftColorKey"
+                                                                   ValueChanged="SelectDraftColor"
+                                                                   Disabled="@isSavingMember" />
+                                                <span class="settings-selected-color" aria-live="polite">Vald färg: @FamilyMemberColorPalette.ResolveOrDefault(activeDraft.DraftColorKey).SwedishName</span>
                                             </div>
 
                                             <ContextualFeedback State="editorErrorFeedback" CssClass="settings-inline-error" />
 
-                                            <div class="settings-member-editor-actions">
-                                                <button type="button"
-                                                        class="btn-secondary-custom settings-editor-cancel-btn"
-                                                        disabled="@isSavingMember"
-                                                        @onclick="CancelEdit">
-                                                    Avbryt
-                                                </button>
+                                            <div class="category-inline-actions">
                                                 <button type="submit"
                                                         class="btn-primary-custom settings-editor-save-btn"
                                                         disabled="@(isSavingMember || !CanSaveDraft)">
                                                     Spara
+                                                </button>
+                                                <button type="button"
+                                                        class="category-inline-cancel-btn settings-editor-cancel-btn"
+                                                        disabled="@isSavingMember"
+                                                        @onclick="CancelEdit">
+                                                    Avbryt
                                                 </button>
                                             </div>
                                         </form>
@@ -301,9 +288,9 @@
 
         <section class="detail-card settings-card settings-notifications-card" aria-label="Notiser">
             <div class="settings-card-header">
-                <h2 class="detail-card-title">🔔 Notiser</h2>
+                <h2 class="detail-card-title">Notiser</h2>
                 <p class="settings-section-desc">
-                    Notisinställningarna gäller bara den här enheten och webbläsaren, inte globalt för alla familjemedlemmar.
+                    Inställningen gäller endast den här enheten och webbläsaren.
                 </p>
             </div>
 
@@ -315,14 +302,13 @@
             <div class="settings-about-layout">
                 <img src="/phew-logo.webp"
                      alt="PHEW! – Family life, sorted."
-                     width="136"
-                     height="136"
+                     width="88"
+                     height="88"
                      class="settings-about-logo"
                      loading="lazy"
                      decoding="async" />
                 <div class="settings-about-body">
                     <h2 class="detail-card-title settings-about-title">Om PHEW!</h2>
-                    <p class="settings-about-tagline">Family life, sorted.</p>
                     <p class="settings-section-desc settings-about-desc">
                         Vardagsorganisation för familjen — recept, veckomeny, inköpslista, kalender och att göra-listor på ett ställe.
                     </p>
@@ -351,6 +337,10 @@
                OnCancel="CancelDiscardDraft" />
 
 @code {
+    private static readonly ColorSwatchPicker.Option[] MemberColors = FamilyMemberColorPalette.Options
+        .Select(color => new ColorSwatchPicker.Option(color.Key, color.Hex, color.SwedishName))
+        .ToArray();
+
     private static readonly StringComparer SwedishNameComparer =
         StringComparer.Create(CultureInfo.GetCultureInfo("sv-SE"), ignoreCase: true);
 

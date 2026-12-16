@@ -54,6 +54,7 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
 
 ### B. Tidigare implementerade funktioner som saknar fysisk/formell ägarstängning
 - [ ] **`TODO-1B.2C` (Att göra — interaktion, `localStorage`-listval, `Escape`-fokus, livscykel):** Implementerad lokalt (portad till `Phew.Client/Pages/TodoPage.razor`). *Fysisk/webbläsarverifiering återstår — blockerar `TODO-1C`.*
+- [ ] **`SETTINGS-UX-1.1` / `SETTINGS-UX-1.2` (Inställningar)** Implementerade lokalt. Kategorier och familjemedlemmar delar färgväljare med egna färger och kontrastanpassad bock. Familjens 12 förval finns kvar. Egna färger sparas i befintligt `ColorKey` och visas även i kalendern, att göra-listor och receptbetyg. Ägarens Android-verifiering i båda teman återstår för färgval, vänsterställd Spara, diskret Avbryt och transparent uppåtpil. Övriga delar av `SETTINGS-UX-1` är visuellt godkända på Android.
 - [ ] **`FAM-COLOR-1.1` / `1.1a` (Enhetlig inline-redigering av familjemedlem):** Implementerad lokalt (portad till `Phew.Client/Pages/SettingsPage.razor`). *Fysisk enhetsverifiering återstår.*
 - [ ] **`BUG-1` (Midnattsomslag):** Tidszonsmedveten live-beräkning i `SwedishLocalDateProvider` + `local-date.js`. *Fysisk midnatts- och vilolägesverifiering återstår.*
 - [ ] **`SHOP-UX` — Enhetlig inköpsförslagsdialog (`ShoppingProposalDialog`, `Implementerad lokalt (inväntar ägarverifiering)`):**

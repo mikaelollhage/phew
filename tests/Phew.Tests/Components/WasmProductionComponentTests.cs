@@ -1645,9 +1645,94 @@ public class WasmProductionComponentTests : TestContext
             cut.Find("#settings-theme-system-btn").Should().NotBeNull();
             cut.Markup.Should().Contain("Anna");
             cut.Markup.Should().Contain("Erik");
-            cut.Markup.Should().Contain("Påminnelser och pushnotiser");
+            cut.Find(".settings-notifications-card h2").TextContent.Should().Be("Notiser");
+            cut.Find(".calendar-push-info-title").TextContent.Trim().Should().Be("Kalenderpåminnelser");
+            cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Avstängd");
+            cut.Find(".calendar-push-enable-btn").TextContent.Trim().Should().Be("Aktivera påminnelser");
             cut.Markup.Should().Contain("Om PHEW!");
         });
+    }
+
+    [Fact]
+    public void SettingsPage_OnlyExpandsOneMember_AndPreviewsDraftColor()
+    {
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForElement("#settings-member-edit-btn-2").Click();
+        cut.Find("#settings-member-edit-btn-1").Click();
+        cut.FindAll(".settings-member-editor").Should().ContainSingle();
+        cut.Find("#settings-member-edit-btn-1").GetAttribute("aria-expanded").Should().Be("true");
+        cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeTrue();
+
+        cut.Find(".settings-member-editor .category-color-palette > :last-child input[type=color]")
+            .GetAttribute("value").Should().BeEquivalentTo(FamilyMemberColorPalette.Options[0].Hex);
+        cut.FindAll(".settings-member-edit-form .category-inline-actions button")
+            .Select(button => button.TextContent.Trim()).Should().Equal("Spara", "Avbryt");
+        cut.FindAll(".settings-member-editor .category-color-swatch-circle")
+            .Select(swatch => swatch.GetAttribute("style"))
+            .Should().Equal(FamilyMemberColorPalette.Options.Select(color => $"background-color: {color.Hex};"));
+        cut.FindAll("[data-color-option]").Select(b => b.GetAttribute("aria-label"))
+            .Should().Equal(FamilyMemberColorPalette.Options.Select(o => o.SwedishName));
+        cut.Find("[data-color-option='indigo']").Click();
+        cut.Find(".settings-selected-color").TextContent.Should().Be("Vald färg: Indigo");
+        cut.FindAll("[data-color-option][aria-pressed='true']").Should().ContainSingle()
+            .Which.GetAttribute("data-color-option").Should().Be("indigo");
+        cut.Find(".is-editing .family-member-color-dot").GetAttribute("data-color-key")
+            .Should().Be(FamilyMemberColorPalette.DefaultKey);
+        cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".settings-member-edit-input").Input(" ");
+        cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void SettingsPage_CustomMemberColor_CanBeEditedSavedReopenedAndCancelled()
+    {
+        var member = new FamilyMemberSummaryDto { Id = 1, Name = "Anna", ColorKey = "#000000", IsActive = true };
+        _httpHandler.MapGet("/api/v1/family-members", () => new[] { member });
+        UpdateFamilyMemberRequest? saved = null;
+        _httpHandler.MapPut("/api/v1/family-members/1", async request =>
+        {
+            saved = await request.Content!.ReadFromJsonAsync<UpdateFamilyMemberRequest>();
+            member.ColorKey = saved!.ColorKey;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(member) };
+        });
+
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForElement("#settings-member-edit-btn-1").Click();
+        cut.Find(".category-color-custom-input").GetAttribute("value").Should().Be("#000000");
+        cut.Find(".category-color-custom-wrap.selected .category-color-custom-swatch").InnerHtml.Should().Contain("#ffffff");
+        cut.Find(".settings-editor-save-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".category-color-custom-input").Change("#ffffff");
+        cut.Find(".category-color-custom-swatch").InnerHtml.Should().Contain("#000000");
+        cut.Find(".settings-selected-color").TextContent.Should().Contain("#ffffff");
+        cut.Find(".settings-member-edit-form").Submit();
+        cut.WaitForAssertion(() => cut.Find(".family-member-color-dot").GetAttribute("style").Should().Contain("#ffffff"));
+        saved!.ExpectedOriginalColorKey.Should().Be("#000000");
+        saved.ColorKey.Should().Be("#ffffff");
+
+        cut.Find("#settings-member-edit-btn-1").Click();
+        cut.Find(".category-color-custom-input").GetAttribute("value").Should().Be("#ffffff");
+        cut.Find("[data-color-option='indigo']").Click();
+        cut.Find(".category-color-custom-wrap").ClassList.Should().NotContain("selected");
+        cut.Find(".settings-editor-cancel-btn").Click();
+        cut.Find(".family-member-color-dot").GetAttribute("style").Should().Contain("#ffffff");
+    }
+
+    [Theory]
+    [InlineData(false, "default", "Stöds ej")]
+    [InlineData(true, "denied", "Blockerad")]
+    [InlineData(true, "granted", "Aktiverad")]
+    public void SettingsPage_ShowsDeviceReminderStatus(bool supported, string permission, string status)
+    {
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = supported, Permission = permission
+            });
+        _httpHandler.MapGet("/api/v1/push/status", () => new PushStatusResponseDto { IsSubscribed = true });
+
+        var cut = RenderComponent<SettingsPage>();
+        cut.WaitForElement(".calendar-push-status-badge").TextContent.Should().Be(status);
+        cut.FindAll(".calendar-push-disable-btn").Count.Should().Be(permission == "granted" ? 1 : 0);
     }
 
     [Fact]
@@ -2900,12 +2985,17 @@ public class WasmProductionComponentTests : TestContext
         // Edit via overflow menu
         cut.Find("#category-menu-btn-1").Click();
         cut.Find("#category-edit-menu-btn-1").Click();
+        cut.Find(".category-color-swatch-btn[aria-pressed='true']").GetAttribute("data-color-option").Should().Be("#e07a5f");
+        cut.Find(".category-color-custom-input").Change("#123456");
+        cut.Find(".category-color-custom-wrap").ClassList.Should().Contain("selected");
+        cut.Find("[data-color-option='#264653']").Click();
         cut.Find("#category-edit-name-1").Input("Husmanskost");
         cut.Find("#category-edit-save-1").Click();
 
         cut.WaitForAssertion(() =>
         {
             cut.Markup.Should().Contain("Husmanskost");
+            categories[0].ColorHex.Should().Be("#264653");
             cut.Markup.Should().Contain("6 recept");
         });
 
@@ -3056,7 +3146,7 @@ public class WasmProductionComponentTests : TestContext
             new() { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
             new() { Id = 2, Name = "Mamma", ColorKey = "rose", IsActive = true, SortOrder = 2 },
             new() { Id = 3, Name = "Ebba", ColorKey = "ochre", IsActive = true, SortOrder = 3 },
-            new() { Id = 4, Name = "Saga", ColorKey = "lavender", IsActive = true, SortOrder = 4 }
+            new() { Id = 4, Name = "Saga", ColorKey = "#fefefe", IsActive = true, SortOrder = 4 }
         };
 
         var singleMemberEvent = new CalendarOccurrenceDto
@@ -3138,7 +3228,7 @@ public class WasmProductionComponentTests : TestContext
         var multiSegments = multiItem.QuerySelectorAll(".calendar-event-color-segment");
         multiSegments.Should().HaveCount(4);
         multiSegments.Select(s => s.GetAttribute("data-color-key"))
-            .Should().Equal("dusty-blue", "rose", "ochre", "lavender");
+            .Should().Equal("dusty-blue", "rose", "ochre", "#fefefe");
 
         // Collapsed summary preserves "4 deltagare" while expanded details display all actual names inline with colored dots
         multiItem.QuerySelector(".calendar-event-participant-text")!.TextContent.Trim().Should().Be("4 deltagare");
@@ -3146,8 +3236,11 @@ public class WasmProductionComponentTests : TestContext
         expandedDetails.TextContent.Should().NotContain("4 deltagare");
         var dots = expandedDetails.QuerySelectorAll(".family-member-color-dot");
         dots.Should().HaveCount(4);
+        multiSegments[3].GetAttribute("style").Should().Contain("#fefefe");
+        dots[3].GetAttribute("style").Should().Contain("#fefefe");
+        expandedDetails.QuerySelectorAll(".family-member-label-text[style]").Should().BeEmpty();
         dots.Select(d => d.GetAttribute("data-color-key"))
-            .Should().Equal("dusty-blue", "rose", "ochre", "lavender");
+            .Should().Equal("dusty-blue", "rose", "ochre", "#fefefe");
         expandedDetails.QuerySelectorAll(".family-member-label-text").Select(l => l.TextContent.Trim())
             .Should().Equal("Pappa", "Mamma", "Ebba", "Saga");
         expandedDetails.QuerySelectorAll(".calendar-participant-separator").Should().HaveCount(3);

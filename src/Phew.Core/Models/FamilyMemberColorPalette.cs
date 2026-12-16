@@ -33,8 +33,7 @@ public static class FamilyMemberColorPalette
 
     public static bool TryNormalizeKey(string? colorKey, out string normalizedKey)
     {
-        if (!string.IsNullOrWhiteSpace(colorKey)
-            && OptionsByKey.TryGetValue(colorKey.Trim(), out var option))
+        if (TryGetOption(colorKey, out var option))
         {
             normalizedKey = option.Key;
             return true;
@@ -49,10 +48,19 @@ public static class FamilyMemberColorPalette
 
     public static bool TryGetOption(string? colorKey, out FamilyMemberColorOption option)
     {
-        if (!string.IsNullOrWhiteSpace(colorKey)
-            && OptionsByKey.TryGetValue(colorKey.Trim(), out var found))
+        var key = colorKey?.Trim();
+        if (key != null && OptionsByKey.TryGetValue(key, out var found))
         {
             option = found;
+            return true;
+        }
+
+        // Color keys flow into inline styles. Only accept opaque six-digit RGB values.
+        if (key is { Length: 7 } && key[0] == '#' && key.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
+        {
+            var hex = key.ToLowerInvariant();
+            option = Options.FirstOrDefault(o => string.Equals(o.Hex, hex, StringComparison.OrdinalIgnoreCase))
+                ?? new FamilyMemberColorOption(hex, $"Egen färg ({hex})", hex);
             return true;
         }
 

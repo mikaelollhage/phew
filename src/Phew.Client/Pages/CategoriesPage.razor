@@ -75,45 +75,9 @@
 
                 <div class="category-inline-field">
                     <span class="category-inline-label">Färg</span>
-                    <div class="category-color-palette" role="group" aria-label="Färg">
-                        @foreach (var color in presetColors)
-                        {
-                            var isSelected = string.Equals(createColor, color, StringComparison.OrdinalIgnoreCase);
-                            <button type="button"
-                                    class="category-color-swatch-btn @(isSelected ? "selected" : "")"
-                                    disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)"
-                                    @onclick="@(() => createColor = color)"
-                                    aria-label="@($"Välj färg {color}")"
-                                    aria-pressed="@(isSelected ? "true" : "false")"
-                                    title="@color">
-                                <span class="category-color-swatch-circle" style="background-color: @color;" aria-hidden="true">
-                                    @if (isSelected)
-                                    {
-                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="#ffffff" />
-                                    }
-                                </span>
-                            </button>
-                        }
-                        @{
-                            var isCustomCreateColor = !IsPresetColor(createColor);
-                        }
-                        <label class="category-color-custom-wrap @(isCustomCreateColor ? "selected" : "")"
-                               title="Välj egen färg">
-                            <span class="category-color-custom-swatch"
-                                  style="@(isCustomCreateColor ? $"background: {createColor};" : null)"
-                                  aria-hidden="true">
-                                @if (isCustomCreateColor)
-                                {
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="#ffffff" />
-                                }
-                            </span>
-                            <input type="color"
-                                   class="category-color-custom-input"
-                                   @bind="createColor"
-                                   disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)"
-                                   aria-label="Välj egen färg" />
-                        </label>
-                    </div>
+                    <ColorSwatchPicker Options="PresetColors" Label="Färg" AllowCustom="true"
+                                       @bind-Value="createColor"
+                                       Disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)" />
                 </div>
 
                 @if (createFeedback.HasMessage)
@@ -205,45 +169,9 @@
 
                                 <div class="category-inline-field">
                                     <span class="category-inline-label">Färg</span>
-                                    <div class="category-color-palette" role="group" aria-label="Färg">
-                                        @foreach (var color in presetColors)
-                                        {
-                                            var isSelected = string.Equals(editColor, color, StringComparison.OrdinalIgnoreCase);
-                                            <button type="button"
-                                                    class="category-color-swatch-btn @(isSelected ? "selected" : "")"
-                                                    disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)"
-                                                    @onclick="@(() => editColor = color)"
-                                                    aria-label="@($"Välj färg {color}")"
-                                                    aria-pressed="@(isSelected ? "true" : "false")"
-                                                    title="@color">
-                                                <span class="category-color-swatch-circle" style="background-color: @color;" aria-hidden="true">
-                                                    @if (isSelected)
-                                                    {
-                                                        <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="#ffffff" />
-                                                    }
-                                                </span>
-                                            </button>
-                                        }
-                                        @{
-                                            var isCustomEditColor = !IsPresetColor(editColor);
-                                        }
-                                        <label class="category-color-custom-wrap @(isCustomEditColor ? "selected" : "")"
-                                               title="Välj egen färg">
-                                            <span class="category-color-custom-swatch"
-                                                  style="@(isCustomEditColor ? $"background: {editColor};" : null)"
-                                                  aria-hidden="true">
-                                                @if (isCustomEditColor)
-                                                {
-                                                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="#ffffff" />
-                                                }
-                                            </span>
-                                            <input type="color"
-                                                   class="category-color-custom-input"
-                                                   @bind="editColor"
-                                                   disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)"
-                                                   aria-label="Välj egen färg" />
-                                        </label>
-                                    </div>
+                                    <ColorSwatchPicker Options="PresetColors" Label="Färg" AllowCustom="true"
+                                                       @bind-Value="editColor"
+                                                       Disabled="@(!Connectivity.IsEffectivelyOnline || isMutating)" />
                                 </div>
 
                                 @if (editFeedback.HasMessage)
@@ -387,13 +315,10 @@
     private readonly FeedbackState editFeedback = new();
     private readonly FeedbackState listFeedback = new();
 
-    private readonly List<string> presetColors = new()
+    private static readonly ColorSwatchPicker.Option[] PresetColors = new[]
     {
         "#397b4d", "#8bcb91", "#e07a5f", "#f2a65a", "#e76f51", "#2a9d8f", "#264653", "#e9c46a", "#8ab17d", "#9d4edd", "#3a86ff"
-    };
-
-    private bool IsPresetColor(string color) =>
-        presetColors.Any(p => string.Equals(p, color, StringComparison.OrdinalIgnoreCase));
+    }.Select(hex => new ColorSwatchPicker.Option(hex, hex, $"Välj färg {hex}")).ToArray();
 
     protected override async Task OnInitializedAsync()
     {

@@ -8333,37 +8333,24 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   color: var(--rb-danger);
 }
 
-.calendar-push-info-card {
-  margin-top: 24px;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  background-color: var(--rb-bg-card);
-  border: 1px solid var(--rb-border);
-  border-radius: var(--rb-radius-md);
-}
-
-.calendar-push-info-icon {
-  font-size: 20px;
-  line-height: 1.2;
-}
-
 .calendar-push-info-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 14px;
   font-weight: 600;
   color: var(--rb-text-primary);
-  margin-bottom: 2px;
+  margin: 0;
+}
+
+.calendar-push-info-title span {
+  display: inline-flex;
+  color: var(--rb-accent);
 }
 
 .calendar-push-info-desc {
   font-size: 13px;
   color: var(--rb-text-secondary);
-}
-
-.calendar-push-info-body {
-  flex: 1;
-  min-width: 0;
 }
 
 .calendar-push-header-row {
@@ -8416,6 +8403,12 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   margin-top: 12px;
 }
 
+.calendar-push-actions button {
+  min-height: 44px;
+  flex: 1 1 auto;
+  white-space: normal;
+}
+
 .calendar-push-feedback:not(.rb-feedback-floating) {
   margin-top: 12px;
   margin-bottom: 0;
@@ -8432,13 +8425,6 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 4px;
-}
-
-.calendar-push-dialog .calendar-push-info-card {
-  margin-top: 0;
-  padding: 0;
-  border: none;
-  background-color: transparent;
 }
 
 /* Calendar Modals */
@@ -9806,7 +9792,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 
 .settings-sections-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -9878,21 +9864,23 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   margin: 8px 0 0;
 }
 
-.settings-member-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
+.settings-member-row {
+  padding: 0 6px 0 10px;
 }
 
-.settings-member-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
-  background-color: var(--rb-bg-surface);
-  border: 1px solid var(--rb-border);
+.settings-member-row + .settings-member-row {
+  border-top: 1px solid var(--rb-border);
+}
+
+/* Paint the expanded outline without changing header geometry. */
+.settings-member-row.is-editing {
   border-radius: var(--rb-radius-md);
+  box-shadow: inset 0 0 0 1px var(--rb-accent-border);
+}
+
+.settings-member-row.is-editing,
+.settings-member-row.is-editing + .settings-member-row {
+  border-top-color: transparent;
 }
 
 .settings-member-row-main {
@@ -9913,7 +9901,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 .settings-member-name {
   flex: 1;
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--rb-text-primary);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -9957,19 +9945,36 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 /* Settings unified inline family member editor (FAM-COLOR-1.1) */
-.settings-member-edit-btn.is-open {
-  border-color: var(--rb-accent);
+.settings-member-edit-btn {
+  border: 0;
+  background: transparent;
+  color: var(--rb-text-secondary);
+  border-radius: var(--rb-radius-sm);
+  cursor: pointer;
+}
+
+.settings-member-edit-btn:focus-visible {
+  outline: 2px solid var(--rb-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-member-edit-btn:hover:not(:disabled) {
+    background-color: var(--rb-bg-elevated);
+    color: var(--rb-text-primary);
+  }
+}
+
+.settings-member-edit-btn:active:not(:disabled) {
+  color: var(--rb-accent);
   background-color: var(--rb-accent-subtle);
 }
 
 .settings-member-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 10px 10px;
-  border-top: 1px solid var(--rb-border-subtle);
-  background-color: var(--rb-bg-card);
-  border-radius: var(--rb-radius-sm);
+  gap: 8px;
+  padding: 0 4px 4px 0;
 }
 
 .settings-member-edit-form {
@@ -9989,25 +9994,6 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   font-size: 13px;
   font-weight: 600;
   color: var(--rb-text-secondary);
-}
-
-.settings-member-editor-actions {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.settings-editor-cancel-btn,
-.settings-editor-save-btn {
-  min-height: 44px;
-  padding: 0 16px;
-}
-
-.settings-editor-save-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .settings-editor-separator {
@@ -10051,88 +10037,9 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   cursor: wait;
 }
 
-.settings-color-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-@media (max-width: 359px) {
-  .settings-color-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.settings-color-option {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 44px;
-  min-height: 56px;
-  padding: 6px 4px;
-  border: 1px solid var(--rb-border);
-  border-radius: var(--rb-radius-sm);
-  background-color: var(--rb-bg-surface);
-  color: var(--rb-text-secondary);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.2;
-  cursor: pointer;
-  text-align: center;
-}
-
-.settings-color-option:hover:not(:disabled) {
-  border-color: var(--rb-accent-border);
-  color: var(--rb-text-primary);
-}
-
-.settings-color-option.is-selected {
-  border-color: var(--rb-accent);
-  background-color: var(--rb-select-row-bg);
-  color: var(--rb-text-primary);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--rb-accent);
-}
-
-.settings-color-option:focus-visible {
-  outline: 2px solid var(--rb-focus-ring);
-  outline-offset: 2px;
-}
-
-.settings-color-option:disabled {
-  opacity: 0.65;
-  cursor: wait;
-}
-
-.settings-color-option-swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background-color: var(--member-color, #7B9C85);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+.settings-selected-color {
   font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-[data-theme="light"] .settings-color-option-swatch {
-  box-shadow: inset 0 0 0 1px rgba(23, 70, 56, 0.18);
-}
-
-.settings-color-option-check {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-
-.settings-color-option-label {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+  color: var(--rb-text-secondary);
 }
 
 .settings-member-actions {
@@ -10148,14 +10055,10 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   min-height: 44px;
 }
 
-.settings-notifications-card .calendar-push-info-card {
-  margin-top: 4px;
-}
-
 /* Theme Preference Selector (BRAND-1F: Utseende) */
 .settings-theme-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 78px), 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -10191,7 +10094,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   border-color: var(--rb-accent);
   background-color: var(--rb-accent-subtle);
   color: var(--rb-text-primary);
-  box-shadow: 0 0 0 1px var(--rb-accent);
+  box-shadow: inset 0 0 0 1px var(--rb-accent);
 }
 
 .settings-theme-option-btn:focus-visible {
@@ -10367,15 +10270,8 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .settings-theme-option-icon {
-  font-size: 14px;
-  line-height: 1;
+  display: inline-flex;
   flex-shrink: 0;
-}
-
-.settings-theme-option-text {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Understated Om PHEW! section on Settings page (B12) */
@@ -10386,53 +10282,27 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 
 .settings-about-layout {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
+  text-align: center;
+  gap: 4px;
 }
 
 .settings-about-logo {
-  width: 96px;
-  height: 96px;
+  width: 88px;
+  height: 88px;
   aspect-ratio: 1 / 1;
   object-fit: contain;
   flex-shrink: 0;
 }
 
-.settings-about-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 .settings-about-title {
-  font-size: 16px;
+  justify-content: center;
   margin-bottom: 0;
 }
 
-.settings-about-tagline {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--rb-accent);
-  margin: 0;
-}
-
 .settings-about-desc {
-  margin-top: 4px;
-}
-
-@media (max-width: 480px) {
-  .settings-about-layout {
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 10px;
-  }
-
-  .settings-about-logo {
-    width: 112px;
-    height: 112px;
-  }
+  max-width: 48ch;
 }
 
 @media (max-width: 380px) {

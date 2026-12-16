@@ -3,99 +3,101 @@
 @inject ConnectivityService Connectivity
 @inject IJSRuntime JSRuntime
 
-<section class="calendar-push-info-card calendar-push-settings-card" aria-label="Påminnelser och pushnotiser">
-    <div class="calendar-push-info-icon" aria-hidden="true">🔔</div>
-    <div class="calendar-push-info-body">
-        <div class="calendar-push-header-row">
-            <h2 class="calendar-push-info-title">Påminnelser och pushnotiser</h2>
-            @if (!_isChecking)
-            {
-                <span class="calendar-push-status-badge @GetStatusBadgeClass()">@GetStatusText()</span>
-            }
-        </div>
+<div class="calendar-push-settings-card">
+    <div class="calendar-push-header-row">
+        <h3 class="calendar-push-info-title">
+            <span aria-hidden="true">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Alert())" Color="Color.Custom" CustomColor="currentColor" />
+            </span>
+            Kalenderpåminnelser
+        </h3>
+        @if (!_isChecking)
+        {
+            <span class="calendar-push-status-badge @GetStatusBadgeClass()">@GetStatusText()</span>
+        }
+    </div>
 
-        @if (_isChecking)
+    @if (_isChecking)
+    {
+        <p class="calendar-push-info-desc">Kontrollerar pushstöd för den här enheten...</p>
+    }
+    else if (!_envState.IsSupported)
+    {
+        @if (_envState.IsIos && !_envState.IsStandalone)
         {
-            <p class="calendar-push-info-desc">Kontrollerar pushstöd för den här enheten...</p>
-        }
-        else if (!_envState.IsSupported)
-        {
-            @if (_envState.IsIos && !_envState.IsStandalone)
-            {
-                <p class="calendar-push-info-desc">
-                    På iPhone och iPad krävs att PHEW! öppnas som installerad webbapp (PWA) för att pushnotiser ska fungera.
-                    Tryck på dela-knappen i Safari och välj <strong>Lägg till på hemskärmen</strong>, och öppna sedan appen från hemskärmen.
-                </p>
-            }
-            else
-            {
-                <p class="calendar-push-info-desc">
-                    Den här webbläsaren eller enheten stöder inte Web Push-notiser. Dina påminnelseval sparas ändå på varje händelse.
-                </p>
-            }
-        }
-        else if (!Connectivity.IsEffectivelyOnline)
-        {
-            <p class="calendar-push-info-desc">Notisinställningar kräver serveranslutning.</p>
+            <p class="calendar-push-info-desc">
+                På iPhone och iPad krävs att PHEW! öppnas som installerad webbapp (PWA) för att pushnotiser ska fungera.
+                Tryck på dela-knappen i Safari och välj <strong>Lägg till på hemskärmen</strong>, och öppna sedan appen från hemskärmen.
+            </p>
         }
         else
         {
             <p class="calendar-push-info-desc">
-                @if (_isSubscribed)
-                {
-                    <span>Påminnelser är aktiverade på den här enheten.</span>
-                }
-                else if (string.Equals(_envState.Permission, "denied", StringComparison.OrdinalIgnoreCase))
-                {
-                    <span>Notisbehörighet är blockerad i webbläsaren. Tillåt notiser för PHEW! i webbläsarens eller enhetens inställningar och försök igen.</span>
-                }
-                else
-                {
-                    <span>Aktivera pushnotiser för att få kalenderpåminnelser direkt till den här enheten.</span>
-                }
+                Den här webbläsaren eller enheten stöder inte Web Push-notiser. Dina påminnelseval sparas ändå på varje händelse.
             </p>
-
-            @if (_envState.IsIos)
+        }
+    }
+    else if (!Connectivity.IsEffectivelyOnline)
+    {
+        <p class="calendar-push-info-desc">Notisinställningar kräver serveranslutning.</p>
+    }
+    else
+    {
+        <p class="calendar-push-info-desc">
+            @if (_isSubscribed)
             {
-                <p class="calendar-push-ios-hint">
-                    iPhone/iPad: kräver iOS 16.4+ och att appen är installerad på hemskärmen.
-                </p>
+                <span>Påminnelser är aktiverade på den här enheten.</span>
             }
+            else if (string.Equals(_envState.Permission, "denied", StringComparison.OrdinalIgnoreCase))
+            {
+                <span>Notisbehörighet är blockerad i webbläsaren. Tillåt notiser för PHEW! i webbläsarens eller enhetens inställningar och försök igen.</span>
+            }
+            else
+            {
+                <span>Få påminnelser om kommande aktiviteter.</span>
+            }
+        </p>
 
-            <div class="calendar-push-actions">
-                @if (!_isSubscribed)
-                {
-                    <button type="button"
-                            @ref="_enableButtonRef"
-                            class="btn-primary-custom btn-sm calendar-push-enable-btn"
-                            disabled="@_isBusy">
-                        Aktivera påminnelser
-                    </button>
-                }
-                else
-                {
-                    <button type="button"
-                            class="btn-secondary-custom btn-sm calendar-push-test-btn"
-                            disabled="@_isBusy"
-                            @onclick="SendTestNotificationAsync">
-                        Skicka testnotis
-                    </button>
-
-                    <button type="button"
-                            class="btn-secondary-custom btn-sm calendar-push-disable-btn"
-                            disabled="@_isBusy"
-                            @onclick="DisablePushAsync">
-                        Avaktivera påminnelser
-                    </button>
-                }
-            </div>
+        @if (_envState.IsIos)
+        {
+            <p class="calendar-push-ios-hint">
+                iPhone/iPad: kräver iOS 16.4+ och att appen är installerad på hemskärmen.
+            </p>
         }
 
-        <ContextualFeedback State="_feedback"
-                            Floating="@_feedback.IsSuccess"
-                            CssClass="calendar-push-feedback" />
-    </div>
-</section>
+        <div class="calendar-push-actions">
+            @if (!_isSubscribed)
+            {
+                <button type="button"
+                        @ref="_enableButtonRef"
+                        class="btn-primary-custom btn-sm calendar-push-enable-btn"
+                        disabled="@_isBusy">
+                    Aktivera påminnelser
+                </button>
+            }
+            else
+            {
+                <button type="button"
+                        class="btn-secondary-custom btn-sm calendar-push-test-btn"
+                        disabled="@_isBusy"
+                        @onclick="SendTestNotificationAsync">
+                    Skicka testnotis
+                </button>
+
+                <button type="button"
+                        class="btn-secondary-custom btn-sm calendar-push-disable-btn"
+                        disabled="@_isBusy"
+                        @onclick="DisablePushAsync">
+                    Avaktivera påminnelser
+                </button>
+            }
+        </div>
+    }
+
+    <ContextualFeedback State="_feedback"
+                        Floating="@_feedback.IsSuccess"
+                        CssClass="calendar-push-feedback" />
+</div>
 
 @code {
     [Parameter] public EventCallback OnSuccessFeedbackShown { get; set; }

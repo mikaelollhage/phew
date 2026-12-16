@@ -1,0 +1,71 @@
+<div class="category-color-palette" role="group" aria-label="@Label">
+    @foreach (var color in Options)
+    {
+        var isSelected = string.Equals(Value, color.Value, StringComparison.OrdinalIgnoreCase);
+        <button type="button"
+                class="category-color-swatch-btn @(isSelected ? "selected" : "")"
+                disabled="@Disabled"
+                @onclick="@(() => ValueChanged.InvokeAsync(color.Value))"
+                aria-label="@color.Label"
+                data-color-option="@color.Value"
+                aria-pressed="@(isSelected ? "true" : "false")"
+                title="@color.Label">
+            <span class="category-color-swatch-circle" style="background-color: @color.Hex;" aria-hidden="true">
+                @if (isSelected)
+                {
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="#ffffff" />
+                }
+            </span>
+        </button>
+    }
+    @if (AllowCustom)
+    {
+        var preset = Options.FirstOrDefault(option => string.Equals(option.Value, Value, StringComparison.OrdinalIgnoreCase));
+        var isCustom = preset is null;
+        var inputHex = preset?.Hex ?? Value;
+        <label class="category-color-custom-wrap @(isCustom ? "selected" : "")"
+               title="Välj egen färg">
+            <span class="category-color-custom-swatch"
+                  style="@(isCustom ? $"background: {Value};" : null)"
+                  aria-hidden="true">
+                @if (isCustom)
+                {
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="@CheckmarkColor(inputHex)" />
+                }
+            </span>
+            <input type="color"
+                   class="category-color-custom-input"
+                   @bind:get="inputHex" @bind:set="@((string value) => ValueChanged.InvokeAsync(value))"
+                   disabled="@Disabled"
+                   aria-label="Välj egen färg" />
+        </label>
+    }
+</div>
+
+@code {
+    // Choose the higher-contrast foreground for arbitrary custom swatches.
+    private static string CheckmarkColor(string hex)
+    {
+        if (hex.Length != 7 || hex[0] != '#' || !int.TryParse(hex.AsSpan(1),
+            System.Globalization.NumberStyles.AllowHexSpecifier, null, out var rgb))
+            return "#ffffff";
+
+        static double Linear(int channel)
+        {
+            var c = (channel & 255) / 255.0;
+            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+
+        var luminance = 0.2126 * Linear(rgb >> 16) + 0.7152 * Linear(rgb >> 8) + 0.0722 * Linear(rgb);
+        return luminance > 0.179 ? "#000000" : "#ffffff";
+    }
+
+    public sealed record Option(string Value, string Hex, string Label);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Option> Options { get; set; } = [];
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public bool AllowCustom { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+}

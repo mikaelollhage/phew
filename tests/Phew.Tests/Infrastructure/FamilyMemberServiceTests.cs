@@ -247,7 +247,7 @@ public class FamilyMemberServiceTests : IDisposable
         FamilyMemberColorPalette.Options.Select(o => o.Key).Should().NotContain("copper");
         FamilyMemberColorPalette.Options.Select(o => o.SwedishName).Should().NotContain("Koppar");
         FamilyMemberColorPalette.IsValidKey("copper").Should().BeFalse();
-        FamilyMemberColorPalette.IsValidKey("#7B9C85").Should().BeFalse();
+        FamilyMemberColorPalette.ResolveOrDefault("#7b9c85").Key.Should().Be("sage");
         FamilyMemberColorPalette.ResolveOrDefault("unknown").Key.Should().Be(FamilyMemberColorPalette.DefaultKey);
     }
 
@@ -293,7 +293,11 @@ public class FamilyMemberServiceTests : IDisposable
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("copper")]
-    [InlineData("#7B9C85")]
+    [InlineData("#123")]
+    [InlineData("#12345678")]
+    [InlineData("#12345g")]
+    [InlineData("#fff;xx")]
+    [InlineData("123456")]
     [InlineData("red")]
     [InlineData("unknown-key")]
     public async Task UpdateColorAsync_WhenInvalidColorKey_ShouldThrowArgumentExceptionAndNotPersist(string invalidColor)
@@ -306,6 +310,20 @@ public class FamilyMemberServiceTests : IDisposable
         await act.Should().ThrowAsync<ArgumentException>();
         _notifier.Version.Should().Be(versionBefore);
         (await _service.GetAllAsync()).Single(m => m.Id == anna.Id).ColorKey.Should().Be("sage");
+    }
+
+    [Fact]
+    public async Task UpdateAsync_CustomColor_RoundTripsAndSupportsSubsequentEdits()
+    {
+        var anna = await _service.CreateAsync("Anna");
+        await _service.UpdateAsync(anna.Id, anna.Name, "#AbC123", anna.Name, anna.ColorKey);
+        var saved = (await _service.GetAllAsync()).Single(m => m.Id == anna.Id);
+        saved.ColorKey.Should().Be("#abc123");
+        FamilyMemberColorPalette.ResolveOrDefault(saved.ColorKey).Hex.Should().Be("#abc123");
+
+        await _service.UpdateAsync(anna.Id, "Anja", "#ffffff", anna.Name, saved.ColorKey);
+        var restored = await _service.UpdateAsync(anna.Id, "Anja", "indigo", "Anja", "#ffffff");
+        restored.ColorKey.Should().Be("indigo");
     }
 
     [Fact]
