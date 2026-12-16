@@ -33,7 +33,7 @@
                 <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
         </div>
-        <NavMenu OnNavigate="HandleNavMenuNavigateAsync" />
+        <NavMenu OnNavigate="DismissDrawerAsync" />
     </aside>
 
     <div class="app-main" inert="@(isMobileNavMode && isDrawerOpen)">
@@ -49,13 +49,7 @@
                     <FluentIcon Value="@(new Icons.Regular.Size24.Navigation())" Color="Color.Custom" CustomColor="currentColor" />
                 </button>
                 <a href="" class="mobile-header-brand-link" aria-label="PHEW! – Family life, sorted.">
-                    <div class="brand-compact" aria-hidden="true">
-                        <img src="/favicon.svg" alt="" width="32" height="32" class="brand-logo-mark" aria-hidden="true" decoding="async" />
-                        <div class="brand-text">
-                            <div class="brand-title">PHEW<span>!</span></div>
-                            <div class="brand-subtitle">Family life, sorted.</div>
-                        </div>
-                    </div>
+                    <CompactBrand />
                 </a>
             </header>
 
@@ -131,6 +125,7 @@
     private DotNetObjectReference<MainLayout>? _dotNetRef;
     private bool _isDisposed;
     private bool isDrawerOpen;
+    private IDisposable? drawerNavigationHandler;
     private bool isMobileNavMode;
 
     private sealed record ClientLocalDateInfo(string? Date, string? TimeZone);
@@ -224,15 +219,16 @@
         }
     }
 
-    [JSInvokable]
-    public async Task OnDrawerEscapeAsync()
+    private async ValueTask HandleDrawerNavigationAsync(LocationChangingContext context)
     {
-        if (_isDisposed || !isDrawerOpen)
+        // Blazor restores the original history position before asking whether to leave.
+        // Only consume a Back traversal observed while this drawer was open.
+        if (isDrawerOpen && !context.IsNavigationIntercepted &&
+            await JSRuntime.InvokeAsync<bool>("phew.isDrawerBack", context.TargetLocation))
         {
-            return;
+            context.PreventNavigation();
+            await DismissDrawerAsync();
         }
-
-        await CloseDrawerInternalAsync(restoreFocus: true);
     }
 
     public async Task OpenDrawerAsync()
@@ -244,10 +240,12 @@
 
         isMobileNavMode = true;
         isDrawerOpen = true;
+        drawerNavigationHandler = Navigation.RegisterLocationChangingHandler(HandleDrawerNavigationAsync);
         await SyncDrawerJsStateAsync(isOpen: true, restoreFocus: false);
         await InvokeAsync(StateHasChanged);
     }
 
+    [JSInvokable]
     public async Task DismissDrawerAsync()
     {
         if (_isDisposed || !isDrawerOpen)
@@ -258,19 +256,11 @@
         await CloseDrawerInternalAsync(restoreFocus: true);
     }
 
-    public async Task HandleNavMenuNavigateAsync()
-    {
-        if (_isDisposed || !isDrawerOpen)
-        {
-            return;
-        }
-
-        await CloseDrawerInternalAsync(restoreFocus: false);
-    }
-
     private async Task CloseDrawerInternalAsync(bool restoreFocus)
     {
         isDrawerOpen = false;
+        drawerNavigationHandler?.Dispose();
+        drawerNavigationHandler = null;
         await SyncDrawerJsStateAsync(isOpen: false, restoreFocus: restoreFocus);
         await InvokeAsync(StateHasChanged);
     }
@@ -362,7 +352,7 @@
         {
             if (isDrawerOpen)
             {
-                await CloseDrawerInternalAsync(restoreFocus: false);
+                await DismissDrawerAsync();
             }
             else
             {
@@ -379,6 +369,7 @@
         }
 
         _isDisposed = true;
+        drawerNavigationHandler?.Dispose();
         ThemeService.OnChange -= OnThemeChanged;
         NotificationService.OnChange -= OnNotificationChanged;
         Connectivity.OnChanged -= OnConnectivityChanged;

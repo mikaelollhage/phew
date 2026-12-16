@@ -333,6 +333,21 @@ test('Controller tracks meaningful transitions via pushState/popstate without in
     assert.equal(win.listenerCount('popstate'), 0);
 });
 
+test('Drawer Back and Blazor rollback do not record phantom visits', () => {
+    const storage = createFakeStorage();
+    const win = createFakeWindow('/todo');
+    const ctrl = createQuickNavController({ windowObj: win, storage, nowFn: () => BASE_MS });
+    ctrl.init('/todo');
+    win.phew = { isDrawerBack: () => true };
+    win.dispatchPopState('/recipes');
+    win.phew = null;
+    win.dispatchPopState('/todo');
+    assert.equal(storage.getItem(STORAGE_KEY), null);
+    win.dispatchPopState('/recipes');
+    assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).scores.recipes.score, 1);
+    ctrl.dispose();
+});
+
 // 14. Missing / throwing / malformed localStorage fallback
 test('Missing, throwing, or malformed localStorage falls back safely to defaults', () => {
     const ctrlMissing = createQuickNavController({ windowObj: createFakeWindow('/'), storage: null });

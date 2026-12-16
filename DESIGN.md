@@ -198,6 +198,14 @@ Minor bug fixes and narrowly scoped accessibility or consistency corrections do 
 
 ## 8. Approved design decisions
 
+### Mobile navigation — NAV-UX-1.2
+
+Opening the mobile drawer starts the list at the top and focuses the close button. Tab and Shift+Tab stay inside the dialog. Back, Escape, the close button and the backdrop dismiss it and return focus to the hamburger. Choosing a link closes the drawer and lets Blazor navigate. The active link exposes `aria-current="page"`.
+
+While the drawer is open, `CloseWatcher` handles native close requests, including on the first PWA page. The Navigation API cancels backward traversals when possible. Otherwise a scoped Blazor location-changing handler checks the direction recorded on `popstate`. Closing releases these handlers without writing to history. The next Back works normally and Forward never reopens the drawer.
+
+On mobile viewports up to 500 px tall, the drawer shares the mobile header’s compact branding with a 44 px close button. The three groups scroll beneath the header. Portrait retains the full logo, and the permanent desktop sidebar keeps normal keyboard navigation. Verified in headless Edge in Light and Dark at 390 × 844, 844 × 390 and 1280 × 800. Physical Android PWA verification remains pending.
+
 ### Calendar — CAL-3, CAL-UX-1, CAL-UX-1.1 (Hybrid) and CAL-UX-1.2
 
 The owner has approved a compact, minimalist family member filter (`CAL-3`) with multi-selection, an All/reset action and independent visibility of shared events. Events without assigned participants are treated as shared. Matching uses effective occurrence participants, including recurrence exceptions. Filter preferences are browser-local, with all members and shared events visible by default.

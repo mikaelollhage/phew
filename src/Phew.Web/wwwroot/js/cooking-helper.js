@@ -1815,8 +1815,14 @@ window.phew = {
     _navDrawerMediaQuery: null,
     _navDrawerMediaHandler: null,
     _navDrawerDotNetRef: null,
-    _navDrawerKeyHandler: null,
+    _navDrawerEvents: null,
     _navDrawerIsOpen: false,
+    _navDrawerCloseWatcher: null,
+    _navDrawerBackUrl: null,
+
+    isDrawerBack: function (target) {
+        return this._navDrawerIsOpen && this._navDrawerBackUrl === target;
+    },
 
     registerNavDrawerListener: function (dotNetRef) {
         this.unregisterNavDrawerListener();
@@ -1881,17 +1887,41 @@ window.phew = {
             root.classList.add('phew-drawer-open');
             body.classList.add('phew-drawer-open');
 
-            if (!this._navDrawerKeyHandler) {
-                this._navDrawerKeyHandler = (event) => {
+            if (!this._navDrawerEvents) {
+                this._navDrawerEvents = new AbortController();
+                const { signal } = this._navDrawerEvents;
+                const dismiss = () => this._navDrawerDotNetRef?.invokeMethodAsync('DismissDrawerAsync');
+                // Android can issue a native close request even on the first PWA page.
+                if (window.CloseWatcher) {
+                    this._navDrawerCloseWatcher = new window.CloseWatcher();
+                    this._navDrawerCloseWatcher.onclose = dismiss;
+                }
+
+                // Do not push an entry: that would discard any existing Forward history.
+                const position = () => window.navigation?.currentEntry?.index ?? window.history.state?._index ?? 0;
+                const openedAt = position();
+                const onTraversal = event => {
+                    if (event.navigationType !== 'traverse') return;
+                    window.navigation.removeEventListener('navigate', onTraversal);
+                    if (event.cancelable && event.destination.index < openedAt) {
+                        event.preventDefault();
+                        dismiss();
+                    }
+                };
+                window.navigation?.addEventListener('navigate', onTraversal, { signal });
+
+                // For non-cancelable or legacy traversals let Blazor prevent navigation.
+                // Observe only the first popstate, before Blazor restores the original entry.
+                window.addEventListener('popstate', () => {
+                    if (position() < openedAt) this._navDrawerBackUrl = window.location.href;
+                }, { capture: true, once: true, signal });
+
+                document.addEventListener('keydown', (event) => {
                     if (!this._navDrawerIsOpen) return;
 
                     if (event.key === 'Escape') {
                         event.preventDefault();
-                        if (this._navDrawerDotNetRef) {
-                            try {
-                                this._navDrawerDotNetRef.invokeMethodAsync('OnDrawerEscapeAsync');
-                            } catch (_) {}
-                        }
+                        dismiss();
                         return;
                     }
 
@@ -1920,11 +1950,13 @@ window.phew = {
                             }
                         }
                     }
-                };
-                document.addEventListener('keydown', this._navDrawerKeyHandler);
+                }, { signal });
             }
 
             window.requestAnimationFrame(() => {
+                if (!this._navDrawerIsOpen) return;
+                const menu = document.getElementById('app-navigation-drawer')?.querySelector('.sidebar-nav');
+                if (menu) menu.scrollTop = 0;
                 const closeBtn = document.getElementById('mobile-drawer-close-btn');
                 if (closeBtn) {
                     closeBtn.focus({ preventScroll: true });
@@ -1937,13 +1969,15 @@ window.phew = {
             root.classList.remove('phew-drawer-open');
             body.classList.remove('phew-drawer-open');
 
-            if (this._navDrawerKeyHandler) {
-                document.removeEventListener('keydown', this._navDrawerKeyHandler);
-                this._navDrawerKeyHandler = null;
-            }
+            this._navDrawerCloseWatcher?.destroy();
+            this._navDrawerCloseWatcher = null;
+            this._navDrawerEvents?.abort();
+            this._navDrawerEvents = null;
+            this._navDrawerBackUrl = null;
 
             if (restoreFocus) {
                 window.requestAnimationFrame(() => {
+                    if (this._navDrawerIsOpen) return;
                     const toggleBtn = document.getElementById('mobile-nav-toggle-btn');
                     if (toggleBtn && toggleBtn.offsetParent !== null) {
                         toggleBtn.focus({ preventScroll: true });

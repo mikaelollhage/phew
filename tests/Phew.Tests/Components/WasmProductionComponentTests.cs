@@ -220,6 +220,47 @@ public class WasmProductionComponentTests : TestContext
         var cut = RenderComponent<NavMenu>();
         var recipesLink = cut.FindAll("a").Single(a => a.GetAttribute("href") == "recipes");
         recipesLink.ClassList.Should().Contain("active");
+        recipesLink.GetAttribute("aria-current").Should().Be("page");
+    }
+
+    [Fact]
+    public async Task MainLayout_DrawerConsumesOnlyBackWhileOpen()
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var target = nav.ToAbsoluteUri("/todo").AbsoluteUri;
+        JSInterop.Setup<bool>("phew.isDrawerBack", target).SetResult(true);
+        var cut = RenderComponent<MainLayout>();
+        await cut.Find("#mobile-nav-toggle-btn").ClickAsync(new());
+        var drawer = cut.Find("#app-navigation-drawer");
+        drawer.GetAttribute("role").Should().Be("dialog");
+        drawer.GetAttribute("aria-modal").Should().Be("true");
+        cut.Find("#mobile-drawer-close-btn").GetAttribute("aria-label").Should().Be("Stäng meny");
+        cut.Find(".app-main").HasAttribute("inert").Should().BeTrue();
+
+        var original = nav.Uri;
+        await cut.InvokeAsync(() => nav.NavigateTo(target));
+        cut.WaitForAssertion(() => cut.Find("#mobile-nav-toggle-btn").GetAttribute("aria-expanded").Should().Be("false"));
+        nav.Uri.Should().Be(original);
+        cut.Find(".app-main").HasAttribute("inert").Should().BeFalse();
+        await cut.InvokeAsync(() => nav.NavigateTo(target));
+        nav.Uri.Should().Be(target);
+    }
+
+    [Theory]
+    [InlineData("#mobile-drawer-close-btn")]
+    [InlineData(".app-drawer-backdrop")]
+    [InlineData(".sidebar-nav a[href='recipes']")]
+    public async Task MainLayout_DrawerDismissalReleasesNavigation(string selector)
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var cut = RenderComponent<MainLayout>();
+        await cut.Find("#mobile-nav-toggle-btn").ClickAsync(new());
+        await cut.Find(selector).ClickAsync(new());
+        cut.Find("#app-navigation-drawer").GetAttribute("aria-hidden").Should().Be("true");
+        JSInterop.Invocations["phew.setNavDrawerState"].Last().Arguments.Should().Equal(false, true);
+        await cut.InvokeAsync(() => nav.NavigateTo("/recipes"));
+        nav.Uri.Should().EndWith("/recipes");
+        JSInterop.Invocations.Should().NotContain(call => call.Identifier == "phew.isDrawerBack");
     }
 
     [Fact]

@@ -10,6 +10,7 @@
              class="brand-logo-full"
              aria-hidden="true"
              decoding="async" />
+        <CompactBrand />
     </a>
 </div>
 
@@ -36,7 +37,7 @@
         <span>Veckomeny</span>
     </NavLink>
 
-    <NavLink class="@($"nav-link-custom {(IsRecipeSectionActive ? "active" : "")}")" href="recipes" @onclick="NotifyNavigateAsync">
+    <NavLink class="@($"nav-link-custom {(IsRecipeSectionActive ? "active" : "")}")" href="recipes" aria-current="@(IsRecipeSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Recept</span>
     </NavLink>

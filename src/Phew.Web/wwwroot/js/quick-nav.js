@@ -460,7 +460,8 @@
 
             if (win && typeof win.addEventListener === 'function' && !popstateHandler) {
                 popstateHandler = function () {
-                    if (win.location) {
+                    // A Back consumed by the drawer is not a visit to the previous page.
+                    if (win.location && !win.phew?.isDrawerBack?.(win.location.href)) {
                         handleNavigation(win.location.pathname);
                     }
                 };

@@ -3173,13 +3173,15 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     gap: 10px;
   }
 
-  .app-mobile-header .brand-logo-mark {
+  .app-mobile-header .brand-logo-mark,
+  .app-sidebar .brand-logo-mark {
     width: 32px;
     height: 32px;
     border-radius: 8px;
   }
 
-  .app-mobile-header .brand-title {
+  .app-mobile-header .brand-title,
+  .app-sidebar .brand-title {
     font-size: 18px;
   }
 
@@ -3301,18 +3303,35 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     padding-bottom: 4px;
   }
 
-  .app-sidebar {
-    overflow-y: auto;
-    overscroll-behavior: contain;
+  .app-drawer-top-bar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 6px 10px;
+  }
+
+  .app-sidebar .brand-section {
+    flex: none;
+    min-height: 56px;
+    justify-content: flex-start;
+    padding: 6px 60px 6px max(16px, env(safe-area-inset-left));
+  }
+
+  .app-sidebar .brand-link {
+    min-height: 44px;
   }
 
   .app-sidebar .brand-logo-full {
-    width: 88px;
+    display: none;
   }
 
-  .app-sidebar .sidebar-nav {
-    flex: 0 0 auto;
-    overflow-y: visible;
+  .app-sidebar .brand-compact {
+    display: inline-flex;
+    gap: 10px;
+  }
+
+  .app-sidebar .sidebar-nav > * {
+    flex-shrink: 0;
   }
 
   .app-content {

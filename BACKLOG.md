@@ -214,5 +214,7 @@ Dessa funktioner är implementerade i kod och har passerat lokala automatiserade
     4. Appövergripande engångslivscykel för transienta notiser via `AppNotificationService.EnqueueTransient*` / `TryConsumeTransient` (utan query-parametrar i URL:en som `?saved=true`/`?duplicated=true`/`?deleted=true` i `RecipeEditPage`, `ImportPage`, `RecipeDetailPage`, `RecipeListPage`, och utan att `MainLayout.OnLocationChanged` globalt rensar väntande notiser eller beständiga synkvarningar). Uppdaterade principer i `DESIGN.md` (*Focused Working Modes* och *Transient Notifications*).
   - *Automatiserade tester:* Passerade `1006` `.NET`-tester (inklusive 7 nya regressionstester i `WasmProductionComponentTests`) och `85` JS-tester.
   - *Webbläsarverifiering:* Live-webbläsarverifiering ej körd i denna session eftersom `chrome_devtools` MCP-verktygen saknades i verktygsuppsättningen. *Fysisk Android- och iOS-PWA-acceptans återstår.*
-- [ ] **`NAV-UX-1` — Slutlig översyn av applikationens huvudnavigering (`Planerad / Ej påbörjad`)**
+- [ ] **`NAV-UX-1.2` — Mobil huvudnavigering (implementerad lokalt, inväntar enhetsverifiering)**
+  - Menyn använder inga extra historikposter. Bakåt, Escape, stängknappen och tryck utanför menyn återställer fokus till menyknappen. Vid låg skärmhöjd ligger den kompakta logotypen och stängknappen kvar medan länkarna rullas.
+  - Kontrollera i installerad Android-PWA i ljust och mörkt tema att Bakåt stänger menyn och att nästa Bakåt följer historiken. Prova även direktstart, manuell stängning, Framåt och rullning till Säkerhetskopia i liggande läge.
 - [ ] **Övriga mobila sidomdesigner (Fas 1) & Desktop Refinement (`UX-DESKTOP-1`, Fas 2) & Audit (Fas 3):** Enligt sidinventeringen i [`DESIGN.md`](DESIGN.md).
