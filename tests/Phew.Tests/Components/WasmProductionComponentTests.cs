@@ -2823,6 +2823,7 @@ public class WasmProductionComponentTests : TestContext
             cut.Markup.Should().NotContain("Inga betyg ännu");
             cut.FindAll(".rating-star-btn").All(b => b.HasAttribute("disabled")).Should().BeTrue();
             cut.FindAll(".rating-clear-btn").Should().HaveCount(4).And.OnlyContain(b => b.HasAttribute("disabled"));
+            cut.Find(".rating-save").HasAttribute("disabled").Should().BeTrue();
         });
     }
 
@@ -4247,6 +4248,7 @@ public class WasmProductionComponentTests : TestContext
 
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
+        public int MutationCount { get; private set; }
         private readonly Dictionary<string, Func<object>> _getRoutes = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _postRoutes = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _putRoutes = new(StringComparer.OrdinalIgnoreCase);
@@ -4260,6 +4262,7 @@ public class WasmProductionComponentTests : TestContext
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (request.Method != HttpMethod.Get) MutationCount++;
             if (request.Method == HttpMethod.Get && _getRoutes.TryGetValue(path, out var factory))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -4516,235 +4519,117 @@ public class WasmProductionComponentTests : TestContext
         });
     }
 
-    [Fact]
-    public async Task RecipeRatingModal_OptimisticUpdate_UpdatesImmediatelyWithoutFlickerOrSuccessToast()
-    {
-        var tcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
-            10,
-            RecipeRatingSummary.Empty,
-            [
-                new FamilyMemberRatingRowDto(1, "Anna", null),
-                new FamilyMemberRatingRowDto(2, "Erik", null)
-            ]));
-        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ => tcs.Task);
+    private const string RatingsPath = "/api/v1/recipes/10/ratings";
 
-        RecipeRatingSummary? latestCallbackSummary = null;
+    private IRenderedComponent<RecipeRatingModal> OpenRatings(Action close, Action<RecipeRatingSummary> changed)
+    {
+        // The third vote (5 stars) belongs to an inactive member.
+        _httpHandler.MapGet(RatingsPath, () => new RecipeRatingModalDataDto(
+            10, new RecipeRatingSummary(3, 3), [new(1, "Anna", 1), new(2, "Erik", 3), new(3, "Maja", null)]));
         var cut = RenderComponent<RecipeRatingModal>(p => p
-            .Add(x => x.IsVisible, true)
-            .Add(x => x.RecipeId, 10)
-            .Add(x => x.RecipeTitle, "Korvstroganoff")
-            .Add(x => x.OnRatingChanged, EventCallback.Factory.Create<RecipeRatingSummary>(this, s => latestCallbackSummary = s)));
+            .Add(x => x.IsVisible, true).Add(x => x.RecipeId, 10)
+            .Add(x => x.OnClose, EventCallback.Factory.Create(this, close))
+            .Add(x => x.OnRatingChanged, EventCallback.Factory.Create(this, changed)));
+        cut.WaitForAssertion(() => cut.FindAll(".rating-star-btn").Should().HaveCount(15));
+        return cut;
+    }
 
-        cut.WaitForAssertion(() =>
-        {
-            cut.FindAll(".rating-member-row").Count.Should().Be(2);
-        });
-
-        var annaStar4 = cut.Find("button[aria-label^='Ge Anna 4 av 5']");
-        await cut.InvokeAsync(() => annaStar4.Click());
-
-        // Optimistic state is visible immediately while HTTP request is in flight
-        cut.FindAll(".rating-modal-loading").Should().BeEmpty();
-        cut.Find("button[aria-label^='Ge Anna 4 av 5']").GetAttribute("aria-pressed").Should().Be("true");
-        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("4,0");
-        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(1 röst)");
-        latestCallbackSummary.Should().Be(new RecipeRatingSummary(4.0, 1));
-        cut.Find("button[aria-label^='Ge Erik 5 av 5']").HasAttribute("disabled").Should().BeFalse();
-        cut.Markup.Should().NotContain("Betyg sparat");
-
-        // Complete server save
-        tcs.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new RecipeRatingModalDataDto(
-                10,
-                new RecipeRatingSummary(4.0, 1),
-                [
-                    new FamilyMemberRatingRowDto(1, "Anna", 4),
-                    new FamilyMemberRatingRowDto(2, "Erik", null)
-                ]))
-        });
-
-        // Realtime event arrives after save -> must not show loading spinner
-        await cut.InvokeAsync(() =>
-        {
-            var realtime = Services.GetRequiredService<RealtimeEventService>();
-            realtime.OnServerEvent("ratings", 2);
-        });
-
-        cut.FindAll(".rating-modal-loading").Should().BeEmpty();
-        cut.Markup.Should().NotContain("Betyg sparat");
+    [Theory]
+    [InlineData(".rating-cancel")]
+    [InlineData(".rating-modal-close")]
+    [InlineData("FluentCancel")]
+    public async Task RecipeRatingModal_DismissDiscardsDraftWithoutWrites(string action)
+    {
+        var closed = 0;
+        var published = 0;
+        var cut = OpenRatings(() => closed++, _ => published++);
+        cut.FindAll(".rating-clear-btn").Should().HaveCount(2);
+        cut.FindAll(".rating-clear-slot").Should().HaveCount(3);
+        cut.Find(".rating-save").HasAttribute("disabled").Should().BeTrue();
+        cut.Find("button[aria-label='Ta bort betyg för Anna']").Click();
+        cut.Find(".rating-save").HasAttribute("disabled").Should().BeFalse();
+        cut.Find("button[aria-label^='Ge Anna 1 av 5']").Click();
+        cut.Find(".rating-save").HasAttribute("disabled").Should().BeTrue();
+        cut.Find("button[aria-label^='Ge Maja 4 av 5']").Click();
+        cut.Find("button[aria-label='Ta bort betyg för Maja']").Click();
+        cut.Find(".rating-save").HasAttribute("disabled").Should().BeTrue();
+        cut.Find("button[aria-label^='Ge Erik 5 av 5']").Click();
+        if (action == "FluentCancel")
+            await cut.Find("fluent-dialog").TriggerEventAsync("oncancel", EventArgs.Empty);
+        else
+            cut.Find(action).Click();
+        closed.Should().Be(1);
+        cut.SetParametersAndRender(p => p.Add(x => x.IsVisible, false));
+        cut.SetParametersAndRender(p => p.Add(x => x.IsVisible, true));
+        cut.WaitForAssertion(() => cut.Find("button[aria-label^='Ge Erik 3 av 5']").GetAttribute("aria-pressed").Should().Be("true"));
+        _httpHandler.MutationCount.Should().Be(0);
+        published.Should().Be(0);
     }
 
     [Fact]
-    public async Task RecipeRatingModal_ClearFailed_PreservesInactiveVoteAndRollsBack()
+    public async Task RecipeRatingModal_OnlySavesChangedMembersOnce_AndPublishesConfirmedSummary()
     {
-        var deletion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
-            10, new RecipeRatingSummary(3, 2), [new(1, "Anna", 1), new(2, "Erik", null)]));
-        _httpHandler.MapDelete("/api/v1/recipes/10/ratings/1", _ => deletion.Task);
-        var cut = RenderComponent<RecipeRatingModal>(p => p.Add(x => x.IsVisible, true).Add(x => x.RecipeId, 10));
-        cut.WaitForAssertion(() => cut.FindAll(".rating-clear-btn").Should().HaveCount(1));
-        cut.FindAll(".rating-clear-slot").Should().HaveCount(2);
-        await cut.InvokeAsync(() => cut.Find("button[aria-label='Ta bort betyg för Anna']").Click());
-        cut.FindAll(".rating-clear-btn").Should().BeEmpty();
-        cut.FindAll(".rating-star-btn.is-filled").Should().BeEmpty();
-        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("5,0");
-        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(1 röst)");
-
-        deletion.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
-        cut.WaitForAssertion(() =>
+        var closed = 0;
+        var published = new List<RecipeRatingSummary>();
+        var completion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dictionary<int, int?>? sent = null;
+        _httpHandler.MapPut(RatingsPath, async request =>
         {
-            cut.Find(".rating-modal-error").Should().NotBeNull();
-            cut.FindAll(".rating-star-btn.is-filled").Should().HaveCount(1);
-            cut.FindAll(".rating-clear-btn").Should().HaveCount(1);
-            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
-            cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(2 röster)");
+            sent = await request.Content!.ReadFromJsonAsync<Dictionary<int, int?>>();
+            return await completion.Task;
         });
-    }
-
-    [Fact]
-    public async Task RecipeRatingModal_RapidSetClearAndRerate_ProcessesInOrder()
-    {
-        var first = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var deletion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var deleteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var calls = new List<string>();
-        static RecipeRatingModalDataDto Data(int? stars) => new(10,
-            stars.HasValue ? new RecipeRatingSummary(stars, 1) : RecipeRatingSummary.Empty,
-            [new(1, "Anna", stars)]);
-        static HttpResponseMessage Response(int? stars) => new() { Content = JsonContent.Create(Data(stars)) };
-        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => Data(null));
-        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ =>
-        {
-            calls.Add("set");
-            return calls.Count == 1 ? first.Task : Task.FromResult(Response(5));
-        });
-        _httpHandler.MapDelete("/api/v1/recipes/10/ratings/1", _ =>
-        {
-            calls.Add("clear");
-            deleteStarted.SetResult();
-            return deletion.Task;
-        });
-        var cut = RenderComponent<RecipeRatingModal>(p => p.Add(x => x.IsVisible, true).Add(x => x.RecipeId, 10));
-        cut.WaitForAssertion(() => cut.FindAll(".rating-star-btn").Should().HaveCount(5));
-        var set = cut.Find("button[aria-label^='Ge Anna 2 av 5']").ClickAsync(new());
-        cut.WaitForAssertion(() => cut.FindAll(".rating-clear-btn").Should().HaveCount(1));
-        var clear = cut.Find(".rating-clear-btn").ClickAsync(new());
-        calls.Should().Equal("set");
-        first.SetResult(Response(2));
-        await deleteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await set;
-        calls.Should().Equal("set", "clear");
-        cut.FindAll(".rating-clear-btn").Should().BeEmpty();
-        cut.Find(".rating-modal-summary-empty").TextContent.Should().Contain("Inga betyg");
-        var rerate = cut.Find("button[aria-label^='Ge Anna 5 av 5']").ClickAsync(new());
-        deletion.SetResult(Response(null));
-        await Task.WhenAll(clear, rerate);
-        cut.WaitForAssertion(() =>
-        {
-            calls.Should().Equal("set", "clear", "set");
-            cut.FindAll(".rating-star-btn.is-filled").Should().HaveCount(5);
-            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("5,0");
-        });
-    }
-
-    [Fact]
-    public async Task RecipeRatingModal_RapidConsecutiveChanges_StaleResponseDoesNotOverwriteNewerRating()
-    {
-        var tcs1 = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tcs2 = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var callCount = 0;
-
-        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
-            10,
-            RecipeRatingSummary.Empty,
-            [
-                new FamilyMemberRatingRowDto(1, "Anna", null),
-                new FamilyMemberRatingRowDto(2, "Erik", null)
-            ]));
-        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ =>
-        {
-            callCount++;
-            return callCount == 1 ? tcs1.Task : tcs2.Task;
-        });
-
-        var cut = RenderComponent<RecipeRatingModal>(p => p
-            .Add(x => x.IsVisible, true)
-            .Add(x => x.RecipeId, 10)
-            .Add(x => x.RecipeTitle, "Korvstroganoff"));
-
-        cut.WaitForAssertion(() => cut.FindAll(".rating-member-row").Count.Should().Be(2));
-
-        // Rapid consecutive clicks for two family members
-        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Anna 4 av 5']").Click());
-        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Erik 2 av 5']").Click());
-
+        var cut = OpenRatings(() => closed++, published.Add);
+        cut.Find("button[aria-label='Ta bort betyg för Anna']").Click();
+        cut.Find("button[aria-label^='Ge Maja 4 av 5']").Click();
+        await cut.InvokeAsync(() => Services.GetRequiredService<RealtimeEventService>().OnServerEvent("ratings", 42));
+        cut.Find("button[aria-label^='Ge Maja 4 av 5']").GetAttribute("aria-pressed").Should().Be("true");
         cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
-        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(2 röster)");
-
-        // First (stale) response returns with only Anna=4, Erik=null -> must NOT wipe out Erik=2
-        tcs1.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
+        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(3 röster)");
+        _httpHandler.MutationCount.Should().Be(0);
+        var saving = cut.Find(".rating-save").ClickAsync(new());
+        cut.WaitForAssertion(() => cut.Find(".rating-save").HasAttribute("disabled").Should().BeTrue());
+        cut.Find(".rating-cancel").HasAttribute("disabled").Should().BeTrue();
+        await cut.Find("fluent-dialog").TriggerEventAsync("oncancel", EventArgs.Empty);
+        cut.Find(".rating-save").Click();
+        closed.Should().Be(0);
+        published.Should().BeEmpty();
+        var result = new RecipeRatingSummary(4, 3);
+        completion.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = JsonContent.Create(new RecipeRatingModalDataDto(
-                10,
-                new RecipeRatingSummary(4.0, 1),
-                [
-                    new FamilyMemberRatingRowDto(1, "Anna", 4),
-                    new FamilyMemberRatingRowDto(2, "Erik", null)
-                ]))
+            Content = JsonContent.Create(new RecipeRatingModalDataDto(10, result,
+                [new(1, "Anna", null), new(2, "Erik", 3), new(3, "Maja", 4)]))
         });
-
-        await Task.Yield();
-        cut.Find("button[aria-label^='Ge Erik 2 av 5']").GetAttribute("aria-pressed").Should().Be("true");
-        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
-
-        // Second response returns final state
-        tcs2.SetResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new RecipeRatingModalDataDto(
-                10,
-                new RecipeRatingSummary(3.0, 2),
-                [
-                    new FamilyMemberRatingRowDto(1, "Anna", 4),
-                    new FamilyMemberRatingRowDto(2, "Erik", 2)
-                ]))
-        });
-
-        cut.WaitForAssertion(() =>
-        {
-            cut.Find("button[aria-label^='Ge Anna 4 av 5']").GetAttribute("aria-pressed").Should().Be("true");
-            cut.Find("button[aria-label^='Ge Erik 2 av 5']").GetAttribute("aria-pressed").Should().Be("true");
-            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
-        });
+        await saving;
+        sent.Should().BeEquivalentTo(new Dictionary<int, int?> { [1] = null, [3] = 4 });
+        _httpHandler.MutationCount.Should().Be(1);
+        published.Should().Equal(result);
+        closed.Should().Be(1);
     }
 
     [Fact]
-    public async Task RecipeRatingModal_SaveFailure_RollsBackOptimisticStateAndShowsError()
+    public async Task RecipeRatingModal_SaveFailure_PreservesDraftUntilRetry()
     {
-        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
-            10,
-            RecipeRatingSummary.Empty,
-            [
-                new FamilyMemberRatingRowDto(1, "Anna", null)
-            ]));
-        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
-
-        var cut = RenderComponent<RecipeRatingModal>(p => p
-            .Add(x => x.IsVisible, true)
-            .Add(x => x.RecipeId, 10)
-            .Add(x => x.RecipeTitle, "Korvstroganoff"));
-
-        cut.WaitForAssertion(() => cut.FindAll(".rating-member-row").Count.Should().Be(1));
-
-        await cut.InvokeAsync(() => cut.Find("button[aria-label^='Ge Anna 5 av 5']").Click());
-
-        cut.WaitForAssertion(() =>
+        var closed = 0;
+        var published = new List<RecipeRatingSummary>();
+        var cut = OpenRatings(() => closed++, published.Add);
+        _httpHandler.MapPut(RatingsPath, _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        cut.Find("button[aria-label='Ta bort betyg för Anna']").Click();
+        cut.Find("button[aria-label^='Ge Erik 5 av 5']").Click();
+        await cut.Find(".rating-save").ClickAsync(new());
+        cut.Find(".rating-modal-error").TextContent.Should().Contain("Kunde inte spara betygen");
+        cut.FindAll(".rating-clear-btn").Should().HaveCount(1);
+        cut.Find("button[aria-label^='Ge Erik 5 av 5']").GetAttribute("aria-pressed").Should().Be("true");
+        cut.Find(".rating-save").HasAttribute("disabled").Should().BeFalse();
+        closed.Should().Be(0);
+        published.Should().BeEmpty();
+        _httpHandler.MapPut(RatingsPath, _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            cut.Find(".rating-modal-error").TextContent.Should().Contain("Kunde inte spara betyget");
-            cut.Find("button[aria-label^='Ge Anna 5 av 5']").GetAttribute("aria-pressed").Should().Be("false");
-            cut.Find(".rating-modal-summary-empty").TextContent.Should().Contain("Inga betyg ännu");
-        });
+            Content = JsonContent.Create(new RecipeRatingModalDataDto(10, new RecipeRatingSummary(5, 2),
+                [new(1, "Anna", null), new(2, "Erik", 5), new(3, "Maja", null)]))
+        }));
+        await cut.Find(".rating-save").ClickAsync(new());
+        published.Should().Equal(new RecipeRatingSummary(5, 2));
+        closed.Should().Be(1);
     }
 
     [Fact]

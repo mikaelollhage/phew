@@ -133,6 +133,24 @@ public static class RecipeAndHomeApiEndpoints
             return Results.Ok(modal);
         });
 
+        // Only supplied members change. An explicit null clears that member's vote.
+        recipes.MapPut("/{id:int}/ratings", async (
+            int id, Dictionary<int, int?> changes, RecipeRatingService ratingService, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Ok(await ratingService.SaveRatingsAsync(id, changes, ct));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
         recipes.MapDelete("/{id:int}/ratings/{familyMemberId:int}", async (
             int id, int familyMemberId, RecipeRatingService ratingService, CancellationToken ct) =>
             Results.Ok(await ratingService.ClearRatingAsync(id, familyMemberId, ct)))

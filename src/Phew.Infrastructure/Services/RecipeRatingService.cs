@@ -81,6 +81,12 @@ public class RecipeRatingService
     {
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
 
+        return await ReadModalAsync(db, recipeId, cancellationToken);
+    }
+
+    private static async Task<RecipeRatingModalDataDto> ReadModalAsync(
+        AppDbContext db, int recipeId, CancellationToken cancellationToken)
+    {
         var activeMembers = await db.FamilyMembers
             .AsNoTracking()
             .Where(m => m.IsActive)
@@ -105,6 +111,64 @@ public class RecipeRatingService
 
         var summary = RecipeRatingSummary.FromRatings(ratings);
         return new RecipeRatingModalDataDto(recipeId, summary, rows);
+    }
+
+    public async Task<RecipeRatingModalDataDto> SaveRatingsAsync(
+        int recipeId, IReadOnlyDictionary<int, int?> changes, CancellationToken ct = default)
+    {
+        if (changes.Values.Any(s => s is < RecipeRating.MinStars or > RecipeRating.MaxStars))
+            throw new ArgumentOutOfRangeException(nameof(changes), "Betyg måste vara mellan 1 och 5.");
+
+        await WriteLock.WaitAsync(ct);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (!await db.Recipes.AnyAsync(r => r.Id == recipeId, ct))
+                throw new KeyNotFoundException("Receptet hittades inte.");
+
+            var ids = changes.Keys.ToArray();
+            if (await db.FamilyMembers.CountAsync(m => m.IsActive && ids.Contains(m.Id), ct) != ids.Length)
+                throw new KeyNotFoundException("En familjemedlem saknas eller är inte längre aktiv.");
+
+            var ratings = await db.RecipeRatings
+                .Where(r => r.RecipeId == recipeId && ids.Contains(r.FamilyMemberId))
+                .ToDictionaryAsync(r => r.FamilyMemberId, ct);
+            var now = _timeProvider.GetUtcNow();
+            foreach (var (memberId, stars) in changes)
+            {
+                ratings.TryGetValue(memberId, out var existing);
+                if (existing?.Stars == stars) continue;
+
+                if (stars == null)
+                {
+                    db.RecipeRatings.Remove(existing!);
+                }
+                else if (existing == null)
+                {
+                    db.RecipeRatings.Add(new RecipeRating
+                    {
+                        RecipeId = recipeId, FamilyMemberId = memberId, Stars = stars.Value,
+                        CreatedAt = now, UpdatedAt = now
+                    });
+                }
+                else
+                {
+                    existing.Stars = stars.Value;
+                    existing.UpdatedAt = now;
+                }
+            }
+
+            var written = await db.SaveChangesAsync(ct);
+            var result = await ReadModalAsync(db, recipeId, ct);
+            await transaction.CommitAsync(ct);
+            if (written > 0) _notifier.NotifyChanged();
+            return result;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
     }
 
     public async Task<RecipeRatingSummary> SetRatingAsync(

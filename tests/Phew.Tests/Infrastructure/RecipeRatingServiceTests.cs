@@ -38,6 +38,86 @@ public class RecipeRatingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveRatingsAsync_AppliesOnlyChanges_AndPreservesHiddenAndConcurrentVotes()
+    {
+        var recipe = await CreateRecipeAsync("Pasta");
+        var other = await CreateRecipeAsync("Pizza");
+        var anna = await _memberService.CreateAsync("Anna");
+        var erik = await _memberService.CreateAsync("Erik");
+        var maja = await _memberService.CreateAsync("Maja");
+        var bo = await _memberService.CreateAsync("Bo");
+        var ida = await _memberService.CreateAsync("Ida");
+        await _ratingService.SetRatingAsync(recipe.Id, anna.Id, 1);
+        await _ratingService.SetRatingAsync(recipe.Id, erik.Id, 2);
+        await _ratingService.SetRatingAsync(recipe.Id, bo.Id, 5);
+        await _memberService.DeactivateAsync(bo.Id);
+        await _ratingService.SetRatingAsync(other.Id, anna.Id, 3);
+        await _ratingService.SetRatingAsync(recipe.Id, ida.Id, 4);
+
+        await using var db = _dbFactory.CreateDbContext();
+        var untouched = db.RecipeRatings.AsNoTracking().Where(r =>
+            r.RecipeId == other.Id || r.FamilyMemberId == bo.Id || r.FamilyMemberId == ida.Id)
+            .Select(r => new { r.Id, r.Stars, r.CreatedAt, r.UpdatedAt });
+        var before = await untouched.ToListAsync();
+        var version = _ratingService.CurrentVersion;
+        var changes = new Dictionary<int, int?> { [anna.Id] = null, [erik.Id] = 4, [maja.Id] = 3 };
+        var result = await _ratingService.SaveRatingsAsync(recipe.Id, changes);
+        result.Summary.Should().Be(new RecipeRatingSummary(4, 4));
+        result.MemberRows.Single(r => r.FamilyMemberId == anna.Id).Stars.Should().BeNull();
+        result.MemberRows.Single(r => r.FamilyMemberId == erik.Id).Stars.Should().Be(4);
+        result.MemberRows.Single(r => r.FamilyMemberId == maja.Id).Stars.Should().Be(3);
+        (await untouched.ToListAsync()).Should().BeEquivalentTo(before);
+        _ratingService.CurrentVersion.Should().Be(version + 1);
+        await _ratingService.SaveRatingsAsync(recipe.Id, changes);
+        _ratingService.CurrentVersion.Should().Be(version + 1);
+        var last = await _ratingService.SaveRatingsAsync(other.Id, new Dictionary<int, int?> { [anna.Id] = null });
+        last.Summary.Should().Be(RecipeRatingSummary.Empty);
+        (await db.RecipeRatings.AnyAsync(r => r.RecipeId == other.Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveRatingsAsync_DatabaseFailure_RollsBackEarlierWrites()
+    {
+        var recipe = await CreateRecipeAsync();
+        var anna = await _memberService.CreateAsync("Anna");
+        var erik = await _memberService.CreateAsync("Erik");
+        await _ratingService.SetRatingAsync(recipe.Id, anna.Id, 4);
+        await _ratingService.SetRatingAsync(recipe.Id, erik.Id, 5);
+        await using var db = _dbFactory.CreateDbContext();
+        var before = await db.RecipeRatings.AsNoTracking().OrderBy(r => r.Id).ToListAsync();
+        var version = _ratingService.CurrentVersion;
+        // Force the second update to fail, regardless of which member EF updates first.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_second_vote BEFORE UPDATE ON RecipeRatings
+            WHEN EXISTS (SELECT 1 FROM RecipeRatings WHERE Stars = 1)
+            BEGIN SELECT RAISE(ABORT, 'test failure'); END;
+            """);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => _ratingService.SaveRatingsAsync(recipe.Id,
+            new Dictionary<int, int?> { [anna.Id] = 1, [erik.Id] = 1 }));
+        (await db.RecipeRatings.AsNoTracking().OrderBy(r => r.Id).ToListAsync()).Should().BeEquivalentTo(before);
+        _ratingService.CurrentVersion.Should().Be(version);
+    }
+
+    [Fact]
+    public async Task SaveRatingsAsync_InvalidOrInactiveMember_RejectsWholeBatch()
+    {
+        var recipe = await CreateRecipeAsync();
+        var anna = await _memberService.CreateAsync("Anna");
+        var erik = await _memberService.CreateAsync("Erik");
+        await _ratingService.SetRatingAsync(recipe.Id, anna.Id, 4);
+        await _ratingService.SetRatingAsync(recipe.Id, erik.Id, 5);
+        await _memberService.DeactivateAsync(erik.Id);
+        var version = _ratingService.CurrentVersion;
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _ratingService.SaveRatingsAsync(recipe.Id,
+            new Dictionary<int, int?> { [anna.Id] = 1, [erik.Id] = null }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _ratingService.SaveRatingsAsync(recipe.Id,
+            new Dictionary<int, int?> { [anna.Id] = null, [erik.Id] = 0 }));
+        (await _ratingService.GetSummaryAsync(recipe.Id)).Should().Be(new RecipeRatingSummary(4.5, 2));
+        _ratingService.CurrentVersion.Should().Be(version);
+    }
+
+    [Fact]
     public async Task ClearRatingAsync_DeletesOnlySelectedVote_AndAllowsRerating()
     {
         var recipe = await CreateRecipeAsync("Pasta");
