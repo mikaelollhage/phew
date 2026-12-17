@@ -2009,10 +2009,13 @@ public class WasmProductionComponentTests : TestContext
         var cut = RenderComponent<BackupPage>();
         cut.WaitForAssertion(() => cut.Find("[data-backup-id='20261217-020000-test01']").Should().NotBeNull());
 
-        cut.Markup.Should().Contain("Senaste säkerhetskopior");
+        cut.Markup.Should().Contain("Dagliga säkerhetskopior");
+        cut.Markup.Should().Contain("Veckovisa säkerhetskopior");
+        cut.Markup.Should().Contain("Månatliga säkerhetskopior");
         cut.Markup.Should().Contain("Lokal lagring");
         cut.Markup.Should().Contain("Extern lagring");
-        cut.Markup.Should().Contain("Båda");
+        cut.Markup.Should().Contain("Lokal + extern");
+        cut.Markup.Should().NotContain("Båda");
 
         // Selecting a restore point and clicking restore opens the confirmation dialog
         cut.Find("[data-backup-id='20261217-020000-test01']").Click();

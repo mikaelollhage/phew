@@ -74,6 +74,7 @@ public sealed class BackupPageComponentTests : TestContext
                 SizeBytes = 41L * 1024 * 1024,
                 Generation = BackupGeneration.Daily,
                 Generations = [BackupGeneration.Daily],
+                IsSafetyBackup = true,
                 IsVerified = true,
                 StorageLocation = BackupStorageLocation.Local,
                 StorageLabel = BackupStorageLabels.Local
@@ -117,7 +118,7 @@ public sealed class BackupPageComponentTests : TestContext
     };
 
     [Fact]
-    public void RendersGroupedRestorePoints_WithCorrectStorageLabels_AndNeverExposesVendorNames()
+    public void RendersGroupedRestorePoints_WithCorrectStorageLabels_Counters_AndNoRedundantCategoryBadges()
     {
         _handler.MapGet("/api/v1/backups", () => CreateSampleOverview());
 
@@ -125,22 +126,87 @@ public sealed class BackupPageComponentTests : TestContext
         cut.WaitForAssertion(() => cut.Find("[data-testid='verified-count-pill']").TextContent.Should().Contain("4 tillgängliga"));
 
         var markup = cut.Markup;
-        markup.Should().Contain("Senaste säkerhetskopior");
-        markup.Should().Contain("Veckobackuper");
-        markup.Should().Contain("Månadsbackuper");
+        markup.Should().Contain("Dagliga säkerhetskopior");
+        markup.Should().Contain("Veckovisa säkerhetskopior");
+        markup.Should().Contain("Månatliga säkerhetskopior");
         markup.Should().Contain("Lokal lagring");
         markup.Should().Contain("Extern lagring");
-        markup.Should().Contain("Båda");
+        markup.Should().Contain("Lokal + extern");
+        markup.Should().NotContain("Båda");
 
         // Never expose vendor/protocol names in user-facing UI
         markup.Should().NotContainEquivalentOf("Synology");
         markup.Should().NotContainEquivalentOf("QNAP");
         markup.Should().NotContainEquivalentOf("SMB");
 
+        // Counters reflect actual retained category membership (including overlaps):
+        // 4 verified backups all belong to Daily; 1 belongs to Weekly; 1 belongs to Monthly.
+        cut.Find("[data-testid='retention-counter-Dagliga säkerhetskopior']").TextContent.Trim().Should().Be("4 av 7");
+        cut.Find("[data-testid='retention-counter-Veckovisa säkerhetskopior']").TextContent.Trim().Should().Be("1 av 4");
+        cut.Find("[data-testid='retention-counter-Månatliga säkerhetskopior']").TextContent.Trim().Should().Be("1 av 6");
+
+        // Each unique restore point card is displayed only once (under longest applicable category)
+        cut.FindAll("[data-backup-id='20261213-020000-weekly1']").Should().HaveCount(1);
+        cut.FindAll("[data-backup-id='20261201-020000-monthly1']").Should().HaveCount(1);
+
+        // Redundant category badges are removed from cards, while safety-backup label is preserved
+        var cards = cut.FindAll(".backup-point-card");
+        cards.Should().OnlyContain(c => !c.TextContent.Contains("Daglig") && !c.TextContent.Contains("Veckovis") && !c.TextContent.Contains("Månatlig"));
+        cut.Find("[data-backup-id='20261216-020000-daily2']").TextContent.Should().Contain("Före återställning");
+
         // Unverified/damaged backup is clearly marked and disabled (not selectable)
         var damagedCard = cut.Find("[data-backup-id='20261215-020000-corrupt']");
         damagedCard.HasAttribute("disabled").Should().BeTrue();
         damagedCard.TextContent.Should().Contain("Ej verifierad");
+    }
+
+    [Fact]
+    public void AlwaysDisplaysAllThreeSectionHeadings_WithSwedishEmptyStates_WhenNoBackupsExist()
+    {
+        var emptyOverview = CreateSampleOverview();
+        emptyOverview.RestorePoints.Clear();
+        emptyOverview.Schedule.DailyRetentionCount = 7;
+        emptyOverview.Schedule.WeeklyRetentionCount = 4;
+        emptyOverview.Schedule.MonthlyRetentionCount = 6;
+        _handler.MapGet("/api/v1/backups", () => emptyOverview);
+
+        var cut = RenderComponent<BackupPage>();
+        cut.WaitForAssertion(() => cut.Find("[data-testid='verified-count-pill']").TextContent.Should().Contain("0 tillgängliga"));
+
+        var groupTitles = cut.FindAll(".backup-group")
+            .Select(e => e.GetAttribute("data-group-title"))
+            .ToList();
+        groupTitles.Should().Equal(
+            "Dagliga säkerhetskopior",
+            "Veckovisa säkerhetskopior",
+            "Månatliga säkerhetskopior");
+
+        cut.Markup.Should().Contain("Inga dagliga säkerhetskopior ännu.");
+        cut.Markup.Should().Contain("Inga veckovisa säkerhetskopior ännu.");
+        cut.Markup.Should().Contain("Inga månatliga säkerhetskopior ännu.");
+        cut.Find("[data-testid='retention-counter-Dagliga säkerhetskopior']").TextContent.Trim().Should().Be("0 av 7");
+        cut.Find("[data-testid='retention-counter-Veckovisa säkerhetskopior']").TextContent.Trim().Should().Be("0 av 4");
+        cut.Find("[data-testid='retention-counter-Månatliga säkerhetskopior']").TextContent.Trim().Should().Be("0 av 6");
+    }
+
+    [Fact]
+    public void ManualBackupAtBothDestinations_ShowsUpdatedSwedishSuccessMessage()
+    {
+        _handler.MapGet("/api/v1/backups", () => CreateSampleOverview());
+        _handler.MapPost("/api/v1/backups/run", () => new BackupRunResultDto
+        {
+            Success = true,
+            BackupId = "20261217-220000-manual",
+            StoredAt = BackupStorageLocation.Both,
+            StorageLabel = BackupStorageLabels.Both
+        });
+
+        var cut = RenderComponent<BackupPage>();
+        cut.WaitForAssertion(() => cut.Find("[data-testid='manual-backup-btn']").Should().NotBeNull());
+
+        cut.Find("[data-testid='manual-backup-btn']").Click();
+        cut.WaitForAssertion(() =>
+            cut.Markup.Should().Contain("Säkerhetskopian har skapats och verifierats både lokalt och externt."));
     }
 
     [Fact]
@@ -187,7 +253,7 @@ public sealed class BackupPageComponentTests : TestContext
         var dialog = cut.Find("[data-testid='restore-confirm-dialog']");
         dialog.TextContent.Should().Contain("Återställ säkerhetskopia?");
         dialog.TextContent.Should().Contain("Verifierad");
-        dialog.TextContent.Should().Contain("Båda");
+        dialog.TextContent.Should().Contain("Lokal + extern");
         dialog.TextContent.Should().Contain("Data som tillkommit eller ändrats efter denna tidpunkt kommer att ersättas.");
         dialog.TextContent.Should().Contain("extra säkerhetskopia av nuvarande data");
         restoreStarted.Should().BeFalse();

@@ -67,7 +67,7 @@ public sealed class BackupApiIntegrationTests : IDisposable
         runResult.Should().NotBeNull();
         runResult!.Success.Should().BeTrue();
         runResult.StoredAt.Should().Be(BackupStorageLocation.Both);
-        runResult.StorageLabel.Should().Be("Båda");
+        runResult.StorageLabel.Should().Be("Lokal + extern");
 
         // 2. Overview lists the single deduplicated verified restore point
         var overview = await client.GetFromJsonAsync<BackupOverviewDto>("/api/v1/backups");
@@ -77,7 +77,7 @@ public sealed class BackupApiIntegrationTests : IDisposable
         overview.RestorePoints.Should().HaveCount(1);
         overview.RestorePoints[0].BackupId.Should().Be(runResult.BackupId);
         overview.RestorePoints[0].IsVerified.Should().BeTrue();
-        overview.RestorePoints[0].StorageLabel.Should().Be("Båda");
+        overview.RestorePoints[0].StorageLabel.Should().Be("Lokal + extern");
 
         // 3. Pause restore right inside the write-blocked verify_restored stage to verify:
         //    (a) concurrent mutating API writes are rejected with 503 Service Unavailable

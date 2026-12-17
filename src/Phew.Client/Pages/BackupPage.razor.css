@@ -123,11 +123,34 @@
     gap: 10px;
 }
 
+.backup-group-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--rb-border-subtle);
+}
+
 .backup-group-heading {
     font-size: 16px;
     font-weight: 700;
     color: var(--rb-text-primary);
     margin: 0;
+}
+
+.backup-retention-counter {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--rb-text-muted);
+    white-space: nowrap;
+}
+
+.backup-group-empty {
+    margin: 0;
+    padding: 4px 2px;
+    font-size: 13px;
+    color: var(--rb-text-muted);
 }
 
 .backup-group-list {

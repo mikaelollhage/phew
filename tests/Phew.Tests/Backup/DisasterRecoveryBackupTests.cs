@@ -292,7 +292,7 @@ public sealed class DisasterRecoveryBackupTests : IDisposable
         overview.RestorePoints[0].BackupId.Should().Be(runResult.BackupId);
         overview.RestorePoints[0].IsVerified.Should().BeTrue();
         overview.RestorePoints[0].StorageLocation.Should().Be(BackupStorageLocation.Both);
-        overview.RestorePoints[0].StorageLabel.Should().Be("Båda");
+        overview.RestorePoints[0].StorageLabel.Should().Be("Lokal + extern");
         overview.RestorePoints[0].Components.Should().Contain(["database", "images", "keys"]);
 
         // Verify archive excludes local-backups and contains WAL-committed category

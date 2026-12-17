@@ -42,7 +42,7 @@ public static class BackupStorageLabels
 {
     public const string Local = "Lokal lagring";
     public const string External = "Extern lagring";
-    public const string Both = "Båda";
+    public const string Both = "Lokal + extern";
 
     public static string ToLabel(BackupStorageLocation location) => location switch
     {
@@ -108,6 +108,9 @@ public sealed class BackupScheduleInfoDto
     public DateTimeOffset? LastBackupUtc { get; set; }
     public bool? LastBackupSucceeded { get; set; }
     public string? LastBackupMessage { get; set; }
+    public int DailyRetentionCount { get; set; } = 7;
+    public int WeeklyRetentionCount { get; set; } = 4;
+    public int MonthlyRetentionCount { get; set; } = 6;
 }
 
 public sealed class BackupRestorePointDto

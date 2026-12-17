@@ -272,21 +272,27 @@ else
                 </span>
             </div>
 
-            @if (overview.RestorePoints.Count == 0)
-            {
-                <div class="detail-card backup-empty-state">
-                    <p class="backup-empty-title">Inga säkerhetskopior hittades ännu</p>
-                    <p class="backup-muted-text">
-                        Klicka på <strong>Skapa säkerhetskopia nu</strong> eller invänta nästa schemalagda körning kl. @overview.Schedule.ScheduleTime.
-                    </p>
-                </div>
-            }
-            else
-            {
-                @RenderRestoreGroup("Senaste säkerhetskopior", DailyGroup)
-                @RenderRestoreGroup("Veckobackuper", WeeklyGroup)
-                @RenderRestoreGroup("Månadsbackuper", MonthlyGroup)
-            }
+            @RenderRestoreGroup(
+                "Dagliga säkerhetskopior",
+                DailyGroup,
+                DailyRetainedCount,
+                overview.Schedule.DailyRetentionCount,
+                "Inga dagliga säkerhetskopior ännu.",
+                "Ingår i veckovisa eller månatliga säkerhetskopior nedan.")
+            @RenderRestoreGroup(
+                "Veckovisa säkerhetskopior",
+                WeeklyGroup,
+                WeeklyRetainedCount,
+                overview.Schedule.WeeklyRetentionCount,
+                "Inga veckovisa säkerhetskopior ännu.",
+                "Ingår i månatliga säkerhetskopior nedan.")
+            @RenderRestoreGroup(
+                "Månatliga säkerhetskopior",
+                MonthlyGroup,
+                MonthlyRetainedCount,
+                overview.Schedule.MonthlyRetentionCount,
+                "Inga månatliga säkerhetskopior ännu.",
+                null)
         </section>
 
         @if (overview.RestorePoints.Any(r => r.IsVerified))
@@ -393,21 +399,50 @@ else
 
     private int VerifiedCount => overview?.RestorePoints.Count(r => r.IsVerified) ?? 0;
 
+    private static BackupGeneration GetLongestCategory(BackupRestorePointDto item)
+    {
+        if (item.Generations is { Count: > 0 })
+        {
+            if (item.Generations.Contains(BackupGeneration.Monthly)) return BackupGeneration.Monthly;
+            if (item.Generations.Contains(BackupGeneration.Weekly)) return BackupGeneration.Weekly;
+            return BackupGeneration.Daily;
+        }
+        return item.Generation;
+    }
+
+    private static bool BelongsToCategory(BackupRestorePointDto item, BackupGeneration category)
+    {
+        if (item.Generations is { Count: > 0 })
+        {
+            return item.Generations.Contains(category);
+        }
+        return item.Generation == category;
+    }
+
+    private int DailyRetainedCount =>
+        overview?.RestorePoints.Count(r => r.IsVerified && BelongsToCategory(r, BackupGeneration.Daily)) ?? 0;
+
+    private int WeeklyRetainedCount =>
+        overview?.RestorePoints.Count(r => r.IsVerified && BelongsToCategory(r, BackupGeneration.Weekly)) ?? 0;
+
+    private int MonthlyRetainedCount =>
+        overview?.RestorePoints.Count(r => r.IsVerified && BelongsToCategory(r, BackupGeneration.Monthly)) ?? 0;
+
     private List<BackupRestorePointDto> DailyGroup =>
         overview?.RestorePoints
-            .Where(r => r.Generation == BackupGeneration.Daily)
+            .Where(r => GetLongestCategory(r) == BackupGeneration.Daily)
             .OrderByDescending(r => r.CreatedAtUtc)
             .ToList() ?? [];
 
     private List<BackupRestorePointDto> WeeklyGroup =>
         overview?.RestorePoints
-            .Where(r => r.Generation == BackupGeneration.Weekly)
+            .Where(r => GetLongestCategory(r) == BackupGeneration.Weekly)
             .OrderByDescending(r => r.CreatedAtUtc)
             .ToList() ?? [];
 
     private List<BackupRestorePointDto> MonthlyGroup =>
         overview?.RestorePoints
-            .Where(r => r.Generation == BackupGeneration.Monthly)
+            .Where(r => GetLongestCategory(r) == BackupGeneration.Monthly)
             .OrderByDescending(r => r.CreatedAtUtc)
             .ToList() ?? [];
 
@@ -450,55 +485,72 @@ else
         }
     }
 
-    private RenderFragment RenderRestoreGroup(string title, List<BackupRestorePointDto> items) => __builder =>
+    private RenderFragment RenderRestoreGroup(
+        string title,
+        List<BackupRestorePointDto> items,
+        int retainedCount,
+        int retentionLimit,
+        string emptyMessage,
+        string? overlapOnlyMessage) => __builder =>
     {
-        if (items.Count == 0) return;
-
         <div class="backup-group" data-group-title="@title">
-            <h2 class="backup-group-heading">@title</h2>
-            <div class="backup-group-list" role="radiogroup" aria-label="@title">
-                @foreach (var item in items)
-                {
-                    var isSelected = selectedBackup?.BackupId == item.BackupId;
-                    var isSelectable = item.IsVerified;
-                    <button type="button"
-                            class="backup-point-card @(isSelected ? "is-selected" : "") @(!isSelectable ? "is-unverified" : "")"
-                            role="radio"
-                            aria-checked="@(isSelected ? "true" : "false")"
-                            aria-disabled="@(!isSelectable ? "true" : "false")"
-                            disabled="@(!isSelectable)"
-                            data-backup-id="@item.BackupId"
-                            @onclick="() => SelectRestorePoint(item)">
-                        <span class="backup-radio-dot @(isSelected ? "is-checked" : "")" aria-hidden="true"></span>
-                        <div class="backup-point-content">
-                            <div class="backup-point-top">
-                                <span class="backup-point-date">@FormatSwedishDateTime(item.CreatedAtUtc)</span>
-                                <span class="backup-point-size">@FormatSize(item.SizeBytes)</span>
-                            </div>
-                            <div class="backup-badge-row">
-                                <span class="backup-badge is-generation">@FormatGenerationLabel(item.Generation)</span>
-                                @if (item.IsSafetyBackup)
-                                {
-                                    <span class="backup-badge is-safety">Före återställning</span>
-                                }
-                                @if (item.IsVerified)
-                                {
-                                    <span class="backup-badge is-verified">✓ Verifierad</span>
-                                }
-                                else
-                                {
-                                    <span class="backup-badge is-damaged">! Ej verifierad</span>
-                                }
-                                <span class="backup-badge is-storage">@item.StorageLabel</span>
-                            </div>
-                            @if (!item.IsVerified && !string.IsNullOrWhiteSpace(item.VerificationError))
-                            {
-                                <div class="backup-point-error">@item.VerificationError</div>
-                            }
-                        </div>
-                    </button>
-                }
+            <div class="backup-group-header">
+                <h2 class="backup-group-heading">@title</h2>
+                <span class="backup-retention-counter" data-testid="retention-counter-@title">
+                    @retainedCount av @retentionLimit
+                </span>
             </div>
+            @if (items.Count == 0)
+            {
+                <p class="backup-group-empty">
+                    @(retainedCount > 0 && !string.IsNullOrWhiteSpace(overlapOnlyMessage) ? overlapOnlyMessage : emptyMessage)
+                </p>
+            }
+            else
+            {
+                <div class="backup-group-list" role="radiogroup" aria-label="@title">
+                    @foreach (var item in items)
+                    {
+                        var isSelected = selectedBackup?.BackupId == item.BackupId;
+                        var isSelectable = item.IsVerified;
+                        <button type="button"
+                                class="backup-point-card @(isSelected ? "is-selected" : "") @(!isSelectable ? "is-unverified" : "")"
+                                role="radio"
+                                aria-checked="@(isSelected ? "true" : "false")"
+                                aria-disabled="@(!isSelectable ? "true" : "false")"
+                                disabled="@(!isSelectable)"
+                                data-backup-id="@item.BackupId"
+                                @onclick="() => SelectRestorePoint(item)">
+                            <span class="backup-radio-dot @(isSelected ? "is-checked" : "")" aria-hidden="true"></span>
+                            <div class="backup-point-content">
+                                <div class="backup-point-top">
+                                    <span class="backup-point-date">@FormatSwedishDateTime(item.CreatedAtUtc)</span>
+                                    <span class="backup-point-size">@FormatSize(item.SizeBytes)</span>
+                                </div>
+                                <div class="backup-badge-row">
+                                    @if (item.IsSafetyBackup)
+                                    {
+                                        <span class="backup-badge is-safety">Före återställning</span>
+                                    }
+                                    @if (item.IsVerified)
+                                    {
+                                        <span class="backup-badge is-verified">✓ Verifierad</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="backup-badge is-damaged">! Ej verifierad</span>
+                                    }
+                                    <span class="backup-badge is-storage">@item.StorageLabel</span>
+                                </div>
+                                @if (!item.IsVerified && !string.IsNullOrWhiteSpace(item.VerificationError))
+                                {
+                                    <div class="backup-point-error">@item.VerificationError</div>
+                                }
+                            </div>
+                        </button>
+                    }
+                </div>
+            }
         </div>
     };
 
@@ -536,10 +588,17 @@ else
             var result = await AdminClient.RunManualBackupAsync();
             if (result.Success)
             {
-                var locationInfo = string.IsNullOrWhiteSpace(result.StorageLabel)
-                    ? string.Empty
-                    : $" ({result.StorageLabel})";
-                pageFeedback.ShowSuccess($"Säkerhetskopia skapad och verifierad{locationInfo}.");
+                if (result.StoredAt == BackupStorageLocation.Both)
+                {
+                    pageFeedback.ShowSuccess("Säkerhetskopian har skapats och verifierats både lokalt och externt.");
+                }
+                else
+                {
+                    var locationInfo = string.IsNullOrWhiteSpace(result.StorageLabel)
+                        ? string.Empty
+                        : $" ({result.StorageLabel})";
+                    pageFeedback.ShowSuccess($"Säkerhetskopia skapad och verifierad{locationInfo}.");
+                }
             }
             else
             {
@@ -675,13 +734,6 @@ else
             ? $"{Math.Round(mb):0} MB"
             : $"{mb.ToString("0.#", SwedishCulture)} MB";
     }
-
-    private static string FormatGenerationLabel(BackupGeneration generation) => generation switch
-    {
-        BackupGeneration.Monthly => "Månad",
-        BackupGeneration.Weekly => "Vecka",
-        _ => "Daglig"
-    };
 
     private static string GetRestoreStateCssClass(RestoreOperationState state) => state switch
     {

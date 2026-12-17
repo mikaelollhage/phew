@@ -224,7 +224,10 @@ public sealed class BackupCoordinator
                 NextRunUtc = nextRunUtc,
                 LastBackupUtc = lastBackupUtc,
                 LastBackupSucceeded = lastBackupSucceeded,
-                LastBackupMessage = lastBackupMessage
+                LastBackupMessage = lastBackupMessage,
+                DailyRetentionCount = _options.DailyRetentionCount,
+                WeeklyRetentionCount = _options.WeeklyRetentionCount,
+                MonthlyRetentionCount = _options.MonthlyRetentionCount
             },
             RestorePoints = restorePoints,
             ActiveRestore = activeRestore
