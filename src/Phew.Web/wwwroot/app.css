@@ -10808,13 +10808,14 @@ fluent-dialog.rating-modal-dialog {
 }
 
 fluent-dialog.rating-modal-dialog::part(control) {
-  width: min(460px, calc(100vw - 16px));
+  width: min(460px, calc(100vw - 16px)) !important;
+  box-sizing: border-box;
   max-width: 100%;
   background: var(--rb-bg-card);
   border: 1px solid var(--rb-border);
   border-radius: var(--rb-radius-lg);
   color: var(--rb-text-primary);
-  padding: 0;
+  padding: 0 !important;
   overflow: hidden;
 }
 
@@ -10942,6 +10943,7 @@ fluent-dialog.rating-modal-dialog::part(control) {
 }
 
 .rating-member-list {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -10984,6 +10986,13 @@ fluent-dialog.rating-modal-dialog::part(control) {
   flex-shrink: 0;
 }
 
+.rating-clear-slot {
+  display: flex;
+  width: 44px;
+  flex-shrink: 0;
+}
+
+.rating-clear-btn,
 .rating-star-btn {
   display: inline-flex;
   align-items: center;
@@ -11005,22 +11014,30 @@ fluent-dialog.rating-modal-dialog::part(control) {
   color: var(--rb-accent-gold);
 }
 
+.rating-clear-btn,
 .rating-star-btn.is-empty {
   color: var(--rb-text-muted);
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .rating-clear-btn:hover:not(:disabled) {
+    background: var(--rb-bg-elevated);
+    color: var(--rb-text-primary);
+  }
+
   .rating-star-btn:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.08);
     transform: scale(1.08);
   }
 }
 
+.rating-clear-btn:focus-visible,
 .rating-star-btn:focus-visible {
   outline: 2px solid var(--rb-accent-gold);
   outline-offset: 1px;
 }
 
+.rating-clear-btn:disabled,
 .rating-star-btn:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -11032,12 +11049,12 @@ fluent-dialog.rating-modal-dialog::part(control) {
   }
 
   .rating-member-row {
-    gap: 4px;
-    padding: 4px 4px 4px 8px;
+    gap: 0;
+    padding: 4px 0 4px 8px;
   }
 
   .rating-member-row .rating-member-label {
-    gap: 6px;
+    gap: 5px;
   }
 
   .rating-member-name {
@@ -11050,14 +11067,17 @@ fluent-dialog.rating-modal-dialog::part(control) {
   }
 }
 
-@media (max-width: 359px) {
+@container (max-width: 345px) {
   .rating-member-row {
     flex-wrap: wrap;
-    padding: 6px 8px;
+    gap: 4px;
+    padding: 6px 2px;
+    justify-content: center;
   }
 
   .rating-member-label {
     flex: 1 1 100%;
+    padding-inline: 8px;
   }
 }
 

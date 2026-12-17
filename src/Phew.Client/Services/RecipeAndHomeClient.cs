@@ -147,7 +147,27 @@ public sealed class RecipeAndHomeClient
         resp.EnsureSuccessStatusCode();
     }
 
-    public async Task<(RecipeRatingModalDataDto? Data, bool FromCache)> GetRatingsModalWithCacheAsync(int recipeId, CancellationToken ct = default)
+    // Keep rapid set/clear requests and subsequent modal reloads in click order,
+    // including their cache writes, even when the dialog is closed and reopened.
+    private readonly SemaphoreSlim _ratingGate = new(1, 1);
+
+    private async Task<T> InRatingOrderAsync<T>(Func<Task<T>> operation, CancellationToken ct)
+    {
+        await _ratingGate.WaitAsync(ct);
+        try
+        {
+            return await operation();
+        }
+        finally
+        {
+            _ratingGate.Release();
+        }
+    }
+
+    public Task<(RecipeRatingModalDataDto? Data, bool FromCache)> GetRatingsModalWithCacheAsync(int recipeId, CancellationToken ct = default) =>
+        InRatingOrderAsync(() => LoadRatingsAsync(recipeId, ct), ct);
+
+    private async Task<(RecipeRatingModalDataDto? Data, bool FromCache)> LoadRatingsAsync(int recipeId, CancellationToken ct)
     {
         var cacheKey = $"recipe_ratings_{recipeId}";
         try
@@ -179,19 +199,26 @@ public sealed class RecipeAndHomeClient
         return data;
     }
 
-    public async Task<RecipeRatingModalDataDto?> SetRatingAsync(int recipeId, int familyMemberId, int stars, CancellationToken ct = default)
+    public Task<RecipeRatingModalDataDto> SetRatingAsync(int recipeId, int familyMemberId, int stars, CancellationToken ct = default) =>
+        InRatingOrderAsync(() => SaveRatingAsync(recipeId, familyMemberId, stars, ct), ct);
+
+    public Task<RecipeRatingModalDataDto> ClearRatingAsync(int recipeId, int familyMemberId, CancellationToken ct = default) =>
+        InRatingOrderAsync(() => SaveRatingAsync(recipeId, familyMemberId, null, ct), ct);
+
+    private async Task<RecipeRatingModalDataDto> SaveRatingAsync(int recipeId, int familyMemberId, int? stars, CancellationToken ct)
     {
-        using var resp = await _http.PostAsJsonAsync($"/api/v1/recipes/{recipeId}/ratings", new SetRecipeRatingRequest
-        {
-            FamilyMemberId = familyMemberId,
-            Stars = stars
-        }, ct);
+        var path = $"/api/v1/recipes/{recipeId}/ratings";
+        using var resp = stars.HasValue
+            ? await _http.PostAsJsonAsync(path, new SetRecipeRatingRequest
+            {
+                FamilyMemberId = familyMemberId,
+                Stars = stars.Value
+            }, ct)
+            : await _http.DeleteAsync($"{path}/{familyMemberId}", ct);
         resp.EnsureSuccessStatusCode();
-        var updated = await resp.Content.ReadFromJsonAsync<RecipeRatingModalDataDto>(ct);
-        if (updated != null)
-        {
-            await SaveCachedAsync($"recipe_ratings_{recipeId}", updated);
-        }
+        var updated = await resp.Content.ReadFromJsonAsync<RecipeRatingModalDataDto>(ct)
+            ?? throw new InvalidOperationException("Betygssvar saknas.");
+        await SaveCachedAsync($"recipe_ratings_{recipeId}", updated);
         return updated;
     }
 

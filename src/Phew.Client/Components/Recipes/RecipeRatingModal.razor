@@ -114,7 +114,7 @@
                                             aria-label="@GetStarAriaLabel(row, starValue)"
                                             aria-pressed="@(isSelected ? "true" : "false")"
                                             disabled="@(!Connectivity.IsEffectivelyOnline)"
-                                            @onclick="() => SelectStarAsync(row, starValue)">
+                                            @onclick="() => ChangeRatingAsync(row.FamilyMemberId, starValue)">
                                         @if (isFilled)
                                         {
                                             <FluentIcon Value="@(new Icons.Filled.Size20.Star())" Color="Color.Custom" CustomColor="currentColor" />
@@ -125,6 +125,18 @@
                                         }
                                     </button>
                                 }
+                                <span class="rating-clear-slot">
+                                    @if (row.Stars.HasValue)
+                                    {
+                                        <button type="button" class="rating-clear-btn"
+                                                aria-label="@($"Ta bort betyg för {row.FamilyMemberName}")"
+                                                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                                @onclick:stopPropagation
+                                                @onclick="() => ChangeRatingAsync(row.FamilyMemberId, null)">
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </button>
+                                    }
+                                </span>
                             </div>
                         </div>
                     }
@@ -155,9 +167,9 @@
     private int _loadedRecipeId;
     private bool _isDisposed;
     private long _saveSequence;
-    private int _inFlightSaveCount;
-    private readonly Dictionary<int, long> _latestSaveSeqByMember = new();
-    private readonly Dictionary<int, int?> _confirmedStarsByMember = new();
+    private long _confirmedSequence;
+    private RecipeRatingModalDataDto? _confirmed;
+    private readonly Dictionary<int, (long Sequence, int? Stars)> _pending = new();
 
     protected override void OnInitialized()
     {
@@ -171,10 +183,9 @@
         {
             _wasVisible = true;
             _loadedRecipeId = RecipeId;
-            _saveSequence = 0;
-            _inFlightSaveCount = 0;
-            _latestSaveSeqByMember.Clear();
-            _confirmedStarsByMember.Clear();
+            _confirmedSequence = ++_saveSequence;
+            _pending.Clear();
+            _confirmed = null;
             errorMessage = null;
             hasLoadedData = false;
             isShowingCachedData = false;
@@ -196,14 +207,14 @@
         {
             memberRows = new();
             summary = RecipeRatingSummary.Empty;
-            _confirmedStarsByMember.Clear();
+            _confirmed = null;
             hasLoadedData = true;
             loadFailed = false;
             isShowingCachedData = false;
             return;
         }
 
-        if (silent && _inFlightSaveCount > 0)
+        if (_pending.Count > 0)
         {
             return;
         }
@@ -226,7 +237,7 @@
                 return;
             }
 
-            if (silent && (_inFlightSaveCount > 0 || _saveSequence != seqBefore))
+            if (_saveSequence != seqBefore)
             {
                 return;
             }
@@ -235,7 +246,7 @@
             {
                 summary = data.Summary;
                 memberRows = data.MemberRows.ToList();
-                SyncConfirmedStarsFromRows(memberRows);
+                _confirmed = data;
                 hasLoadedData = true;
                 isShowingCachedData = fromCache;
                 loadFailed = false;
@@ -276,104 +287,71 @@
         }
     }
 
-    private async Task SelectStarAsync(FamilyMemberRatingRowDto row, int stars)
+    private async Task ChangeRatingAsync(int memberId, int? stars)
     {
-        if (!Connectivity.IsEffectivelyOnline) return;
+        if (!Connectivity.IsEffectivelyOnline || _confirmed == null) return;
 
-        var targetRecipeId = RecipeId;
-        var requestSeq = ++_saveSequence;
-        _latestSaveSeqByMember[row.FamilyMemberId] = requestSeq;
-        _inFlightSaveCount++;
+        var recipeId = RecipeId;
+        var sequence = ++_saveSequence;
+        _pending[memberId] = (sequence, stars);
         errorMessage = null;
+        ApplyPendingRatings();
+        var save = stars.HasValue
+            ? RecipeClient.SetRatingAsync(recipeId, memberId, stars.Value)
+            : RecipeClient.ClearRatingAsync(recipeId, memberId);
+        await OnRatingChanged.InvokeAsync(summary);
 
-        var index = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
-        if (index >= 0)
-        {
-            memberRows[index] = memberRows[index] with { Stars = stars };
-        }
-        summary = ComputeSummary(memberRows);
-        if (OnRatingChanged.HasDelegate)
-        {
-            await OnRatingChanged.InvokeAsync(summary);
-        }
-
+        RecipeRatingModalDataDto? updated = null;
         try
         {
-            var updated = await RecipeClient.SetRatingAsync(targetRecipeId, row.FamilyMemberId, stars);
-            if (_isDisposed || !IsVisible || _loadedRecipeId != targetRecipeId) return;
-
-            if (updated != null)
-            {
-                var serverRow = updated.MemberRows.FirstOrDefault(r => r.FamilyMemberId == row.FamilyMemberId);
-                _confirmedStarsByMember[row.FamilyMemberId] = serverRow?.Stars ?? stars;
-
-                if (_inFlightSaveCount == 1 && _saveSequence == requestSeq)
-                {
-                    summary = updated.Summary;
-                    memberRows = updated.MemberRows.ToList();
-                    SyncConfirmedStarsFromRows(memberRows);
-                    if (OnRatingChanged.HasDelegate)
-                    {
-                        await OnRatingChanged.InvokeAsync(summary);
-                    }
-                }
-            }
-            else
-            {
-                _confirmedStarsByMember[row.FamilyMemberId] = stars;
-            }
+            updated = await save;
         }
         catch
         {
-            if (_isDisposed || !IsVisible || _loadedRecipeId != targetRecipeId) return;
+            // Leave the last server snapshot intact for rollback.
+        }
 
-            if (_latestSaveSeqByMember.TryGetValue(row.FamilyMemberId, out var latestSeq) && latestSeq == requestSeq)
+        if (_isDisposed || !IsVisible || _loadedRecipeId != recipeId ||
+            !_pending.TryGetValue(memberId, out var latest)) return;
+
+        if (updated != null && sequence > _confirmedSequence)
+        {
+            _confirmedSequence = sequence;
+            _confirmed = updated;
+        }
+        if (latest.Sequence == sequence)
+        {
+            _pending.Remove(memberId);
+            if (updated == null)
             {
-                _confirmedStarsByMember.TryGetValue(row.FamilyMemberId, out var rollbackStars);
-                var rollbackIndex = memberRows.FindIndex(r => r.FamilyMemberId == row.FamilyMemberId);
-                if (rollbackIndex >= 0)
-                {
-                    memberRows[rollbackIndex] = memberRows[rollbackIndex] with { Stars = rollbackStars };
-                }
-                summary = ComputeSummary(memberRows);
                 errorMessage = "Kunde inte spara betyget. Försök igen.";
-                if (OnRatingChanged.HasDelegate)
-                {
-                    await OnRatingChanged.InvokeAsync(summary);
-                }
             }
         }
-        finally
-        {
-            if (_inFlightSaveCount > 0)
-            {
-                _inFlightSaveCount--;
-            }
-        }
+
+        ApplyPendingRatings();
+        await OnRatingChanged.InvokeAsync(summary);
     }
 
-    private void SyncConfirmedStarsFromRows(IEnumerable<FamilyMemberRatingRowDto> rows)
+    private void ApplyPendingRatings()
     {
-        _confirmedStarsByMember.Clear();
-        foreach (var r in rows)
-        {
-            _confirmedStarsByMember[r.FamilyMemberId] = r.Stars;
-        }
-    }
+        // The server total includes inactive voters who have no editable row.
+        var data = _confirmed!;
+        memberRows = data.MemberRows.ToList();
+        summary = data.Summary;
+        if (_pending.Count == 0) return;
 
-    private static RecipeRatingSummary ComputeSummary(IEnumerable<FamilyMemberRatingRowDto> rows)
-    {
-        int count = 0;
-        long sum = 0;
-        foreach (var r in rows)
+        var count = summary.VoteCount;
+        var sum = (int)Math.Round((summary.AverageStars ?? 0) * count);
+        for (var i = 0; i < memberRows.Count; i++)
         {
-            if (r.Stars is >= RecipeRating.MinStars and <= RecipeRating.MaxStars)
-            {
-                sum += r.Stars.Value;
-                count++;
-            }
+            var row = memberRows[i];
+            if (!_pending.TryGetValue(row.FamilyMemberId, out var change)) continue;
+
+            sum += change.Stars.GetValueOrDefault() - row.Stars.GetValueOrDefault();
+            count += (change.Stars.HasValue ? 1 : 0) - (row.Stars.HasValue ? 1 : 0);
+            memberRows[i] = row with { Stars = change.Stars };
         }
-        return count == 0 ? RecipeRatingSummary.Empty : new RecipeRatingSummary((double)sum / count, count);
+        summary = count == 0 ? RecipeRatingSummary.Empty : new RecipeRatingSummary((double)sum / count, count);
     }
 
     private string GetStarAriaLabel(FamilyMemberRatingRowDto row, int star)

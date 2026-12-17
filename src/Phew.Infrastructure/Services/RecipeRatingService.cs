@@ -188,6 +188,29 @@ public class RecipeRatingService
         }
     }
 
+    public async Task<RecipeRatingModalDataDto> ClearRatingAsync(
+        int recipeId, int familyMemberId, CancellationToken cancellationToken = default)
+    {
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var deleted = await db.RecipeRatings
+                .Where(r => r.RecipeId == recipeId && r.FamilyMemberId == familyMemberId)
+                .ExecuteDeleteAsync(cancellationToken);
+            if (deleted > 0)
+            {
+                _notifier.NotifyChanged();
+            }
+
+            return await GetModalDataAsync(recipeId, cancellationToken);
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
     private static RecipeRatingSummary SummarizeStars(IEnumerable<int> stars)
     {
         int count = 0;

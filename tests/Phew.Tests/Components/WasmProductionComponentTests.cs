@@ -2822,6 +2822,7 @@ public class WasmProductionComponentTests : TestContext
             cut.Markup.Should().NotContain("Inga aktiva familjemedlemmar är registrerade ännu");
             cut.Markup.Should().NotContain("Inga betyg ännu");
             cut.FindAll(".rating-star-btn").All(b => b.HasAttribute("disabled")).Should().BeTrue();
+            cut.FindAll(".rating-clear-btn").Should().HaveCount(4).And.OnlyContain(b => b.HasAttribute("disabled"));
         });
     }
 
@@ -4573,6 +4574,79 @@ public class WasmProductionComponentTests : TestContext
 
         cut.FindAll(".rating-modal-loading").Should().BeEmpty();
         cut.Markup.Should().NotContain("Betyg sparat");
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_ClearFailed_PreservesInactiveVoteAndRollsBack()
+    {
+        var deletion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => new RecipeRatingModalDataDto(
+            10, new RecipeRatingSummary(3, 2), [new(1, "Anna", 1), new(2, "Erik", null)]));
+        _httpHandler.MapDelete("/api/v1/recipes/10/ratings/1", _ => deletion.Task);
+        var cut = RenderComponent<RecipeRatingModal>(p => p.Add(x => x.IsVisible, true).Add(x => x.RecipeId, 10));
+        cut.WaitForAssertion(() => cut.FindAll(".rating-clear-btn").Should().HaveCount(1));
+        cut.FindAll(".rating-clear-slot").Should().HaveCount(2);
+        await cut.InvokeAsync(() => cut.Find("button[aria-label='Ta bort betyg för Anna']").Click());
+        cut.FindAll(".rating-clear-btn").Should().BeEmpty();
+        cut.FindAll(".rating-star-btn.is-filled").Should().BeEmpty();
+        cut.Find(".rating-modal-summary-score").TextContent.Should().Be("5,0");
+        cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(1 röst)");
+
+        deletion.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".rating-modal-error").Should().NotBeNull();
+            cut.FindAll(".rating-star-btn.is-filled").Should().HaveCount(1);
+            cut.FindAll(".rating-clear-btn").Should().HaveCount(1);
+            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("3,0");
+            cut.Find(".rating-modal-summary-votes").TextContent.Should().Be("(2 röster)");
+        });
+    }
+
+    [Fact]
+    public async Task RecipeRatingModal_RapidSetClearAndRerate_ProcessesInOrder()
+    {
+        var first = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deletion = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deleteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        static RecipeRatingModalDataDto Data(int? stars) => new(10,
+            stars.HasValue ? new RecipeRatingSummary(stars, 1) : RecipeRatingSummary.Empty,
+            [new(1, "Anna", stars)]);
+        static HttpResponseMessage Response(int? stars) => new() { Content = JsonContent.Create(Data(stars)) };
+        _httpHandler.MapGet("/api/v1/recipes/10/ratings", () => Data(null));
+        _httpHandler.MapPost("/api/v1/recipes/10/ratings", _ =>
+        {
+            calls.Add("set");
+            return calls.Count == 1 ? first.Task : Task.FromResult(Response(5));
+        });
+        _httpHandler.MapDelete("/api/v1/recipes/10/ratings/1", _ =>
+        {
+            calls.Add("clear");
+            deleteStarted.SetResult();
+            return deletion.Task;
+        });
+        var cut = RenderComponent<RecipeRatingModal>(p => p.Add(x => x.IsVisible, true).Add(x => x.RecipeId, 10));
+        cut.WaitForAssertion(() => cut.FindAll(".rating-star-btn").Should().HaveCount(5));
+        var set = cut.Find("button[aria-label^='Ge Anna 2 av 5']").ClickAsync(new());
+        cut.WaitForAssertion(() => cut.FindAll(".rating-clear-btn").Should().HaveCount(1));
+        var clear = cut.Find(".rating-clear-btn").ClickAsync(new());
+        calls.Should().Equal("set");
+        first.SetResult(Response(2));
+        await deleteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await set;
+        calls.Should().Equal("set", "clear");
+        cut.FindAll(".rating-clear-btn").Should().BeEmpty();
+        cut.Find(".rating-modal-summary-empty").TextContent.Should().Contain("Inga betyg");
+        var rerate = cut.Find("button[aria-label^='Ge Anna 5 av 5']").ClickAsync(new());
+        deletion.SetResult(Response(null));
+        await Task.WhenAll(clear, rerate);
+        cut.WaitForAssertion(() =>
+        {
+            calls.Should().Equal("set", "clear", "set");
+            cut.FindAll(".rating-star-btn.is-filled").Should().HaveCount(5);
+            cut.Find(".rating-modal-summary-score").TextContent.Should().Be("5,0");
+        });
     }
 
     [Fact]

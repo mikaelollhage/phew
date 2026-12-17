@@ -38,6 +38,41 @@ public class RecipeRatingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ClearRatingAsync_DeletesOnlySelectedVote_AndAllowsRerating()
+    {
+        var recipe = await CreateRecipeAsync("Pasta");
+        var other = await CreateRecipeAsync("Pizza");
+        var anna = await _memberService.CreateAsync("Anna");
+        var erik = await _memberService.CreateAsync("Erik");
+        var maja = await _memberService.CreateAsync("Maja");
+        await _ratingService.SetRatingAsync(recipe.Id, anna.Id, 1);
+        await _ratingService.SetRatingAsync(recipe.Id, erik.Id, 4);
+        await _ratingService.SetRatingAsync(recipe.Id, maja.Id, 5);
+        await _ratingService.SetRatingAsync(other.Id, anna.Id, 2);
+        await _memberService.DeactivateAsync(maja.Id);
+
+        var version = _ratingService.CurrentVersion;
+        var result = await _ratingService.ClearRatingAsync(recipe.Id, anna.Id);
+        result.Summary.Should().Be(new RecipeRatingSummary(4.5, 2));
+        result.MemberRows.Single(r => r.FamilyMemberId == anna.Id).Stars.Should().BeNull();
+        result.MemberRows.Single(r => r.FamilyMemberId == erik.Id).Stars.Should().Be(4);
+        result.MemberRows.Should().NotContain(r => r.FamilyMemberId == maja.Id);
+        _ratingService.CurrentVersion.Should().Be(version + 1);
+
+        var repeated = await _ratingService.ClearRatingAsync(recipe.Id, anna.Id);
+        repeated.Should().BeEquivalentTo(result);
+        _ratingService.CurrentVersion.Should().Be(version + 1);
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.RecipeRatings.CountAsync(r => r.RecipeId == recipe.Id)).Should().Be(2);
+        (await _ratingService.GetSummaryAsync(other.Id)).Should().Be(new RecipeRatingSummary(2, 1));
+
+        var last = await _ratingService.ClearRatingAsync(other.Id, anna.Id);
+        last.Summary.Should().Be(RecipeRatingSummary.Empty);
+        (await db.RecipeRatings.AnyAsync(r => r.RecipeId == other.Id)).Should().BeFalse();
+        (await _ratingService.SetRatingAsync(other.Id, anna.Id, 3)).Should().Be(new RecipeRatingSummary(3, 1));
+    }
+
+    [Fact]
     public async Task SetRatingAsync_ShouldCreateAndUpdateRating_AndEnforceOneRatingPerMemberPerRecipe()
     {
         var recipe = await CreateRecipeAsync("Pannkakor");

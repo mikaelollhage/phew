@@ -133,6 +133,11 @@ public static class RecipeAndHomeApiEndpoints
             return Results.Ok(modal);
         });
 
+        recipes.MapDelete("/{id:int}/ratings/{familyMemberId:int}", async (
+            int id, int familyMemberId, RecipeRatingService ratingService, CancellationToken ct) =>
+            Results.Ok(await ratingService.ClearRatingAsync(id, familyMemberId, ct)))
+            .RequireSameOrigin();
+
         recipes.MapPost("/{id:int}/ratings", async (
             int id,
             SetRecipeRatingRequest request,
