@@ -127,6 +127,7 @@ if ([string]::IsNullOrWhiteSpace($VapidSubject)) {
 else {
     $VapidSubject = $VapidSubject.Trim()
 }
+$ExternalBackupPath = if ($config["EXTERNAL_BACKUP_PATH"]) { $config["EXTERNAL_BACKUP_PATH"].Trim() } else { "/mnt/phew-backup" }
 
 # Strict parameter validation to prevent unsafe remote shell commands or invalid paths
 if ([string]::IsNullOrWhiteSpace($ServerHost) -or [string]::IsNullOrWhiteSpace($ServerUser)) {
@@ -150,6 +151,10 @@ if ($VolumeName -notmatch '^[a-zA-Z0-9_.-]+$') {
 $DeployPath = $DeployPath.TrimEnd('/')
 if ($DeployPath -notmatch '^/[a-zA-Z0-9/_.-]+$' -or $DeployPath.Contains("..") -or $DeployPath -eq "/app" -or $DeployPath.StartsWith("/app/data")) {
     Fail-Deploy "Invalid or unsafe DeployPath '$DeployPath'. Must be an absolute Linux path (e.g. /opt/phew) and must not point to /app/data."
+}
+$ExternalBackupPath = $ExternalBackupPath.TrimEnd('/')
+if ($ExternalBackupPath -notmatch '^/[a-zA-Z0-9/_.-]+$' -or $ExternalBackupPath.Contains("..") -or $ExternalBackupPath -eq "/app" -or $ExternalBackupPath.StartsWith("/app/data")) {
+    Fail-Deploy "Invalid or unsafe EXTERNAL_BACKUP_PATH '$ExternalBackupPath'. Must be an absolute Linux path (e.g. /mnt/phew-backup)."
 }
 if (-not [string]::IsNullOrWhiteSpace($VapidSubject)) {
     if ($VapidSubject -notmatch '^(mailto:|https://)[a-zA-Z0-9.:/@_+-]+$') {
@@ -822,6 +827,7 @@ cat > "$DeployPath/.env" <<EOF
 IMAGE_TAG=$VersionTag
 APP_PORT=$AppPort
 VAPID_SUBJECT=$VapidSubject
+EXTERNAL_BACKUP_PATH=$ExternalBackupPath
 EOF
 
 echo "$VersionTag" > "$DeployPath/.current_version"

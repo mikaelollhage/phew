@@ -13,12 +13,23 @@ services:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
       - Storage__DataPath=/app/data
+      - Backup__LocalPath=/app/data/local-backups
+      - Backup__ExternalPath=${BACKUP_EXTERNAL_CONTAINER_PATH:-/app/external-backups}
+      - Backup__RequireExternalMountPoint=true
+      - Backup__ScheduleTime=${BACKUP_SCHEDULE_TIME:-03:00}
+      - Backup__TimeZone=${BACKUP_TIME_ZONE:-Europe/Stockholm}
       - Security__EnableHttpsRedirection=false
       - TZ=Europe/Stockholm
       - Push__Vapid__Subject=${VAPID_SUBJECT:-mailto:noreply@phew.local}
     volumes:
-      # Persistent volume for SQLite database (phew.db), images, and DataProtection keys
+      # Persistent volume for SQLite database (phew.db), images, DataProtection keys, and local backups
       - phew-data:/app/data
+      # Optional external backup storage mount (host mountpoint must exist; never auto-created)
+      - type: bind
+        source: ${EXTERNAL_BACKUP_PATH:-/mnt/phew-backup}
+        target: ${BACKUP_EXTERNAL_CONTAINER_PATH:-/app/external-backups}
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "dotnet", "Phew.Web.dll", "--healthcheck"]
       interval: 30s

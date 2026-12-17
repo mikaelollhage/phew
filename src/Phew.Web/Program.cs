@@ -39,9 +39,11 @@ Directory.CreateDirectory(dataPath);
 var dbPath = Path.Combine(dataPath, "phew.db");
 var imagesPath = Path.Combine(dataPath, "images");
 var keysPath = Path.Combine(dataPath, "keys");
+var localBackupsPath = builder.Configuration["Backup:LocalPath"] ?? Path.Combine(dataPath, "local-backups");
 Directory.CreateDirectory(imagesPath);
 Directory.CreateDirectory(Path.Combine(imagesPath, "recipes"));
 Directory.CreateDirectory(keysPath);
+Directory.CreateDirectory(localBackupsPath);
 
 // Persist DataProtection keys in the data volume so antiforgery tokens survive container updates
 builder.Services.AddDataProtection()
@@ -90,6 +92,23 @@ builder.Services.AddScoped<TodoService>();
 builder.Services.AddScoped<FamilyMemberService>();
 builder.Services.AddScoped<RecipeRatingService>();
 builder.Services.AddScoped<IBackupService, ZipBackupService>();
+
+// Automated Disaster Recovery Backups & Staged Restore (BACKUP-1.0)
+builder.Services.Configure<DisasterRecoveryBackupOptions>(options =>
+{
+    builder.Configuration.GetSection(DisasterRecoveryBackupOptions.SectionName).Bind(options);
+    options.DataPath = dataPath;
+    if (string.IsNullOrWhiteSpace(options.LocalPath) ||
+        (options.LocalPath == "/app/data/local-backups" && dataPath != "/app/data"))
+    {
+        options.LocalPath = Path.Combine(dataPath, "local-backups");
+    }
+});
+builder.Services.AddSingleton<IExternalMountVerifier, ExternalMountVerifier>();
+builder.Services.AddSingleton<BackupArchiveBuilder>();
+builder.Services.AddSingleton<BackupCoordinator>();
+builder.Services.AddSingleton<RestoreCoordinator>();
+builder.Services.AddHostedService<BackupSchedulerBackgroundService>();
 
 // Recipe Import Services with Strengthened SSRF Protection
 builder.Services.AddSingleton<SwedishIngredientParser>();
@@ -166,6 +185,28 @@ if (enableHttpsRedirection)
 }
 app.UseAntiforgery();
 app.UseRateLimiter();
+
+// Prevent concurrent mutating API writes while a disaster-recovery restore is swapping live data
+app.Use(async (context, next) =>
+{
+    var restoreCoordinator = context.RequestServices.GetRequiredService<RestoreCoordinator>();
+    if (restoreCoordinator.IsWriteBlocked &&
+        !HttpMethods.IsGet(context.Request.Method) &&
+        !HttpMethods.IsHead(context.Request.Method) &&
+        !HttpMethods.IsOptions(context.Request.Method) &&
+        context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+    {
+        ApiSecurityHelpers.SetNoStoreHeaders(context.Response);
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "Återställning pågår. Vänta tills återställningen är klar innan ändringar sparas."
+        }, context.RequestAborted);
+        return;
+    }
+
+    await next();
+});
 
 var endpointsManifestPath = Path.Combine(AppContext.BaseDirectory, "Phew.Web.staticwebassets.endpoints.json");
 var offlineAssetManifest = OfflineAssetManifestBuilder.Build(endpointsManifestPath, app.Environment.WebRootPath);
@@ -447,6 +488,7 @@ app.MapTodoApiEndpoints();
 app.MapRecipeAndHomeApiEndpoints();
 app.MapCalendarAndMenuApiEndpoints();
 app.MapAdminApiEndpoints();
+app.MapBackupApiEndpoints();
 
 // Unified Blazor WebAssembly SPA fallback (all client routes served by wwwroot/app.html)
 app.MapFallbackToFile("/app.html");

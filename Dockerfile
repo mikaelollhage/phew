@@ -33,7 +33,8 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Create persistent data directories with non-root permissions
-RUN mkdir -p /app/data/images/recipes /app/data/keys && chown -R app:app /app/data
+RUN mkdir -p /app/data/images/recipes /app/data/keys /app/data/local-backups /app/external-backups && \
+    chown -R app:app /app/data /app/external-backups
 
 COPY --from=build /app/publish .
 

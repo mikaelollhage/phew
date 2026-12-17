@@ -72,6 +72,49 @@ public class WasmProductionComponentTests : TestContext
             VapidPublicKey = "test-vapid-key"
         });
 
+        _httpHandler.MapGet("/api/v1/backups", () => new BackupOverviewDto
+        {
+            LocalDestination = new DestinationStatusDto
+            {
+                DestinationId = "local",
+                DisplayName = BackupStorageLabels.Local,
+                IsConfigured = true,
+                IsAvailable = true,
+                VerifiedBackupCount = 1,
+                StatusMessage = "Tillgänglig"
+            },
+            ExternalDestination = new DestinationStatusDto
+            {
+                DestinationId = "external",
+                DisplayName = BackupStorageLabels.External,
+                IsConfigured = true,
+                IsAvailable = true,
+                VerifiedBackupCount = 1,
+                StatusMessage = "Tillgänglig"
+            },
+            Schedule = new BackupScheduleInfoDto
+            {
+                Enabled = true,
+                ScheduleTime = "03:00",
+                TimeZone = "Europe/Stockholm",
+                NextRunUtc = new DateTimeOffset(2026, 12, 18, 2, 0, 0, TimeSpan.Zero)
+            },
+            RestorePoints =
+            [
+                new BackupRestorePointDto
+                {
+                    BackupId = "20261217-020000-test01",
+                    CreatedAtUtc = new DateTimeOffset(2026, 12, 17, 2, 0, 0, TimeSpan.Zero),
+                    SizeBytes = 42L * 1024 * 1024,
+                    Generation = BackupGeneration.Daily,
+                    Generations = [BackupGeneration.Daily],
+                    IsVerified = true,
+                    StorageLocation = BackupStorageLocation.Both,
+                    StorageLabel = BackupStorageLabels.Both
+                }
+            ]
+        });
+
         _httpHandler.MapGet("/api/v1/home/dashboard", () => new HomeDashboardDto
         {
             Today = new DateOnly(2026, 12, 6),
@@ -1964,12 +2007,18 @@ public class WasmProductionComponentTests : TestContext
     public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
     {
         var cut = RenderComponent<BackupPage>();
-        cut.Markup.Should().Contain("Exportera säkerhetskopia");
-        cut.Markup.Should().Contain("Återställ från säkerhetskopia");
-        cut.Markup.Should().Contain("/api/backup/export");
-        // ConfirmDialog exists in the component tree (hidden until restore clicked)
-        cut.FindComponent<Phew.Client.Components.Common.ConfirmDialog>().Instance.Title
-            .Should().Contain("Bekräfta återställning");
+        cut.WaitForAssertion(() => cut.Find("[data-backup-id='20261217-020000-test01']").Should().NotBeNull());
+
+        cut.Markup.Should().Contain("Senaste säkerhetskopior");
+        cut.Markup.Should().Contain("Lokal lagring");
+        cut.Markup.Should().Contain("Extern lagring");
+        cut.Markup.Should().Contain("Båda");
+
+        // Selecting a restore point and clicking restore opens the confirmation dialog
+        cut.Find("[data-backup-id='20261217-020000-test01']").Click();
+        cut.Find("[data-testid='open-restore-confirm-btn']").Click();
+        cut.Find("[data-testid='restore-confirm-dialog']").TextContent
+            .Should().Contain("Återställ säkerhetskopia?");
     }
 
     [Fact]

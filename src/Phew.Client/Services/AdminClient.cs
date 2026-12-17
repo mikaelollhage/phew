@@ -279,7 +279,38 @@ public sealed class AdminClient
         return (await resp.Content.ReadFromJsonAsync<ImportedRecipeDraftDto>(ct))!;
     }
 
-    // Backup
+    // Backup & Disaster Recovery (BACKUP-1.0)
+    public async Task<BackupOverviewDto> GetBackupOverviewAsync(CancellationToken ct = default)
+    {
+        var data = await _http.GetFromJsonAsync<BackupOverviewDto>("/api/v1/backups", ct) ?? new BackupOverviewDto();
+        _connectivity?.UpdateServerReachable(true);
+        return data;
+    }
+
+    public async Task<BackupRunResultDto> RunManualBackupAsync(CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync("/api/v1/backups/run", null, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.InternalServerError)
+        {
+            var failed = await resp.Content.ReadFromJsonAsync<BackupRunResultDto>(ct);
+            if (failed != null) return failed;
+        }
+        await EnsureSuccessAsync(resp, ct);
+        return (await resp.Content.ReadFromJsonAsync<BackupRunResultDto>(ct))!;
+    }
+
+    public async Task<RestoreJobStatusDto> StartBackupRestoreAsync(string backupId, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/backups/{Uri.EscapeDataString(backupId)}/restore", null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        return (await resp.Content.ReadFromJsonAsync<RestoreJobStatusDto>(ct))!;
+    }
+
+    public async Task<RestoreJobStatusDto?> GetRestoreStatusAsync(CancellationToken ct = default)
+    {
+        return await _http.GetFromJsonAsync<RestoreJobStatusDto>("/api/v1/backups/restore/status", ct);
+    }
+
     public async Task<BackupRestoreResult> RestoreBackupAsync(IBrowserFile file, bool replaceExisting, CancellationToken ct = default)
     {
         using var content = new MultipartFormDataContent();

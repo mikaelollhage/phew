@@ -1,142 +1,706 @@
 @page "/backup"
+@implements IDisposable
+@using System.Globalization
+@using Phew.Core.Models
 @inject AdminClient AdminClient
 @inject ConnectivityService Connectivity
 
 <PageTitle>Säkerhetskopiering — PHEW!</PageTitle>
 
-<div class="page-header">
-    <div>
-        <h1 class="page-title">💾 Säkerhetskopiering &amp; Återställning</h1>
-        <p class="page-subtitle">Säkerhetskopiera och återställ familjens recept, veckomenyer, att göra-listor och kalender. Inköpslistan ingår inte i säkerhetskopian och bevaras vid återställning.</p>
-    </div>
-</div>
-
 @if (!Connectivity.IsEffectivelyOnline)
 {
+    <div class="page-header">
+        <div>
+            <h1 class="page-title">Säkerhetskopiering &amp; Återställning</h1>
+            <p class="page-subtitle">Automatiska säkerhetskopior och säker återställning för PHEW!.</p>
+        </div>
+    </div>
+
     <div class="detail-card" role="status">
-        <p style="margin: 0; color: var(--rb-text-secondary);">Säkerhetskopiering och återställning kräver serveranslutning.</p>
+        <p class="backup-muted-text">Säkerhetskopiering och återställning kräver serveranslutning.</p>
+    </div>
+}
+else if (activeRestore != null && (activeRestore.State == RestoreOperationState.Running || showRestoreResultView))
+{
+    <div class="backup-restore-view" data-testid="restore-progress-view">
+        <div class="backup-restore-header">
+            <div class="backup-restore-title-row">
+                <h1 class="page-title">
+                    @(activeRestore.State switch
+                    {
+                        RestoreOperationState.Running => "Återställer PHEW!",
+                        RestoreOperationState.Succeeded => "Återställning slutförd",
+                        RestoreOperationState.Failed => "Återställning misslyckades",
+                        _ => "Återställning"
+                    })
+                </h1>
+                <span class="backup-state-pill @GetRestoreStateCssClass(activeRestore.State)" data-testid="restore-state-pill">
+                    @if (activeRestore.State == RestoreOperationState.Running)
+                    {
+                        <span class="backup-inline-spinner" aria-hidden="true"></span>
+                        <span>Pågår</span>
+                    }
+                    else if (activeRestore.State == RestoreOperationState.Succeeded)
+                    {
+                        <span>Slutförd</span>
+                    }
+                    else if (activeRestore.State == RestoreOperationState.Failed)
+                    {
+                        <span>Misslyckades</span>
+                    }
+                </span>
+            </div>
+
+            @if (activeRestore.BackupCreatedAtUtc.HasValue)
+            {
+                <p class="page-subtitle">
+                    Säkerhetskopia från @FormatSwedishDateTime(activeRestore.BackupCreatedAtUtc.Value)
+                    @if (!string.IsNullOrWhiteSpace(activeRestore.BackupStorageLabel))
+                    {
+                        <span> · @activeRestore.BackupStorageLabel</span>
+                    }
+                </p>
+            }
+        </div>
+
+        <div class="backup-progress-card">
+            <div class="backup-progress-meta">
+                <span class="backup-progress-stage-text">@activeRestore.CurrentStageTitle</span>
+                <span class="backup-progress-count" data-testid="restore-stage-counter">
+                    @activeRestore.CompletedStages av @activeRestore.TotalStages steg
+                </span>
+            </div>
+
+            @{
+                var isIndeterminate = activeRestore.State == RestoreOperationState.Running && activeRestore.CompletedStages == 0;
+                var widthPercent = activeRestore.TotalStages > 0
+                    ? (int)Math.Round((double)activeRestore.CompletedStages / activeRestore.TotalStages * 100.0)
+                    : 0;
+            }
+            <div class="backup-progress-track @(isIndeterminate ? "is-indeterminate" : "")"
+                 role="progressbar"
+                 aria-valuemin="0"
+                 aria-valuemax="@activeRestore.TotalStages"
+                 aria-valuenow="@activeRestore.CompletedStages"
+                 aria-label="Återställningsförlopp">
+                <div class="backup-progress-fill @(activeRestore.State == RestoreOperationState.Failed ? "is-failed" : "")"
+                     style="@(isIndeterminate ? "" : $"width: {widthPercent}%;")"></div>
+            </div>
+
+            @if (activeRestore.State == RestoreOperationState.Running)
+            {
+                <p class="backup-progress-hint">Låt processen slutföras. Stäng inte av servern.</p>
+            }
+        </div>
+
+        <ol class="backup-stage-list" aria-label="Återställningssteg">
+            @foreach (var stage in activeRestore.Stages.OrderBy(s => s.Order))
+            {
+                <li class="backup-stage-item @GetStageCssClass(stage.State)" data-stage-key="@stage.Key">
+                    <span class="backup-stage-icon" aria-hidden="true">
+                        @if (stage.State == RestoreStageState.Completed)
+                        {
+                            <span class="backup-icon-check">✓</span>
+                        }
+                        else if (stage.State == RestoreStageState.InProgress)
+                        {
+                            <span class="backup-stage-spinner"></span>
+                        }
+                        else if (stage.State == RestoreStageState.Failed)
+                        {
+                            <span class="backup-icon-fail">!</span>
+                        }
+                        else
+                        {
+                            <span class="backup-icon-pending"></span>
+                        }
+                    </span>
+                    <div class="backup-stage-body">
+                        <div class="backup-stage-title">@stage.Order. @stage.Title</div>
+                        @if (!string.IsNullOrWhiteSpace(stage.Detail))
+                        {
+                            <div class="backup-stage-detail">@stage.Detail</div>
+                        }
+                    </div>
+                </li>
+            }
+        </ol>
+
+        @if (activeRestore.State == RestoreOperationState.Running)
+        {
+            <div class="backup-info-banner" role="status">
+                <span class="backup-info-icon" aria-hidden="true">i</span>
+                <span>Processen fortsätter även om du lämnar sidan.</span>
+            </div>
+        }
+        else if (activeRestore.State == RestoreOperationState.Succeeded)
+        {
+            <div class="backup-result-banner is-success" role="status" data-testid="restore-success-banner">
+                <strong>Återställningen lyckades!</strong>
+                <p>@(activeRestore.RecoveryStatusMessage ?? "PHEW! har återställts och verifierats.")</p>
+            </div>
+            <div class="backup-result-actions">
+                <button type="button" class="btn-primary-custom" @onclick="CloseRestoreViewAndReloadAsync">
+                    Tillbaka till säkerhetskopior
+                </button>
+            </div>
+        }
+        else if (activeRestore.State == RestoreOperationState.Failed)
+        {
+            <div class="backup-result-banner is-error" role="alert" data-testid="restore-error-banner">
+                <strong>Återställningen misslyckades</strong>
+                @if (!string.IsNullOrWhiteSpace(activeRestore.ErrorMessage))
+                {
+                    <p>@activeRestore.ErrorMessage</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(activeRestore.RecoveryStatusMessage))
+                {
+                    <p class="backup-recovery-note">@activeRestore.RecoveryStatusMessage</p>
+                }
+            </div>
+            <div class="backup-result-actions">
+                <button type="button" class="btn-secondary-custom" @onclick="CloseRestoreViewAndReloadAsync">
+                    Tillbaka till säkerhetskopior
+                </button>
+            </div>
+        }
     </div>
 }
 else
 {
-    <div class="recipe-detail-grid">
-        <div class="detail-card">
-            <div class="detail-card-title">
-                <span>📦 Exportera säkerhetskopia</span>
-            </div>
-
-            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 10px; line-height: 1.6;">
-                Skapar en säkerhetskopia (.zip) med familjens sparade uppgifter:
-            </p>
-            <ul style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 12px; padding-left: 20px; line-height: 1.6;">
-                <li>Recept, ingredienser, kategorier, receptbetyg och bilder.</li>
-                <li>Att göra-listor, inklusive uppgifter och arkiverade listor.</li>
-                <li>Veckomenyer.</li>
-                <li>Familjekalendern, inklusive återkommande händelser.</li>
-                <li>Familjemedlemmar (aktiva och inaktiva).</li>
-            </ul>
-            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 20px; line-height: 1.6;">
-                Inköpslistan ingår inte i säkerhetskopian.
-            </p>
-
-            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-                <a href="/api/backup/export" class="btn-primary-custom" download>
-                    ⬇️ Ladda ner säkerhetskopia (.zip)
-                </a>
-            </div>
+    <div class="page-header backup-page-header">
+        <div>
+            <h1 class="page-title">Säkerhetskopiering &amp; Återställning</h1>
+            <p class="page-subtitle">Automatiska nattliga säkerhetskopior och säker återställning av hela PHEW!.</p>
         </div>
+        <div class="backup-header-actions">
+            <button type="button"
+                    class="btn-primary-custom"
+                    data-testid="manual-backup-btn"
+                    disabled="@(isRunningBackup || isLoading)"
+                    @onclick="RunManualBackupAsync">
+                @if (isRunningBackup)
+                {
+                    <span class="backup-inline-spinner" aria-hidden="true"></span>
+                    <span>Skapar säkerhetskopia...</span>
+                }
+                else
+                {
+                    <span>Skapa säkerhetskopia nu</span>
+                }
+            </button>
+        </div>
+    </div>
 
-        <div class="detail-card">
-            <div class="detail-card-title">
-                <span>♻️ Återställ från säkerhetskopia</span>
+    <ContextualFeedback State="pageFeedback" CssClass="backup-page-feedback" />
+
+    @if (isLoading)
+    {
+        <div class="detail-card" role="status">
+            <p class="backup-muted-text">Laddar säkerhetskopior och lagringsstatus...</p>
+        </div>
+    }
+    else if (overview != null)
+    {
+        <section class="backup-status-grid" aria-label="Status för säkerhetskopiering och lagringsplatser">
+            <div class="backup-status-card" data-testid="schedule-status-card">
+                <div class="backup-status-card-top">
+                    <span class="backup-status-label">Automatisk körning</span>
+                    <span class="backup-chip @(overview.Schedule.Enabled ? "is-ok" : "is-muted")">
+                        @(overview.Schedule.Enabled ? $"Kl. {overview.Schedule.ScheduleTime}" : "Avstängd")
+                    </span>
+                </div>
+                <div class="backup-status-detail">
+                    @if (overview.Schedule.NextRunUtc.HasValue)
+                    {
+                        <span>Nästa: @FormatSwedishDateTime(overview.Schedule.NextRunUtc.Value)</span>
+                    }
+                    else
+                    {
+                        <span>Schemalagd körning är inaktiverad.</span>
+                    }
+                </div>
+                @if (overview.Schedule.LastBackupUtc.HasValue)
+                {
+                    <div class="backup-status-sub">
+                        Senaste: @FormatSwedishDateTime(overview.Schedule.LastBackupUtc.Value)
+                    </div>
+                }
             </div>
 
-            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 10px; line-height: 1.6;">
-                Välj en tidigare säkerhetskopia (.zip) från PHEW!. Familjens sparade uppgifter (recept, ingredienser, kategorier, receptbetyg, bilder, att göra-listor, veckomenyer, familjemedlemmar och familjekalendern) ersätts med innehållet i säkerhetskopian.
-            </p>
-            <p style="font-size: 14px; color: var(--rb-text-secondary); margin-bottom: 16px; line-height: 1.6;">
-                Inköpslistan ingår inte i säkerhetskopian, så din aktuella inköpslista bevaras vid återställning. Veckomenyns tidigare överföringar till inköpslistan återställs inte. Om något går fel avbryts återställningen utan att dina uppgifter ändras.
-            </p>
-
-            <div class="form-group">
-                <label class="form-label">Välj säkerhetskopia (.zip, max 100 MB)</label>
-                <InputFile OnChange="HandleBackupFileSelected" accept=".zip,application/zip" class="form-input-custom" />
+            <div class="backup-status-card" data-testid="local-destination-card">
+                <div class="backup-status-card-top">
+                    <span class="backup-status-label">@overview.LocalDestination.DisplayName</span>
+                    <span class="backup-chip @(overview.LocalDestination.IsAvailable ? "is-ok" : "is-warn")">
+                        @overview.LocalDestination.StatusMessage
+                    </span>
+                </div>
+                <div class="backup-status-detail">
+                    @overview.LocalDestination.VerifiedBackupCount verifierade kopior
+                </div>
             </div>
 
-            <ContextualFeedback State="restoreFeedback" CssClass="backup-restore-feedback" />
+            <div class="backup-status-card" data-testid="external-destination-card">
+                <div class="backup-status-card-top">
+                    <span class="backup-status-label">@overview.ExternalDestination.DisplayName</span>
+                    <span class="backup-chip @(overview.ExternalDestination.IsAvailable ? "is-ok" : "is-warn")">
+                        @overview.ExternalDestination.StatusMessage
+                    </span>
+                </div>
+                <div class="backup-status-detail">
+                    @if (overview.ExternalDestination.IsAvailable)
+                    {
+                        <span>@overview.ExternalDestination.VerifiedBackupCount verifierade kopior</span>
+                    }
+                    else if (!overview.ExternalDestination.IsConfigured)
+                    {
+                        <span>Extern sökväg ej konfigurerad</span>
+                    }
+                    else
+                    {
+                        <span>Säkerhetskopior sparas lokalt tills extern lagring är ansluten</span>
+                    }
+                </div>
+            </div>
+        </section>
 
-            @if (selectedFile != null)
+        <section class="backup-restore-section" aria-label="Återställningspunkter">
+            <div class="backup-list-intro">
+                <p class="backup-list-prompt">Välj en säkerhetskopia att återställa från.</p>
+                <span class="backup-count-pill" data-testid="verified-count-pill">
+                    @VerifiedCount tillgängliga
+                </span>
+            </div>
+
+            @if (overview.RestorePoints.Count == 0)
             {
-                <div style="margin-top: 16px;">
-                    <button type="button"
-                            class="btn-primary-custom"
-                            disabled="@isRestoring"
-                            @onclick="@(() => showRestoreConfirm = true)">
-                        @if (isRestoring)
-                        {
-                            <span>Återställer säkerhetskopia...</span>
-                        }
-                        else
-                        {
-                            <span>🚀 Starta återställning (@selectedFile.Name)</span>
-                        }
-                    </button>
+                <div class="detail-card backup-empty-state">
+                    <p class="backup-empty-title">Inga säkerhetskopior hittades ännu</p>
+                    <p class="backup-muted-text">
+                        Klicka på <strong>Skapa säkerhetskopia nu</strong> eller invänta nästa schemalagda körning kl. @overview.Schedule.ScheduleTime.
+                    </p>
                 </div>
             }
+            else
+            {
+                @RenderRestoreGroup("Senaste säkerhetskopior", DailyGroup)
+                @RenderRestoreGroup("Veckobackuper", WeeklyGroup)
+                @RenderRestoreGroup("Månadsbackuper", MonthlyGroup)
+            }
+        </section>
+
+        @if (overview.RestorePoints.Any(r => r.IsVerified))
+        {
+            <div class="backup-action-bar" data-testid="restore-action-bar">
+                <button type="button"
+                        class="btn-secondary-custom backup-action-btn"
+                        disabled="@(selectedBackup == null)"
+                        @onclick="ClearSelection">
+                    Avbryt
+                </button>
+                <button type="button"
+                        class="btn-primary-custom backup-action-btn"
+                        data-testid="open-restore-confirm-btn"
+                        disabled="@(selectedBackup == null || !selectedBackup.IsVerified || isStartingRestore)"
+                        @onclick="OpenRestoreConfirmation">
+                    Återställ vald
+                </button>
+            </div>
+        }
+    }
+}
+
+@if (showConfirmDialog && selectedBackup != null)
+{
+    <div class="backup-modal-backdrop" @onclick="CloseRestoreConfirmation">
+        <div class="backup-modal-dialog"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="restore-confirm-title"
+             data-testid="restore-confirm-dialog"
+             @onclick:stopPropagation="true">
+            <div class="backup-modal-header">
+                <h2 id="restore-confirm-title" class="backup-modal-title">Återställ säkerhetskopia?</h2>
+                <button type="button"
+                        class="backup-modal-close"
+                        aria-label="Stäng"
+                        @onclick="CloseRestoreConfirmation">
+                    ×
+                </button>
+            </div>
+
+            <div class="backup-confirm-summary">
+                <div class="backup-confirm-date">
+                    @FormatSwedishDateTime(selectedBackup.CreatedAtUtc)
+                </div>
+                <div class="backup-badge-row">
+                    <span class="backup-badge is-verified">✓ Verifierad</span>
+                    <span class="backup-badge is-storage">@selectedBackup.StorageLabel</span>
+                </div>
+            </div>
+
+            <div class="backup-confirm-warning" role="alert">
+                <span class="backup-warning-icon" aria-hidden="true">⚠</span>
+                <span>Data som tillkommit eller ändrats efter denna tidpunkt kommer att ersättas.</span>
+            </div>
+
+            <div class="backup-confirm-safety">
+                <span class="backup-safety-icon" aria-hidden="true">🛡</span>
+                <span>En extra säkerhetskopia av nuvarande data skapas och verifieras innan återställningen startar.</span>
+            </div>
+
+            <div class="backup-modal-actions">
+                <button type="button"
+                        class="btn-secondary-custom backup-modal-btn"
+                        disabled="@isStartingRestore"
+                        @onclick="CloseRestoreConfirmation">
+                    Avbryt
+                </button>
+                <button type="button"
+                        class="btn-primary-custom backup-modal-btn"
+                        data-testid="confirm-restore-btn"
+                        disabled="@isStartingRestore"
+                        @onclick="StartConfirmedRestoreAsync">
+                    @if (isStartingRestore)
+                    {
+                        <span>Startar...</span>
+                    }
+                    else
+                    {
+                        <span>Ja, återställ</span>
+                    }
+                </button>
+            </div>
         </div>
     </div>
 }
 
-<ConfirmDialog IsVisible="showRestoreConfirm"
-               Title="Bekräfta återställning av säkerhetskopia"
-               Message="Är du säker? Familjens sparade recept, veckomenyer, att göra-listor, familjemedlemmar och kalenderhändelser ersätts med innehållet i säkerhetskopian. Din aktuella inköpslista bevaras, men veckomenyns tidigare överföringar till inköpslistan återställs inte."
-               ConfirmText="Ja, återställ nu"
-               CancelText="Avbryt"
-               OnConfirm="ExecuteRestoreAsync"
-               OnCancel="@(() => showRestoreConfirm = false)" />
-
 @code {
-    private IBrowserFile? selectedFile;
-    private bool isRestoring;
-    private bool showRestoreConfirm;
-    private readonly FeedbackState restoreFeedback = new();
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
 
-    private void HandleBackupFileSelected(InputFileChangeEventArgs e)
+    private BackupOverviewDto? overview;
+    private BackupRestorePointDto? selectedBackup;
+    private RestoreJobStatusDto? activeRestore;
+
+    private bool isLoading = true;
+    private bool isRunningBackup;
+    private bool isStartingRestore;
+    private bool showConfirmDialog;
+    private bool showRestoreResultView;
+
+    private readonly FeedbackState pageFeedback = new();
+    private CancellationTokenSource? pollCts;
+
+    private int VerifiedCount => overview?.RestorePoints.Count(r => r.IsVerified) ?? 0;
+
+    private List<BackupRestorePointDto> DailyGroup =>
+        overview?.RestorePoints
+            .Where(r => r.Generation == BackupGeneration.Daily)
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .ToList() ?? [];
+
+    private List<BackupRestorePointDto> WeeklyGroup =>
+        overview?.RestorePoints
+            .Where(r => r.Generation == BackupGeneration.Weekly)
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .ToList() ?? [];
+
+    private List<BackupRestorePointDto> MonthlyGroup =>
+        overview?.RestorePoints
+            .Where(r => r.Generation == BackupGeneration.Monthly)
+            .OrderByDescending(r => r.CreatedAtUtc)
+            .ToList() ?? [];
+
+    protected override async Task OnInitializedAsync()
     {
-        selectedFile = e.File;
-        restoreFeedback.Clear();
+        if (!Connectivity.IsEffectivelyOnline)
+        {
+            isLoading = false;
+            return;
+        }
+
+        await LoadOverviewAsync();
     }
 
-    private async Task ExecuteRestoreAsync()
+    private async Task LoadOverviewAsync()
     {
-        showRestoreConfirm = false;
-        if (selectedFile == null || isRestoring)
-            return;
-
-        isRestoring = true;
-        restoreFeedback.Clear();
-
+        isLoading = true;
         try
         {
-            var result = await AdminClient.RestoreBackupAsync(selectedFile, replaceExisting: true);
-
-            if (result.Success)
+            overview = await AdminClient.GetBackupOverviewAsync();
+            if (overview.ActiveRestore is { State: RestoreOperationState.Running })
             {
-                restoreFeedback.ShowSuccess($"Återställningen lyckades! {result.RestoredRecipes} recept, {result.RestoredCategories} kategorier, {result.RestoredImages} bilder, {result.RestoredWeeklyMenus} veckomenyer, {result.RestoredCalendarEvents} kalenderhändelser, {result.RestoredTodoLists} att göra-listor ({result.RestoredTodoItems} uppgifter) och {result.RestoredFamilyMembers} familjemedlemmar återställdes. Din aktuella inköpslista har bevarats.");
-                selectedFile = null;
+                activeRestore = overview.ActiveRestore;
+                showRestoreResultView = true;
+                StartPollingRestoreStatus();
             }
-            else
+            else if (selectedBackup != null)
             {
-                restoreFeedback.ShowError(result.ErrorMessage ?? "Återställningen misslyckades. Ingen data ändrades.");
+                selectedBackup = overview.RestorePoints.FirstOrDefault(
+                    r => r.BackupId == selectedBackup.BackupId && r.IsVerified);
             }
         }
         catch (Exception ex)
         {
-            restoreFeedback.ShowError($"Återställningen misslyckades: {ex.Message}");
+            pageFeedback.ShowError($"Kunde inte ladda säkerhetskopior: {ex.Message}");
         }
         finally
         {
-            isRestoring = false;
+            isLoading = false;
         }
+    }
+
+    private RenderFragment RenderRestoreGroup(string title, List<BackupRestorePointDto> items) => __builder =>
+    {
+        if (items.Count == 0) return;
+
+        <div class="backup-group" data-group-title="@title">
+            <h2 class="backup-group-heading">@title</h2>
+            <div class="backup-group-list" role="radiogroup" aria-label="@title">
+                @foreach (var item in items)
+                {
+                    var isSelected = selectedBackup?.BackupId == item.BackupId;
+                    var isSelectable = item.IsVerified;
+                    <button type="button"
+                            class="backup-point-card @(isSelected ? "is-selected" : "") @(!isSelectable ? "is-unverified" : "")"
+                            role="radio"
+                            aria-checked="@(isSelected ? "true" : "false")"
+                            aria-disabled="@(!isSelectable ? "true" : "false")"
+                            disabled="@(!isSelectable)"
+                            data-backup-id="@item.BackupId"
+                            @onclick="() => SelectRestorePoint(item)">
+                        <span class="backup-radio-dot @(isSelected ? "is-checked" : "")" aria-hidden="true"></span>
+                        <div class="backup-point-content">
+                            <div class="backup-point-top">
+                                <span class="backup-point-date">@FormatSwedishDateTime(item.CreatedAtUtc)</span>
+                                <span class="backup-point-size">@FormatSize(item.SizeBytes)</span>
+                            </div>
+                            <div class="backup-badge-row">
+                                <span class="backup-badge is-generation">@FormatGenerationLabel(item.Generation)</span>
+                                @if (item.IsSafetyBackup)
+                                {
+                                    <span class="backup-badge is-safety">Före återställning</span>
+                                }
+                                @if (item.IsVerified)
+                                {
+                                    <span class="backup-badge is-verified">✓ Verifierad</span>
+                                }
+                                else
+                                {
+                                    <span class="backup-badge is-damaged">! Ej verifierad</span>
+                                }
+                                <span class="backup-badge is-storage">@item.StorageLabel</span>
+                            </div>
+                            @if (!item.IsVerified && !string.IsNullOrWhiteSpace(item.VerificationError))
+                            {
+                                <div class="backup-point-error">@item.VerificationError</div>
+                            }
+                        </div>
+                    </button>
+                }
+            </div>
+        </div>
+    };
+
+    private void SelectRestorePoint(BackupRestorePointDto item)
+    {
+        if (!item.IsVerified) return;
+        selectedBackup = item;
+    }
+
+    private void ClearSelection()
+    {
+        selectedBackup = null;
+    }
+
+    private void OpenRestoreConfirmation()
+    {
+        if (selectedBackup is not { IsVerified: true }) return;
+        showConfirmDialog = true;
+    }
+
+    private void CloseRestoreConfirmation()
+    {
+        if (isStartingRestore) return;
+        showConfirmDialog = false;
+    }
+
+    private async Task RunManualBackupAsync()
+    {
+        if (isRunningBackup) return;
+        isRunningBackup = true;
+        pageFeedback.Clear();
+
+        try
+        {
+            var result = await AdminClient.RunManualBackupAsync();
+            if (result.Success)
+            {
+                var locationInfo = string.IsNullOrWhiteSpace(result.StorageLabel)
+                    ? string.Empty
+                    : $" ({result.StorageLabel})";
+                pageFeedback.ShowSuccess($"Säkerhetskopia skapad och verifierad{locationInfo}.");
+            }
+            else
+            {
+                pageFeedback.ShowError(result.ErrorMessage ?? "Säkerhetskopieringen misslyckades.");
+            }
+
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            pageFeedback.ShowError($"Säkerhetskopieringen misslyckades: {ex.Message}");
+        }
+        finally
+        {
+            isRunningBackup = false;
+        }
+    }
+
+    private async Task StartConfirmedRestoreAsync()
+    {
+        if (selectedBackup is not { IsVerified: true } || isStartingRestore) return;
+
+        isStartingRestore = true;
+        pageFeedback.Clear();
+
+        try
+        {
+            activeRestore = await AdminClient.StartBackupRestoreAsync(selectedBackup.BackupId);
+            showConfirmDialog = false;
+            showRestoreResultView = true;
+            selectedBackup = null;
+
+            if (activeRestore.State == RestoreOperationState.Running)
+            {
+                StartPollingRestoreStatus();
+            }
+        }
+        catch (Exception ex)
+        {
+            showConfirmDialog = false;
+            pageFeedback.ShowError($"Kunde inte starta återställningen: {ex.Message}");
+        }
+        finally
+        {
+            isStartingRestore = false;
+        }
+    }
+
+    private void StartPollingRestoreStatus()
+    {
+        StopPolling();
+        pollCts = new CancellationTokenSource();
+        var token = pollCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    try
+                    {
+                        var status = await AdminClient.GetRestoreStatusAsync(token);
+                        if (status != null && status.State != RestoreOperationState.Idle)
+                        {
+                            activeRestore = status;
+                            await InvokeAsync(StateHasChanged);
+
+                            if (status.State != RestoreOperationState.Running)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch
+                    {
+                        // Server may be briefly busy during DB swap; keep polling to reconnect cleanly
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, token);
+    }
+
+    private async Task CloseRestoreViewAndReloadAsync()
+    {
+        StopPolling();
+        showRestoreResultView = false;
+        activeRestore = null;
+        await LoadOverviewAsync();
+    }
+
+    private void StopPolling()
+    {
+        try
+        {
+            pollCts?.Cancel();
+            pollCts?.Dispose();
+        }
+        catch
+        {
+        }
+        finally
+        {
+            pollCts = null;
+        }
+    }
+
+    private static string FormatSwedishDateTime(DateTimeOffset utc)
+    {
+        var local = utc.ToLocalTime();
+        var monthName = local.ToString("MMMM", SwedishCulture);
+        return $"{local.Day} {monthName} {local.Year} · {local:HH:mm}";
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes <= 0) return "0 KB";
+        if (bytes < 1024 * 1024)
+        {
+            var kb = Math.Max(1, (long)Math.Round(bytes / 1024.0));
+            return $"{kb} KB";
+        }
+        var mb = bytes / (1024.0 * 1024.0);
+        return mb >= 100
+            ? $"{Math.Round(mb):0} MB"
+            : $"{mb.ToString("0.#", SwedishCulture)} MB";
+    }
+
+    private static string FormatGenerationLabel(BackupGeneration generation) => generation switch
+    {
+        BackupGeneration.Monthly => "Månad",
+        BackupGeneration.Weekly => "Vecka",
+        _ => "Daglig"
+    };
+
+    private static string GetRestoreStateCssClass(RestoreOperationState state) => state switch
+    {
+        RestoreOperationState.Running => "is-running",
+        RestoreOperationState.Succeeded => "is-succeeded",
+        RestoreOperationState.Failed => "is-failed",
+        _ => ""
+    };
+
+    private static string GetStageCssClass(RestoreStageState state) => state switch
+    {
+        RestoreStageState.Completed => "is-completed",
+        RestoreStageState.InProgress => "is-in-progress",
+        RestoreStageState.Failed => "is-failed",
+        _ => "is-pending"
+    };
+
+    public void Dispose()
+    {
+        StopPolling();
     }
 }

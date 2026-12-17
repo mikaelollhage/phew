@@ -24,6 +24,7 @@ public sealed record VapidKeyPair(
 public interface IVapidKeyProvider
 {
     Task<VapidKeyPair> GetOrCreateKeysAsync(CancellationToken cancellationToken = default);
+    void ResetCache() { }
 }
 
 /// <summary>
@@ -48,6 +49,19 @@ public sealed class VapidKeyProvider : IVapidKeyProvider
     {
         _options = options.Value;
         _logger = logger;
+    }
+
+    public void ResetCache()
+    {
+        _gate.Wait();
+        try
+        {
+            _cached = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<VapidKeyPair> GetOrCreateKeysAsync(CancellationToken cancellationToken = default)

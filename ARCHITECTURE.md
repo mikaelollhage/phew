@@ -43,7 +43,7 @@ Applikationen körs som en enhetlig **Blazor WebAssembly SPA (`Phew.Client`)** m
 | **Inköpslista** | `/shopping-list` | `/inkopslista` | Offline-kapabel inköpslista med enhetsnormalisering, sammanslagning och röst-API (`POST /api/voice/shopping-list/add`) |
 | **Att göra-listor** | `/todo` | `/att-gora` | Flera aktiva/arkiverade listor med offline-tillägg/avbockning, engångs-`"Ångra"` och `"Rensa klara"` |
 | **Inställningar** | `/settings` | `/installningar` | Familjemedlemmar (`FAM-COLOR-1.1`), tema (Ljust/Mörkt/System) och Web Push-prenumeration |
-| **Säkerhetskopiering** | `/backup` | — | Portabel `.zip`-export (`GET /api/backup/export`) och atomär återställning |
+| **Säkerhetskopiering** | `/backup` | — | Automatisk nattlig säkerhetskopiering (`BACKUP-1.0`), lokal/extern lagring, GFS-retention (7/4/6), integritetsverifiering och stegvis serverstyrd återställning |
 | **Kvitto-OCR (POC)** | `/household-finances-poc` | `/hemekonomi-poc` | Experimentell POC (`FIN-POC-1B`) med lokal Tesseract OCR utan permanent databassparning |
 
 ---
@@ -73,13 +73,14 @@ graph TD
         Endpoints["Minimal API (/api/v1/*, /api/backup/export, /api/voice/*, /health)"]
         SSE["Stateless SSE (/api/v1/events/stream)"]
         BgPush["CalendarReminderBackgroundService (30s)"]
+        BgBackup["BackupSchedulerBackgroundService (03:00)"]
     end
 
     subgraph Infra ["Phew.Infrastructure"]
         AppSvc["Applikationstjänster (IDbContextFactory)"]
         Importers["WebRecipeImporter + SsrfValidator + TesseractReceiptOcrService"]
         Push["WebPushClient + CalendarReminderScheduler + VapidKeyProvider"]
-        Backup["ZipBackupService + LocalImageStorageService"]
+        Backup["BackupCoordinator + RestoreCoordinator + ZipBackupService + LocalImageStorageService"]
     end
 
     subgraph Core ["Phew.Core"]

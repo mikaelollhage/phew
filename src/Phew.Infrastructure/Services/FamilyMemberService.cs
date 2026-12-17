@@ -20,6 +20,12 @@ public class FamilyMemberService
 {
     private static readonly SemaphoreSlim WriteLock = new(1, 1);
 
+    internal static Task AcquireWriteLockAsync(CancellationToken cancellationToken = default) =>
+        WriteLock.WaitAsync(cancellationToken);
+
+    internal static void ReleaseWriteLock() =>
+        WriteLock.Release();
+
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
     private readonly FamilyMemberNotifier _notifier;
     private readonly CalendarNotifier? _calendarNotifier;

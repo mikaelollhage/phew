@@ -20,7 +20,7 @@ Den är utformad för att köras på en personlig Ubuntu Linux-hemserver via Doc
 - **Inköpslista & röst-API (`/shopping-list`, `POST /api/voice/shopping-list/add`)**: Offline-kapabel inköpslista (IndexedDB + idempotent batchsynk), enhetsnormalisering, sammanslagning av kompatibla mått och realtidsuppdatering via SSE.
 - **Att göra-listor (`/todo`)**: Flera aktiva och arkiverade listor med offline-tillägg/avbockning, engångs-`"Ångra"` och realtidssynk.
 - **Familjekalender & Web Push (`/calendar`)**: Återkommande serier, enskilda undantag, relationella familjemedlemsdeltagare, medlemsfilter, svepnavigering, offline-snabbtillägg av enstaka händelser samt Web Push-påminnelser (RFC 8291/8292).
-- **Startsida (`/`), inställningar & backup (`/settings`, `/backup`)**: Dagens middag, adaptiva webbläsarlokala snabbval, ljust/mörkt/systemtema, familjemedlemmar med personliga färger och portabel `.zip`-säkerhetskopiering med Zip-Bomb- och Zip-Slip-skydd.
+- **Startsida (`/`), inställningar & backup (`/settings`, `/backup`)**: Dagens middag, adaptiva webbläsarlokala snabbval, ljust/mörkt/systemtema, familjemedlemmar med personliga färger samt automatisk nattlig säkerhetskopiering (`03:00 Europe/Stockholm`) till lokal och extern lagring med GFS-retention (7 dagliga, 4 veckovisa, 6 månatliga), SHA-256-/SQLite-verifiering och stegvis serverstyrd återställning med obligatorisk säkerhetskopia och automatisk rollback.
 
 ---
 
