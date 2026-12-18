@@ -99,6 +99,33 @@ public static class DbInitializer
             await context.SaveChangesAsync(cancellationToken);
             logger.LogInformation("Skapade introduktionsrecept: {Title}", sampleRecipe.Title);
         }
+
+        // Seed default household finance expense categories if none exist
+        if (!await context.ExpenseCategories.AnyAsync(cancellationToken))
+        {
+            logger.LogInformation("Initierar standardkategorier för hemekonomi...");
+            var now = DateTimeOffset.UtcNow;
+            var expenseCategories = DefaultExpenseCategories.All
+                .Select(def => new ExpenseCategory
+                {
+                    Key = def.Key,
+                    Name = def.Name,
+                    IconKey = def.IconKey,
+                    ColorHex = def.ColorHex,
+                    SortOrder = def.SortOrder,
+                    IsSystem = true,
+                    IsArchived = false,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                })
+                .ToList();
+
+            context.ExpenseCategories.AddRange(expenseCategories);
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        // Backfill persistent Merchant records for any pre-ECON-1.1 expenses that have a merchant string but no MerchantId
+        await ExpenseMerchantMigrationHelper.BackfillExistingMerchantsAsync(context, logger, cancellationToken);
     }
 }
 

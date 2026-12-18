@@ -78,6 +78,7 @@ builder.Services.AddSingleton<CalendarNotifier>();
 builder.Services.AddSingleton<TodoNotifier>();
 builder.Services.AddSingleton<FamilyMemberNotifier>();
 builder.Services.AddSingleton<RecipeRatingNotifier>();
+builder.Services.AddSingleton<FinanceNotifier>();
 builder.Services.AddSingleton<IRandomProvider, SystemRandomProvider>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PantryIngredientMatcher>();
@@ -93,6 +94,7 @@ builder.Services.AddScoped<CalendarService>();
 builder.Services.AddScoped<TodoService>();
 builder.Services.AddScoped<FamilyMemberService>();
 builder.Services.AddScoped<RecipeRatingService>();
+builder.Services.AddScoped<ExpenseService>();
 builder.Services.AddScoped<IBackupService, ZipBackupService>();
 
 // Automated Disaster Recovery Backups & Staged Restore (BACKUP-1.0)
@@ -416,6 +418,7 @@ app.MapGet("/api/v1/events/stream", async (
     CalendarNotifier calendarNotifier,
     FamilyMemberNotifier familyNotifier,
     RecipeRatingNotifier ratingNotifier,
+    FinanceNotifier financeNotifier,
     CancellationToken ct) =>
 {
     ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
@@ -435,16 +438,18 @@ app.MapGet("/api/v1/events/stream", async (
     void OnCalendar(long v) => channel.Writer.TryWrite(("calendar", v));
     void OnFamily(long v) => channel.Writer.TryWrite(("family", v));
     void OnRatings(long v) => channel.Writer.TryWrite(("ratings", v));
+    void OnFinance(long v) => channel.Writer.TryWrite(("finance", v));
 
     shoppingNotifier.OnChanged += OnShopping;
     todoNotifier.OnChanged += OnTodo;
     calendarNotifier.OnChanged += OnCalendar;
     familyNotifier.OnChanged += OnFamily;
     ratingNotifier.OnChanged += OnRatings;
+    financeNotifier.OnChanged += OnFinance;
 
     try
     {
-        var initial = $"{{\"shopping\":{shoppingNotifier.Version},\"todo\":{todoNotifier.Version},\"calendar\":{calendarNotifier.Version},\"family\":{familyNotifier.Version},\"ratings\":{ratingNotifier.Version}}}";
+        var initial = $"{{\"shopping\":{shoppingNotifier.Version},\"todo\":{todoNotifier.Version},\"calendar\":{calendarNotifier.Version},\"family\":{familyNotifier.Version},\"ratings\":{ratingNotifier.Version},\"finance\":{financeNotifier.Version}}}";
         await httpContext.Response.WriteAsync($"event: connected\ndata: {initial}\n\n", ct);
         await httpContext.Response.Body.FlushAsync(ct);
 
@@ -481,6 +486,7 @@ app.MapGet("/api/v1/events/stream", async (
         calendarNotifier.OnChanged -= OnCalendar;
         familyNotifier.OnChanged -= OnFamily;
         ratingNotifier.OnChanged -= OnRatings;
+        financeNotifier.OnChanged -= OnFinance;
         channel.Writer.TryComplete();
     }
 });
@@ -491,6 +497,7 @@ app.MapRecipeAndHomeApiEndpoints();
 app.MapCalendarAndMenuApiEndpoints();
 app.MapAdminApiEndpoints();
 app.MapBackupApiEndpoints();
+app.MapFinanceApiEndpoints();
 
 // Unified Blazor WebAssembly SPA fallback (all client routes served by wwwroot/app.html)
 app.MapFallbackToFile("/app.html");

@@ -1,0 +1,731 @@
+@page "/finances"
+@page "/household-finances"
+@page "/ekonomi"
+@page "/hemekonomi"
+@implements IDisposable
+@using System.Globalization
+@using Phew.Client.Components.Common
+@using Phew.Client.Components.Finance
+@using Phew.Core.Interfaces
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject FinanceClient FinanceClient
+@inject ILocalDateProvider LocalDateProvider
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+
+<PageTitle>Ekonomi — PHEW!</PageTitle>
+
+<div class="finance-page" data-phew-pending="@(isLoading ? "true" : null)">
+    <div class="finance-page-header">
+        <div class="finance-header-title-wrap">
+            <h1 class="page-title">Ekonomi</h1>
+        </div>
+        <div class="finance-header-actions">
+            <div class="finance-overflow-wrap">
+                <button type="button"
+                        id="finance-more-menu-btn"
+                        class="finance-more-btn"
+                        aria-label="Fler alternativ för ekonomi"
+                        aria-haspopup="menu"
+                        aria-expanded="@(isMoreMenuOpen ? "true" : "false")"
+                        title="Butiker och kategorier"
+                        @onclick="ToggleMoreMenu">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+                @if (isMoreMenuOpen)
+                {
+                    <div class="finance-overflow-backdrop" @onclick="CloseMoreMenu" aria-hidden="true"></div>
+                    <div id="finance-more-menu" class="finance-overflow-menu" role="menu" aria-label="Ekonomihantering">
+                        <a href="/finances/merchants" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.BuildingShop())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Butiker &amp; mottagare</span>
+                        </a>
+                        <a href="/finances/categories" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Tag())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Utgiftskategorier</span>
+                        </a>
+                    </div>
+                }
+            </div>
+            <button type="button"
+                    id="finance-add-expense-btn"
+                    class="btn-primary-custom finance-add-btn"
+                    disabled="@(!Connectivity.IsEffectivelyOnline)"
+                    title="@(Connectivity.IsEffectivelyOnline ? "Registrera ny utgift" : "Kräver serveranslutning")"
+                    @onclick="OpenCreateModal">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Ny utgift</span>
+            </button>
+        </div>
+    </div>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    <div class="finance-month-bar" role="region" aria-label="Välj månad">
+        <button type="button"
+                id="finance-prev-month-btn"
+                class="finance-month-nav-btn"
+                aria-label="Föregående månad"
+                title="Föregående månad"
+                @onclick="GoToPreviousMonthAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+
+        <div class="finance-month-center">
+            <span id="finance-selected-month-label" class="finance-month-label">@FormattedSelectedMonth</span>
+        </div>
+
+        <button type="button"
+                id="finance-next-month-btn"
+                class="finance-month-nav-btn"
+                aria-label="Nästa månad"
+                title="Nästa månad"
+                @onclick="GoToNextMonthAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </div>
+
+    @if (!IsCurrentMonth)
+    {
+        <div class="calendar-week-today-row">
+            <button type="button"
+                    id="finance-return-current-month-btn"
+                    class="calendar-today-week-btn"
+                    @onclick="GoToCurrentMonthAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Gå till aktuell månad</span>
+            </button>
+        </div>
+    }
+
+    @if (isFromCache)
+    {
+        <div class="finance-info-banner" role="status">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Visar sparad översikt offline. Ändringar kräver anslutning.</span>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="detail-card finance-error-card" role="alert">
+            <p>@loadError</p>
+            <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadOverviewAsync">Försök igen</button>
+        </div>
+    }
+    else if (isLoading && overview == null)
+    {
+        <div class="detail-card finance-loading-card" role="status">
+            <FluentProgressRing Style="width: 24px; height: 24px;" />
+            <span>Laddar hushållsekonomi...</span>
+        </div>
+    }
+    else if (overview != null)
+    {
+        <div class="finance-dashboard-grid">
+            <section class="detail-card finance-summary-card" aria-labelledby="finance-summary-heading">
+                <div class="finance-summary-row">
+                    <div class="finance-summary-main">
+                        <div id="finance-summary-heading" class="finance-summary-label">Registrerade utgifter</div>
+                        <div id="finance-month-total" class="finance-summary-amount">
+                            @SwedishCurrencyFormatter.FormatSek(overview.MonthTotalAmount)
+                        </div>
+                    </div>
+                    <div class="finance-summary-count-pill">
+                        <span id="finance-month-count" class="finance-summary-count-num">@overview.MonthExpenseCount</span>
+                        <span>@(overview.MonthExpenseCount == 1 ? "utgift" : "utgifter")</span>
+                    </div>
+                </div>
+            </section>
+
+            @if (overview.CategoryBreakdown.Count > 0)
+            {
+                <section class="detail-card finance-breakdown-card" aria-labelledby="finance-breakdown-heading">
+                    <div class="finance-section-header">
+                        <h2 id="finance-breakdown-heading" class="finance-section-title">Per kategori</h2>
+                    </div>
+
+                    <div class="finance-breakdown-list">
+                        @foreach (var item in overview.CategoryBreakdown)
+                        {
+                            var isSelectedCategory = filterCategoryId == item.CategoryId;
+                            var barWidth = Math.Clamp(item.SharePercent, 3m, 100m).ToString("0.#", CultureInfo.InvariantCulture);
+                            var barColor = string.IsNullOrWhiteSpace(item.CategoryColorHex) ? "var(--rb-accent)" : item.CategoryColorHex;
+                            <button type="button"
+                                    class="finance-breakdown-row @(isSelectedCategory ? "is-active" : "")"
+                                    aria-pressed="@(isSelectedCategory ? "true" : "false")"
+                                    title="Filtrera på @item.CategoryName"
+                                    @onclick="() => ToggleCategoryFilterAsync(item.CategoryId)">
+                                <div class="finance-breakdown-row-top">
+                                    <div class="finance-breakdown-cat">
+                                        <span class="finance-cat-icon-badge finance-breakdown-icon" style="--cat-color: @barColor;" aria-hidden="true">
+                                            <ExpenseCategoryIcon IconKey="@item.CategoryIconKey" />
+                                        </span>
+                                        <span class="finance-breakdown-name">@item.CategoryName</span>
+                                        <span class="finance-breakdown-count">(@item.ExpenseCount)</span>
+                                    </div>
+                                    <div class="finance-breakdown-values">
+                                        <span class="finance-breakdown-amount">@SwedishCurrencyFormatter.FormatSek(item.TotalAmount)</span>
+                                        <span class="finance-breakdown-share">@($"{item.SharePercent.ToString("0.#", SwedishCulture)} %")</span>
+                                    </div>
+                                </div>
+                                <div class="finance-breakdown-bar-track" aria-hidden="true">
+                                    <div class="finance-breakdown-bar-fill" style="width: @(barWidth)%; background-color: @barColor;"></div>
+                                </div>
+                            </button>
+                        }
+                    </div>
+                </section>
+            }
+        </div>
+
+        <section class="detail-card finance-filters-card @(HasActiveFilters ? "has-active-filters" : "")" aria-labelledby="finance-filters-toggle">
+            <div class="finance-filters-bar">
+                <button type="button"
+                        id="finance-filters-toggle"
+                        class="finance-filters-toggle-btn"
+                        aria-expanded="@(isFiltersExpanded ? "true" : "false")"
+                        aria-controls="finance-filters-panel"
+                        @onclick="ToggleFiltersExpanded">
+                    <span class="finance-filters-toggle-left">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Filter())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span class="finance-filters-toggle-label">Filtrera utgifter</span>
+                        @if (HasActiveFilters)
+                        {
+                            <span id="finance-active-filter-badge" class="finance-active-filter-badge">
+                                @ActiveFilterCount @(ActiveFilterCount == 1 ? "aktivt" : "aktiva")
+                            </span>
+                            @if (!isFiltersExpanded)
+                            {
+                                <span id="finance-active-filter-summary" class="finance-active-filter-summary">
+                                    @ActiveFilterSummaryText
+                                </span>
+                            }
+                        }
+                    </span>
+                    <span class="finance-filters-chevron" aria-hidden="true">
+                        @if (isFiltersExpanded)
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                        else
+                        {
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                        }
+                    </span>
+                </button>
+
+                @if (HasActiveFilters)
+                {
+                    <button type="button"
+                            id="finance-reset-filters-btn"
+                            class="finance-reset-btn"
+                            @onclick="ResetFiltersAsync"
+                            @onclick:stopPropagation="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Rensa</span>
+                    </button>
+                }
+            </div>
+
+            @if (isFiltersExpanded)
+            {
+                <div id="finance-filters-panel" class="finance-filters-panel">
+                    <div class="finance-filters-grid">
+                        <div class="finance-filter-field">
+                            <label for="finance-filter-category" class="finance-filter-label">Kategori</label>
+                            <select id="finance-filter-category"
+                                    class="form-input-custom"
+                                    value="@filterCategoryIdString"
+                                    @onchange="HandleFilterCategoryChangedAsync">
+                                <option value="">Alla kategorier</option>
+                                @foreach (var cat in overview.Categories)
+                                {
+                                    <option value="@cat.Id">@cat.Name</option>
+                                }
+                            </select>
+                        </div>
+
+                        <div class="finance-filter-field">
+                            <label for="finance-filter-merchant" class="finance-filter-label">Butik / mottagare</label>
+                            <input id="finance-filter-merchant"
+                                   type="search"
+                                   list="finance-filter-merchant-list"
+                                   class="form-input-custom"
+                                   placeholder="Sök butik eller mottagare..."
+                                   value="@filterMerchant"
+                                   @oninput="HandleFilterMerchantInput"
+                                   @onchange="ApplyFiltersAsync" />
+                            <datalist id="finance-filter-merchant-list">
+                                @foreach (var merchant in overview.RecentMerchants)
+                                {
+                                    <option value="@merchant"></option>
+                                }
+                            </datalist>
+                        </div>
+
+                        <div class="finance-filter-dates-row">
+                            <div class="finance-filter-field">
+                                <label for="finance-filter-from-date" class="finance-filter-label">Från datum</label>
+                                <input id="finance-filter-from-date"
+                                       type="date"
+                                       class="form-input-custom"
+                                       value="@filterFromDateString"
+                                       @onchange="HandleFilterFromDateChangedAsync" />
+                            </div>
+
+                            <div class="finance-filter-field">
+                                <label for="finance-filter-to-date" class="finance-filter-label">Till datum</label>
+                                <input id="finance-filter-to-date"
+                                       type="date"
+                                       class="form-input-custom"
+                                       value="@filterToDateString"
+                                       @onchange="HandleFilterToDateChangedAsync" />
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(filterValidationMessage))
+                    {
+                        <div class="finance-filter-warning" role="alert">@filterValidationMessage</div>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="detail-card finance-expenses-card" aria-labelledby="finance-expenses-heading">
+            <div class="finance-expenses-header">
+                <h2 id="finance-expenses-heading" class="finance-section-title">
+                    @(HasActiveFilters ? "Filtrerade utgifter" : "Utgifter")
+                </h2>
+                @if (HasActiveFilters)
+                {
+                    <span class="finance-filtered-summary">
+                        @overview.FilteredExpenseCount @(overview.FilteredExpenseCount == 1 ? "utgift" : "utgifter") •
+                        <strong>@SwedishCurrencyFormatter.FormatSek(overview.FilteredTotalAmount)</strong>
+                    </span>
+                }
+            </div>
+
+            @if (overview.Expenses.Count == 0)
+            {
+                <div class="finance-empty-state">
+                    <div class="finance-empty-icon" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size24.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
+                    </div>
+                    @if (HasActiveFilters)
+                    {
+                        <h3 class="finance-empty-title">Inga utgifter matchar filtret</h3>
+                        <p class="finance-empty-text">Ändra eller rensa filtren för att visa utgifter igen.</p>
+                        <button type="button" class="btn-secondary-custom btn-sm" @onclick="ResetFiltersAsync">
+                            Rensa filter
+                        </button>
+                    }
+                    else
+                    {
+                        <h3 class="finance-empty-title">Inga utgifter registrerade</h3>
+                        <p class="finance-empty-text">Lägg till en utgift för att börja följa hushållets kostnader.</p>
+                        <button type="button"
+                                class="btn-primary-custom btn-sm"
+                                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                                @onclick="OpenCreateModal">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Ny utgift</span>
+                        </button>
+                    }
+                </div>
+            }
+            else
+            {
+                <ul class="finance-expense-list" aria-label="Lista över utgifter">
+                    @foreach (var expense in overview.Expenses)
+                    {
+                        var catColor = string.IsNullOrWhiteSpace(expense.CategoryColorHex) ? "var(--rb-accent)" : expense.CategoryColorHex;
+                        var hasMerchant = !string.IsNullOrWhiteSpace(expense.Merchant);
+                        var primaryLabel = hasMerchant ? expense.Merchant! : expense.CategoryName;
+                        var secondaryCategory = hasMerchant ? expense.CategoryName : "Utan butik";
+                        <li class="finance-expense-item" data-expense-id="@expense.Id">
+                            <button type="button"
+                                    class="finance-expense-row"
+                                    aria-label="@($"Redigera {primaryLabel}, {SwedishCurrencyFormatter.FormatSek(expense.Amount)}, {FormatExpenseDate(expense.Date)}")"
+                                    @onclick="() => OpenEditModal(expense)">
+                                <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                    <ExpenseCategoryIcon IconKey="@expense.CategoryIconKey" />
+                                </span>
+                                <span class="finance-expense-details">
+                                    <span class="finance-expense-title">@primaryLabel</span>
+                                    <span class="finance-expense-meta">
+                                        <span>@secondaryCategory</span>
+                                        <span aria-hidden="true">·</span>
+                                        <time datetime="@expense.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">
+                                            @FormatExpenseDate(expense.Date)
+                                        </time>
+                                    </span>
+                                </span>
+                                <span class="finance-expense-right">
+                                    <span class="finance-expense-amount">@SwedishCurrencyFormatter.FormatSek(expense.Amount)</span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </span>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+    }
+</div>
+
+<ExpenseFormModal IsVisible="@isFormModalVisible"
+                  IsEditMode="@(editingExpenseId.HasValue)"
+                  IsOffline="@(!Connectivity.IsEffectivelyOnline)"
+                  InitialDraft="@activeDraft"
+                  FallbackCategoryName="@editingFallbackCategoryName"
+                  Categories="@(overview?.Categories ?? new List<ExpenseCategoryDto>())"
+                  MerchantSuggestions="@(overview?.RecentMerchants ?? new List<string>())"
+                  ActiveMerchants="@(overview?.ActiveMerchants ?? new List<MerchantSuggestionDto>())"
+                  OnSubmit="HandleSaveExpenseAsync"
+                  OnDelete="HandleDeleteFromModalAsync"
+                  OnCancel="CloseFormModal" />
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+    private int selectedYear;
+    private int selectedMonth;
+    private bool isLoading = true;
+    private bool isFromCache;
+    private string? loadError;
+    private readonly FeedbackState feedback = new();
+
+    private FinanceOverviewDto? overview;
+
+    // Collapsible filters (collapsed by default)
+    private bool isFiltersExpanded;
+    private int? filterCategoryId;
+    private string filterMerchant = string.Empty;
+    private DateOnly? filterFromDate;
+    private DateOnly? filterToDate;
+    private string? filterValidationMessage;
+
+    // Form modal
+    private bool isFormModalVisible;
+    private bool isMoreMenuOpen;
+    private int? editingExpenseId;
+    private string? editingFallbackCategoryName;
+    private ExpenseDraft? activeDraft;
+
+    private bool _disposed;
+
+    private string filterCategoryIdString => filterCategoryId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    private string filterFromDateString => filterFromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+    private string filterToDateString => filterToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private bool HasActiveFilters =>
+        filterCategoryId.HasValue ||
+        !string.IsNullOrWhiteSpace(filterMerchant) ||
+        filterFromDate.HasValue ||
+        filterToDate.HasValue;
+
+    private int ActiveFilterCount =>
+        (filterCategoryId.HasValue ? 1 : 0) +
+        (!string.IsNullOrWhiteSpace(filterMerchant) ? 1 : 0) +
+        (filterFromDate.HasValue || filterToDate.HasValue ? 1 : 0);
+
+    private string ActiveFilterSummaryText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (filterCategoryId.HasValue)
+            {
+                var catName = overview?.Categories.FirstOrDefault(c => c.Id == filterCategoryId.Value)?.Name;
+                if (!string.IsNullOrWhiteSpace(catName))
+                {
+                    parts.Add(catName);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(filterMerchant))
+            {
+                parts.Add($"\"{filterMerchant.Trim()}\"");
+            }
+
+            if (filterFromDate.HasValue || filterToDate.HasValue)
+            {
+                parts.Add("Datumintervall");
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private bool IsCurrentMonth
+    {
+        get
+        {
+            var today = LocalDateProvider.GetLocalToday();
+            return selectedYear == today.Year && selectedMonth == today.Month;
+        }
+    }
+
+    private string FormattedSelectedMonth
+    {
+        get
+        {
+            var dt = new DateOnly(selectedYear, selectedMonth, 1);
+            var raw = dt.ToString("MMMM yyyy", SwedishCulture);
+            return string.IsNullOrEmpty(raw) ? raw : char.ToUpper(raw[0], SwedishCulture) + raw[1..];
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        selectedYear = today.Year;
+        selectedMonth = today.Month;
+
+        Connectivity.OnChanged += HandleConnectivityChanged;
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+
+        await LoadOverviewAsync();
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (_disposed || !string.Equals(module, "finance", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (!_disposed)
+            {
+                await LoadOverviewAsync();
+            }
+        });
+    }
+
+    private ExpenseFilterQuery BuildCurrentFilter() => new()
+    {
+        Year = selectedYear,
+        Month = selectedMonth,
+        CategoryId = filterCategoryId,
+        Merchant = string.IsNullOrWhiteSpace(filterMerchant) ? null : filterMerchant.Trim(),
+        FromDate = filterFromDate,
+        ToDate = filterToDate
+    };
+
+    private async Task LoadOverviewAsync()
+    {
+        filterValidationMessage = null;
+        if (filterFromDate.HasValue && filterToDate.HasValue && filterFromDate.Value > filterToDate.Value)
+        {
+            filterValidationMessage = "Från-datum kan inte vara efter till-datum.";
+            return;
+        }
+
+        isLoading = true;
+        loadError = null;
+        StateHasChanged();
+
+        try
+        {
+            var filter = BuildCurrentFilter();
+            var (data, fromCache) = await FinanceClient.GetOverviewWithCacheAsync(selectedYear, selectedMonth, filter);
+            if (data == null)
+            {
+                loadError = Connectivity.IsEffectivelyOnline
+                    ? "Kunde inte hämta hushållsekonomin just nu."
+                    : "Ingen sparad översikt finns tillgänglig offline för denna månad.";
+            }
+            else
+            {
+                overview = data;
+                isFromCache = fromCache;
+            }
+        }
+        catch (Exception ex)
+        {
+            loadError = ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleFiltersExpanded()
+    {
+        isFiltersExpanded = !isFiltersExpanded;
+    }
+
+    private async Task GoToPreviousMonthAsync()
+    {
+        var prev = new DateOnly(selectedYear, selectedMonth, 1).AddMonths(-1);
+        selectedYear = prev.Year;
+        selectedMonth = prev.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task GoToNextMonthAsync()
+    {
+        var next = new DateOnly(selectedYear, selectedMonth, 1).AddMonths(1);
+        selectedYear = next.Year;
+        selectedMonth = next.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task GoToCurrentMonthAsync()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        selectedYear = today.Year;
+        selectedMonth = today.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task ToggleCategoryFilterAsync(int categoryId)
+    {
+        filterCategoryId = filterCategoryId == categoryId ? null : categoryId;
+        await LoadOverviewAsync();
+    }
+
+    private async Task HandleFilterCategoryChangedAsync(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        filterCategoryId = int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : null;
+        await LoadOverviewAsync();
+    }
+
+    private void HandleFilterMerchantInput(ChangeEventArgs e)
+    {
+        filterMerchant = e.Value?.ToString() ?? string.Empty;
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        await LoadOverviewAsync();
+    }
+
+    private async Task HandleFilterFromDateChangedAsync(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        filterFromDate = DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+        await LoadOverviewAsync();
+    }
+
+    private async Task HandleFilterToDateChangedAsync(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        filterToDate = DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+        await LoadOverviewAsync();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        filterCategoryId = null;
+        filterMerchant = string.Empty;
+        filterFromDate = null;
+        filterToDate = null;
+        filterValidationMessage = null;
+        await LoadOverviewAsync();
+    }
+
+    private void OpenCreateModal()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        var defaultDate = (today.Year == selectedYear && today.Month == selectedMonth)
+            ? today
+            : new DateOnly(selectedYear, selectedMonth, 1);
+
+        editingExpenseId = null;
+        editingFallbackCategoryName = null;
+        activeDraft = ExpenseDraft.CreateDefault(defaultDate, defaultCategoryId: null);
+        isFormModalVisible = true;
+    }
+
+    private void ToggleMoreMenu() => isMoreMenuOpen = !isMoreMenuOpen;
+    private void CloseMoreMenu() => isMoreMenuOpen = false;
+
+    private void OpenEditModal(ExpenseDto expense)
+    {
+        editingExpenseId = expense.Id;
+        editingFallbackCategoryName = expense.CategoryName;
+        activeDraft = ExpenseDraft.FromDto(expense);
+        isFormModalVisible = true;
+    }
+
+    private void CloseFormModal()
+    {
+        isFormModalVisible = false;
+        editingExpenseId = null;
+        editingFallbackCategoryName = null;
+        activeDraft = null;
+    }
+
+    private async Task HandleSaveExpenseAsync(ExpenseDraft draft)
+    {
+        if (editingExpenseId.HasValue)
+        {
+            await FinanceClient.UpdateExpenseAsync(editingExpenseId.Value, draft);
+            feedback.ShowSuccess("Utgiften har uppdaterats.");
+        }
+        else
+        {
+            await FinanceClient.CreateExpenseAsync(draft);
+            feedback.ShowSuccess("Utgiften har sparats.");
+        }
+
+        if (!filterFromDate.HasValue && !filterToDate.HasValue && draft.Date.HasValue)
+        {
+            selectedYear = draft.Date.Value.Year;
+            selectedMonth = draft.Date.Value.Month;
+        }
+
+        CloseFormModal();
+        await LoadOverviewAsync();
+    }
+
+    private async Task HandleDeleteFromModalAsync()
+    {
+        if (!editingExpenseId.HasValue)
+        {
+            return;
+        }
+
+        await FinanceClient.DeleteExpenseAsync(editingExpenseId.Value);
+        CloseFormModal();
+        feedback.ShowSuccess("Utgiften har tagits bort.");
+        await LoadOverviewAsync();
+    }
+
+    private static string FormatExpenseDate(DateOnly date)
+    {
+        return date.ToString("d MMM", SwedishCulture);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+    }
+}

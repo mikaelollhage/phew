@@ -54,7 +54,8 @@
                         class="calendar-today-week-btn"
                         disabled="@isLoading"
                         @onclick="LoadCurrentWeekAsync">
-                    Denna vecka
+                    <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Gå till aktuell vecka</span>
                 </button>
             </div>
         }

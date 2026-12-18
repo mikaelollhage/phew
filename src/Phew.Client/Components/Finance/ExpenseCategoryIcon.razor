@@ -1,0 +1,103 @@
+@switch (IconKey?.ToLowerInvariant())
+{
+    case "home":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Home())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "cart":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "vehicle":
+        <FluentIcon Value="@(new Icons.Regular.Size20.VehicleCar())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "people":
+        <FluentIcon Value="@(new Icons.Regular.Size20.People())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "repeat":
+        <FluentIcon Value="@(new Icons.Regular.Size20.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "heart":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Heart())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "shirt":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Tag())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "food":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Food())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "airplane":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Airplane())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "shield":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Shield())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "leaf":
+        <FluentIcon Value="@(new Icons.Regular.Size20.LeafTwo())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "paw":
+        <FluentIcon Value="@(new Icons.Regular.Size20.AnimalPawPrint())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "electricity":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Flash())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "water":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Drop())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "phone":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Phone())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "wifi":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Wifi1())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "computer":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Laptop())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "tv":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Tv())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "music":
+        <FluentIcon Value="@(new Icons.Regular.Size20.MusicNote2())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "gaming":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Games())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "gift":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Gift())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "education":
+        <FluentIcon Value="@(new Icons.Regular.Size20.HatGraduation())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "tools":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Wrench())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "bag":
+        <FluentIcon Value="@(new Icons.Regular.Size20.ShoppingBag())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "sport":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Sport())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "baby":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Person())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "coffee":
+        <FluentIcon Value="@(new Icons.Regular.Size20.DrinkCoffee())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "fuel":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Gas())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "bicycle":
+        <FluentIcon Value="@(new Icons.Regular.Size20.VehicleBicycle())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "parking":
+        <FluentIcon Value="@(new Icons.Regular.Size20.VehicleCarParking())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    case "savings":
+        <FluentIcon Value="@(new Icons.Regular.Size20.Savings())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+    default:
+        <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" Color="Color.Custom" CustomColor="currentColor" />
+        break;
+}
+
+@code {
+    [Parameter] public string? IconKey { get; set; }
+}

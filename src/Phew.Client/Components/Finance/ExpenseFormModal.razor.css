@@ -1,0 +1,312 @@
+html:has(.finance-modal-backdrop),
+body:has(.finance-modal-backdrop) {
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+.finance-modal-backdrop {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+             max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    align-items: center;
+}
+
+.finance-modal-dialog {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    max-width: 520px;
+    max-height: 100%;
+    padding: 0 18px;
+    overflow: hidden;
+}
+
+.finance-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rb-border);
+}
+
+.finance-modal-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--rb-text-primary);
+    margin: 0;
+}
+
+.finance-modal-close-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--rb-radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--rb-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.finance-modal-close-btn:hover {
+    background: var(--rb-bg-elevated);
+    color: var(--rb-text-primary);
+}
+
+.finance-form-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 4px;
+    margin: 0 -4px;
+}
+
+.finance-form-body > * {
+    flex: none;
+}
+
+.finance-form-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+}
+
+.finance-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.finance-form-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--rb-text-secondary);
+}
+
+.finance-amount-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.finance-amount-input {
+    width: 100%;
+    padding-right: 44px;
+    font-size: 18px;
+    font-weight: 600;
+    min-height: 44px;
+}
+
+.finance-amount-suffix {
+    position: absolute;
+    right: 14px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--rb-text-muted);
+    pointer-events: none;
+}
+
+.finance-notes-textarea {
+    resize: vertical;
+    min-height: 58px;
+    font-family: inherit;
+}
+
+.finance-merchant-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.finance-merchant-input {
+    width: 100%;
+    padding-right: 36px;
+}
+
+.finance-merchant-clear-btn {
+    position: absolute;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--rb-text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--rb-radius-sm);
+    cursor: pointer;
+}
+
+.finance-merchant-clear-btn:hover {
+    color: var(--rb-text-primary);
+    background: var(--rb-bg-elevated);
+}
+
+.finance-autocomplete-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 210px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--rb-bg-surface);
+    border: 1px solid var(--rb-border);
+    border-radius: var(--rb-radius-sm);
+    margin-top: 2px;
+}
+
+.finance-autocomplete-item {
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 1px solid var(--rb-border-subtle);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    min-height: 44px;
+}
+
+.finance-autocomplete-item:last-child {
+    border-bottom: none;
+}
+
+.finance-autocomplete-item:hover,
+.finance-autocomplete-item.is-highlighted {
+    background: var(--rb-select-row-bg);
+}
+
+.finance-autocomplete-icon {
+    width: 30px;
+    height: 30px;
+}
+
+.finance-autocomplete-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.finance-autocomplete-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--rb-text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.finance-autocomplete-cat {
+    font-size: 12px;
+    color: var(--rb-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.finance-new-merchant-hint {
+    font-size: 12px;
+    color: var(--rb-text-muted);
+    margin-top: 2px;
+}
+
+.finance-form-info-banner {
+    background: var(--rb-accent-subtle);
+    border: 1px solid var(--rb-accent-border);
+    color: var(--rb-text-primary);
+    border-radius: var(--rb-radius-sm);
+    padding: 8px 12px;
+    font-size: 13px;
+}
+
+.finance-form-error-banner {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: var(--rb-danger);
+    border-radius: var(--rb-radius-sm);
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.finance-field-error {
+    font-size: 12px;
+    color: var(--rb-danger);
+    font-weight: 500;
+}
+
+.finance-delete-zone {
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rb-border-subtle);
+}
+
+.finance-delete-btn {
+    width: 100%;
+    min-height: 42px;
+    border-radius: var(--rb-radius-sm);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    background: transparent;
+    color: var(--rb-danger);
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.finance-delete-btn:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.12);
+    border-color: var(--rb-danger);
+}
+
+.finance-delete-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.finance-modal-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px 0;
+    border-top: 1px solid var(--rb-border);
+}
+
+.finance-modal-btn {
+    width: 100%;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+
+@media (max-width: 600px) {
+    .finance-modal-backdrop {
+        align-items: flex-end;
+    }
+
+    .finance-modal-dialog {
+        max-width: 100%;
+        padding: 0 14px;
+    }
+
+    .finance-form-row {
+        grid-template-columns: 1fr;
+    }
+}

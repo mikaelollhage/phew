@@ -135,3 +135,24 @@ assert.equal(phew.isDrawerBack(window.location.href), false);
 phew.setCalendarFormState(null);
 assert.equal(phew.isCalendarFormBack(window.location.href), false);
 console.log('PASS: calendar allows Forward and isolates the legacy Back target from the drawer');
+
+// Expense form modal Back & legacy fallback coverage
+let expenseDismissals = 0;
+const expense = {
+    invokeMethodAsync(name) {
+        assert.equal(name, 'DismissExpenseFormAsync');
+        expenseDismissals++;
+        phew.setExpenseFormState(null);
+    }
+};
+phew.setExpenseFormState(expense);
+window.history.state._index = 1;
+window.dispatchEvent(new Event('popstate'));
+window.history.state._index = 2;
+window.dispatchEvent(new Event('popstate'));
+assert.equal(phew.isExpenseFormBack(window.location.href), true);
+assert.equal(phew.isDrawerBack(window.location.href), false);
+phew.setExpenseFormState(null);
+assert.equal(phew.isExpenseFormBack(window.location.href), false);
+assert.equal(expenseDismissals, 0);
+console.log('PASS: expense modal isolates legacy Back target and cleans up on close');

@@ -47,6 +47,11 @@
         <span>Inköpslista</span>
     </NavLink>
 
+    <NavLink class="@($"nav-link-custom {(IsFinanceSectionActive ? "active" : "")}")" href="finances" aria-current="@(IsFinanceSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Ekonomi</span>
+    </NavLink>
+
     <div class="sidebar-divider"></div>
 
     <NavLink class="nav-link-custom" href="settings" @onclick="NotifyNavigateAsync">
@@ -65,6 +70,7 @@
     public EventCallback OnNavigate { get; set; }
 
     private bool IsRecipeSectionActive => IsRecipeRoute(Navigation.Uri);
+    private bool IsFinanceSectionActive => IsFinanceRoute(Navigation.Uri);
 
     protected override void OnInitialized()
     {
@@ -93,6 +99,21 @@
             || path == "kategorier" || path.StartsWith("kategorier/", StringComparison.Ordinal)
             || path == "import" || path.StartsWith("import/", StringComparison.Ordinal)
             || path == "importera" || path.StartsWith("importera/", StringComparison.Ordinal);
+    }
+
+    private bool IsFinanceRoute(string uri)
+    {
+        var relative = Navigation.ToBaseRelativePath(uri);
+        var path = relative.Split('?', '#')[0].Trim('/').ToLowerInvariant();
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        return path == "finances" || path.StartsWith("finances/", StringComparison.Ordinal)
+            || path == "household-finances" || path.StartsWith("household-finances/", StringComparison.Ordinal)
+            || path == "ekonomi" || path.StartsWith("ekonomi/", StringComparison.Ordinal)
+            || path == "hemekonomi" || path.StartsWith("hemekonomi/", StringComparison.Ordinal);
     }
 
     private Task NotifyNavigateAsync()

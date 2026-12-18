@@ -222,8 +222,54 @@ public class WasmProductionComponentTests : TestContext
         cut.FindAll(".sidebar-nav > *")
             .Select(item => item.GetAttribute("href") ?? "divider")
             .Should().Equal("", "calendar", "todo", "divider",
-                "weekly-menu", "recipes", "shopping-list", "divider",
+                "weekly-menu", "recipes", "shopping-list", "finances", "divider",
                 "settings", "backup");
+    }
+
+    [Fact]
+    public void CalendarPage_ReturnToCurrentWeek_ShowsOnlyOnOtherWeeksAndNavigatesBack()
+    {
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+        });
+
+        cut.Find(".calendar-next-week-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var btn = cut.Find(".calendar-today-week-btn");
+            btn.TextContent.Should().Contain("Gå till aktuell vecka");
+        });
+
+        cut.Find(".calendar-today-week-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public void WeeklyMenuPage_ReturnToCurrentWeek_ShowsOnlyOnOtherWeeksAndNavigatesBack()
+    {
+        var cut = RenderComponent<WeeklyMenuPage>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+        });
+
+        cut.Find(".week-next-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            var btn = cut.Find(".calendar-today-week-btn");
+            btn.TextContent.Should().Contain("Gå till aktuell vecka");
+        });
+
+        cut.Find(".calendar-today-week-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+        });
     }
 
     [Fact]

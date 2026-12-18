@@ -1,0 +1,872 @@
+@page "/finances/merchants"
+@page "/ekonomi/butiker"
+@implements IAsyncDisposable
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Phew.Client.Components.Common
+@using Phew.Client.Components.Finance
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject FinanceClient FinanceClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Butiker &amp; mottagare — Ekonomi — PHEW!</PageTitle>
+
+<div class="finance-manage-page">
+    <div class="todo-detail-nav">
+        <a href="/finances" id="merchants-back-link" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Tillbaka till Ekonomi</span>
+        </a>
+    </div>
+
+    <div class="finance-page-header">
+        <div>
+            <h1 class="page-title">Butiker &amp; mottagare</h1>
+        </div>
+        <button type="button"
+                id="merchant-new-btn"
+                class="btn-primary-custom finance-add-btn"
+                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                @onclick="OpenCreateModal">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Ny butik</span>
+        </button>
+    </div>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    <div class="finance-search-input-wrap">
+        <span class="finance-search-icon" aria-hidden="true">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Custom" CustomColor="currentColor" />
+        </span>
+        <input id="merchant-search-input"
+               type="search"
+               class="form-input-custom finance-search-input"
+               placeholder="Sök butik eller mottagare..."
+               value="@searchText"
+               @oninput="HandleSearchInput" />
+    </div>
+
+    <div class="finance-manage-meta-bar">
+        <span class="finance-manage-count">
+            @($"{FilteredMerchants.Count} {(showArchived ? "butiker" : (FilteredMerchants.Count == 1 ? "aktiv butik" : "aktiva butiker"))}")
+        </span>
+
+        <label class="phew-switch-label" for="merchant-show-archived">
+            <input id="merchant-show-archived"
+                   type="checkbox"
+                   class="phew-switch-input"
+                   checked="@showArchived"
+                   @onchange="HandleShowArchivedChanged" />
+            <span class="phew-switch-track" aria-hidden="true">
+                <span class="phew-switch-thumb"></span>
+            </span>
+            <span>Visa arkiverade</span>
+        </label>
+    </div>
+
+    <section class="detail-card finance-expenses-card">
+        @if (isLoading && merchants.Count == 0)
+        {
+            <div class="finance-loading-card" role="status">
+                <FluentProgressRing Style="width: 24px; height: 24px;" />
+                <span>Laddar butiker...</span>
+            </div>
+        }
+        else if (FilteredMerchants.Count == 0)
+        {
+            <div class="finance-empty-state">
+                <h2 class="finance-empty-title">Inga butiker hittades</h2>
+                <p class="finance-empty-text">
+                    @(string.IsNullOrWhiteSpace(searchText)
+                        ? "Butiker skapas automatiskt när du registrerar utgifter, eller så kan du lägga till en här."
+                        : "Prova ett annat sökord eller visa arkiverade butiker.")
+                </p>
+            </div>
+        }
+        else
+        {
+            <ul class="finance-expense-list" aria-label="Lista över butiker och mottagare">
+                @foreach (var merchant in FilteredMerchants)
+                {
+                    var catColor = string.IsNullOrWhiteSpace(merchant.DefaultCategoryColorHex)
+                        ? "var(--rb-accent)"
+                        : merchant.DefaultCategoryColorHex;
+                    <li class="finance-expense-item" data-merchant-id="@merchant.Id">
+                        <button type="button"
+                                class="finance-expense-row"
+                                @onclick="() => OpenEditModal(merchant)">
+                            <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                <ExpenseCategoryIcon IconKey="@merchant.DefaultCategoryIconKey" />
+                            </span>
+                            <span class="finance-expense-details">
+                                <span class="finance-expense-title">
+                                    @merchant.Name
+                                    @if (merchant.IsArchived)
+                                    {
+                                        <span class="finance-status-pill">Arkiverad</span>
+                                    }
+                                </span>
+                                <span class="finance-expense-meta">
+                                    <span>@merchant.DefaultCategoryName</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>@(merchant.ExpenseCount == 1 ? "1 utgift" : $"{merchant.ExpenseCount} utgifter")</span>
+                                </span>
+                            </span>
+                            <span class="finance-expense-chevron" aria-hidden="true">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                            </span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+@if (isModalVisible)
+{
+    <div class="modal-backdrop-custom finance-modal-backdrop" @onclick="HandleBackdropClick">
+        <div id="merchant-edit-dialog"
+             class="modal-dialog-custom finance-modal-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleModalKeyDownAsync"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="merchant-edit-dialog-title">
+            <div class="finance-modal-header">
+                <h2 id="merchant-edit-dialog-title" class="finance-modal-title">
+                    @(editingMerchant == null ? "Ny butik" : "Redigera butik")
+                </h2>
+                <button type="button" class="finance-modal-close-btn" aria-label="Stäng" disabled="@isBusy" @onclick="CloseModal">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+
+            <div class="finance-form-body">
+                @if (!string.IsNullOrWhiteSpace(modalError))
+                {
+                    <div class="finance-form-error-banner" role="alert">@modalError</div>
+                }
+
+                <div class="finance-form-field">
+                    <label for="merchant-name-input" class="finance-form-label">Namn *</label>
+                    <input id="merchant-name-input"
+                           type="text"
+                           class="form-input-custom @(nameError != null ? "form-input-invalid" : "")"
+                           maxlength="@Merchant.MaxNameLength"
+                           placeholder="T.ex. ICA Maxi"
+                           aria-invalid="@(nameError != null ? "true" : null)"
+                           disabled="@isBusy"
+                           value="@editName"
+                           @oninput="HandleNameInput" />
+                    @if (nameError != null)
+                    {
+                        <div class="finance-field-error" role="alert">@nameError</div>
+                    }
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="merchant-default-category-select" class="finance-form-label">Standardkategori *</label>
+                    <select id="merchant-default-category-select"
+                            class="form-input-custom @(categoryError != null ? "form-input-invalid" : "")"
+                            aria-invalid="@(categoryError != null ? "true" : null)"
+                            disabled="@isBusy"
+                            value="@editCategoryIdString"
+                            @onchange="HandleEditCategoryChanged">
+                        <option value="">Välj kategori...</option>
+                        @foreach (var cat in activeCategories)
+                        {
+                            <option value="@cat.Id">@cat.Name</option>
+                        }
+                    </select>
+                    <span class="finance-helper-text">Standardkategorin används automatiskt vid nya utgifter.</span>
+                    @if (categoryError != null)
+                    {
+                        <div class="finance-field-error" role="alert">@categoryError</div>
+                    }
+                </div>
+
+                @if (editingMerchant != null)
+                {
+                    @if (MergeTargets.Count > 0)
+                    {
+                        <div class="finance-manage-subsection">
+                            <label for="merchant-merge-search-input" class="finance-form-label">Slå ihop med annan butik</label>
+                            <div class="finance-merge-row">
+                                <div class="finance-merchant-input-wrap finance-merge-input-wrap">
+                                    <input id="merchant-merge-search-input"
+                                           type="text"
+                                           autocomplete="off"
+                                           role="combobox"
+                                           aria-autocomplete="list"
+                                           aria-expanded="@(ShouldShowMergeSuggestions ? "true" : "false")"
+                                           aria-controls="merchant-merge-autocomplete-list"
+                                           class="form-input-custom finance-merchant-input"
+                                           placeholder="Sök butik att slå ihop med..."
+                                           disabled="@isBusy"
+                                           value="@mergeSearchText"
+                                           @oninput="HandleMergeSearchInput"
+                                           @onfocus="HandleMergeSearchFocus"
+                                           @onkeydown="HandleMergeSearchKeyDown" />
+                                    @if ((!string.IsNullOrEmpty(mergeSearchText) || mergeTargetId.HasValue) && !isBusy)
+                                    {
+                                        <button type="button"
+                                                id="merchant-merge-clear-btn"
+                                                class="finance-merchant-clear-btn"
+                                                aria-label="Rensa vald målbutik"
+                                                @onclick="ClearMergeSelection">
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </button>
+                                    }
+                                </div>
+                                <button type="button"
+                                        id="merchant-merge-btn"
+                                        class="btn-secondary-custom btn-sm"
+                                        disabled="@(isBusy || !mergeTargetId.HasValue)"
+                                        @onclick="RequestMerge">
+                                    Slå ihop
+                                </button>
+                            </div>
+                            @if (ShouldShowMergeSuggestions)
+                            {
+                                <div id="merchant-merge-autocomplete-list"
+                                     class="finance-autocomplete-list"
+                                     role="listbox"
+                                     aria-label="Föreslagna målbutiker">
+                                    @for (int i = 0; i < MergeAutocompleteMatches.Count; i++)
+                                    {
+                                        var target = MergeAutocompleteMatches[i];
+                                        var isHighlighted = i == highlightedMergeIndex;
+                                        var catColor = string.IsNullOrWhiteSpace(target.DefaultCategoryColorHex)
+                                            ? "var(--rb-accent)"
+                                            : target.DefaultCategoryColorHex;
+                                        <button type="button"
+                                                role="option"
+                                                aria-selected="@(isHighlighted ? "true" : "false")"
+                                                class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
+                                                @onclick="() => SelectMergeTarget(target)">
+                                            <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                                <ExpenseCategoryIcon IconKey="@target.DefaultCategoryIconKey" />
+                                            </span>
+                                            <span class="finance-autocomplete-text">
+                                                <span class="finance-autocomplete-name">@target.Name</span>
+                                                <span class="finance-autocomplete-cat">@target.DefaultCategoryName</span>
+                                            </span>
+                                            <span class="finance-expense-chevron" aria-hidden="true">
+                                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                            </span>
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <div class="finance-delete-zone">
+                        @if (editingMerchant.IsArchived)
+                        {
+                            <button type="button"
+                                    id="merchant-restore-btn"
+                                    class="btn-secondary-custom finance-full-btn"
+                                    disabled="@isBusy"
+                                    @onclick="RestoreMerchantAsync">
+                                Återställ butik
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button"
+                                    id="merchant-archive-btn"
+                                    class="btn-secondary-custom finance-full-btn"
+                                    disabled="@isBusy"
+                                    @onclick="ArchiveMerchantAsync">
+                                Arkivera butik
+                            </button>
+                        }
+
+                        <button type="button"
+                                id="merchant-delete-btn"
+                                class="finance-delete-btn"
+                                disabled="@(isBusy || editingMerchant.ExpenseCount > 0)"
+                                @onclick="RequestDelete">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Ta bort butik</span>
+                        </button>
+                        @if (editingMerchant.ExpenseCount > 0)
+                        {
+                            <span id="merchant-delete-restriction-hint" class="finance-helper-text">
+                                Butiken har @(editingMerchant.ExpenseCount == 1 ? "1 kopplad utgift" : $"{editingMerchant.ExpenseCount} kopplade utgifter") och kan inte tas bort permanent. Arkivera eller slå ihop den i stället.
+                            </span>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="finance-modal-actions">
+                <button type="button" class="btn-secondary-custom btn-md finance-modal-btn" disabled="@isBusy" @onclick="CloseModal">
+                    Avbryt
+                </button>
+                <button type="button"
+                        id="merchant-save-btn"
+                        class="btn-primary-custom btn-md finance-modal-btn"
+                        disabled="@isBusy"
+                        @onclick="SaveMerchantAsync">
+                    @(isBusy ? "Sparar..." : "Spara")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="@isMergeConfirmVisible"
+               Title="Slå ihop butiker?"
+               Message="@MergeConfirmMessage"
+               ConfirmText="Slå ihop"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmMergeAsync"
+               OnCancel="() => isMergeConfirmVisible = false" />
+
+<ConfirmDialog IsVisible="@isDeleteConfirmVisible"
+               Title="Ta bort butik?"
+               Message="@($"Vill du ta bort \"{editingMerchant?.Name}\" permanent? Åtgärden går inte att ångra.")"
+               ConfirmText="Ta bort"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDeleteAsync"
+               OnCancel="() => isDeleteConfirmVisible = false" />
+
+@code {
+    private List<MerchantDto> merchants = new();
+    private List<ExpenseCategoryDto> activeCategories = new();
+    private readonly FeedbackState feedback = new();
+
+    private bool isLoading = true;
+    private bool showArchived;
+    private string searchText = string.Empty;
+
+    private bool isModalVisible;
+    private bool isBusy;
+    private string? modalError;
+    private string? nameError;
+    private string? categoryError;
+    private MerchantDto? editingMerchant;
+    private string editName = string.Empty;
+    private int? editCategoryId;
+    private int? mergeTargetId;
+    private string mergeSearchText = string.Empty;
+    private bool showMergeSuggestions;
+    private int highlightedMergeIndex = -1;
+    private bool isMergeConfirmVisible;
+    private bool isDeleteConfirmVisible;
+    private bool _disposed;
+
+    private DotNetObjectReference<FinanceMerchantsPage>? _dialogRef;
+    private IDisposable? _navigationHandler;
+
+    private string editCategoryIdString => editCategoryId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private bool ShouldShowMergeSuggestions =>
+        showMergeSuggestions &&
+        !mergeTargetId.HasValue &&
+        !string.IsNullOrWhiteSpace(mergeSearchText) &&
+        MergeAutocompleteMatches.Count > 0;
+
+    private List<MerchantDto> MergeAutocompleteMatches
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(mergeSearchText) || MergeTargets.Count == 0)
+            {
+                return new List<MerchantDto>();
+            }
+
+            var candidates = MergeTargets.Select(m => new MerchantSuggestionMatcher.Candidate(
+                m.Id,
+                m.Name,
+                MerchantNameNormalizer.Normalize(m.Name),
+                m.Aliases.Select(a => MerchantNameNormalizer.Normalize(a.Alias)).Where(a => !string.IsNullOrEmpty(a)).ToList()));
+
+            var byId = MergeTargets.ToDictionary(m => m.Id);
+            return MerchantSuggestionMatcher
+                .FindSuggestions(mergeSearchText, candidates, maxResults: 8)
+                .Select(s => byId[s.Id])
+                .ToList();
+        }
+    }
+
+    private List<MerchantDto> FilteredMerchants
+    {
+        get
+        {
+            var visible = merchants.Where(m => showArchived || !m.IsArchived).ToList();
+            if (string.IsNullOrWhiteSpace(searchText))
+            {
+                return visible;
+            }
+
+            var needle = searchText.Trim();
+            var candidates = visible.Select(m => new MerchantSuggestionMatcher.Candidate(
+                m.Id,
+                m.Name,
+                MerchantNameNormalizer.Normalize(m.Name),
+                m.Aliases.Select(a => MerchantNameNormalizer.Normalize(a.Alias)).Where(a => !string.IsNullOrEmpty(a)).ToList()));
+
+            var byId = visible.ToDictionary(m => m.Id);
+            var ranked = MerchantSuggestionMatcher
+                .FindSuggestions(needle, candidates, maxResults: visible.Count)
+                .Select(s => byId[s.Id])
+                .ToList();
+
+            var seen = ranked.Select(m => m.Id).ToHashSet();
+            foreach (var m in visible)
+            {
+                if (!seen.Contains(m.Id) && m.Name.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                {
+                    ranked.Add(m);
+                }
+            }
+
+            return ranked;
+        }
+    }
+
+    private List<MerchantDto> MergeTargets => editingMerchant == null
+        ? new List<MerchantDto>()
+        : merchants.Where(m => m.Id != editingMerchant.Id && !m.IsArchived).ToList();
+
+    private string MergeConfirmMessage
+    {
+        get
+        {
+            var targetName = MergeTargets.FirstOrDefault(m => m.Id == mergeTargetId)?.Name ?? "vald butik";
+            return $"Alla utgifter för \"{editingMerchant?.Name}\" flyttas till \"{targetName}\". Belopp, datum, kategorier och anteckningar bevaras.";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        await LoadDataAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!isModalVisible)
+        {
+            await ReleaseDialogAsync();
+            return;
+        }
+
+        if (_dialogRef == null)
+        {
+            _dialogRef = DotNetObjectReference.Create(this);
+            _navigationHandler = Navigation.RegisterLocationChangingHandler(HandleNavigationAsync);
+            try
+            {
+                await JS.InvokeVoidAsync("phew.setExpenseFormState", _dialogRef);
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+            {
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task DismissExpenseFormAsync()
+    {
+        if (!isModalVisible || _dialogRef == null) return;
+
+        if (isDeleteConfirmVisible || isMergeConfirmVisible)
+        {
+            isDeleteConfirmVisible = false;
+            isMergeConfirmVisible = false;
+            StateHasChanged();
+            try
+            {
+                await JS.InvokeVoidAsync("phew.setExpenseFormState", _dialogRef);
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+            {
+            }
+            return;
+        }
+
+        CloseModal();
+        StateHasChanged();
+    }
+
+    private async ValueTask HandleNavigationAsync(LocationChangingContext context)
+    {
+        bool isBack = false;
+        try
+        {
+            isBack = isModalVisible && !context.IsNavigationIntercepted &&
+                     await JS.InvokeAsync<bool>("phew.isExpenseFormBack", context.TargetLocation);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+
+        if (isBack)
+        {
+            context.PreventNavigation();
+            await DismissExpenseFormAsync();
+        }
+    }
+
+    private async ValueTask ReleaseDialogAsync()
+    {
+        if (_dialogRef == null) return;
+        _navigationHandler?.Dispose();
+        _navigationHandler = null;
+        _dialogRef.Dispose();
+        _dialogRef = null;
+        try
+        {
+            await JS.InvokeVoidAsync("phew.setExpenseFormState", (object?)null);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (!_disposed && string.Equals(module, "finance", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = InvokeAsync(async () => { if (!_disposed) await LoadDataAsync(); });
+        }
+    }
+
+    private async Task LoadDataAsync()
+    {
+        isLoading = true;
+        try
+        {
+            merchants = await FinanceClient.GetMerchantsForManagementAsync(includeArchived: true);
+            activeCategories = await FinanceClient.GetCategoriesAsync(includeArchived: false);
+            if (editingMerchant != null)
+            {
+                editingMerchant = merchants.FirstOrDefault(m => m.Id == editingMerchant.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            feedback.ShowError(ex.Message);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void HandleSearchInput(ChangeEventArgs e) => searchText = e.Value?.ToString() ?? string.Empty;
+
+    private void HandleShowArchivedChanged(ChangeEventArgs e) => showArchived = e.Value is bool b && b;
+
+    private void OpenCreateModal()
+    {
+        editingMerchant = null;
+        editName = string.Empty;
+        editCategoryId = null;
+        mergeTargetId = null;
+        mergeSearchText = string.Empty;
+        showMergeSuggestions = false;
+        highlightedMergeIndex = -1;
+        modalError = null;
+        nameError = null;
+        categoryError = null;
+        isDeleteConfirmVisible = false;
+        isMergeConfirmVisible = false;
+        isModalVisible = true;
+    }
+
+    private void OpenEditModal(MerchantDto merchant)
+    {
+        editingMerchant = merchant;
+        editName = merchant.Name;
+        editCategoryId = merchant.DefaultCategoryId;
+        mergeTargetId = null;
+        mergeSearchText = string.Empty;
+        showMergeSuggestions = false;
+        highlightedMergeIndex = -1;
+        modalError = null;
+        nameError = null;
+        categoryError = null;
+        isDeleteConfirmVisible = false;
+        isMergeConfirmVisible = false;
+        isModalVisible = true;
+    }
+
+    private void HandleBackdropClick()
+    {
+        if (!isDeleteConfirmVisible && !isMergeConfirmVisible) CloseModal();
+    }
+
+    private async Task HandleModalKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            if (ShouldShowMergeSuggestions)
+            {
+                showMergeSuggestions = false;
+                highlightedMergeIndex = -1;
+                return;
+            }
+
+            await DismissExpenseFormAsync();
+        }
+    }
+
+    private void CloseModal()
+    {
+        if (!isBusy)
+        {
+            isModalVisible = false;
+            editingMerchant = null;
+        }
+    }
+
+    private void HandleNameInput(ChangeEventArgs e)
+    {
+        editName = e.Value?.ToString() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(editName))
+        {
+            nameError = null;
+        }
+    }
+
+    private void HandleEditCategoryChanged(ChangeEventArgs e)
+    {
+        editCategoryId = int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0
+            ? id
+            : null;
+        if (editCategoryId.HasValue)
+        {
+            categoryError = null;
+        }
+    }
+
+    private void HandleMergeSearchInput(ChangeEventArgs e)
+    {
+        mergeSearchText = e.Value?.ToString() ?? string.Empty;
+        mergeTargetId = null;
+        showMergeSuggestions = !string.IsNullOrWhiteSpace(mergeSearchText);
+        highlightedMergeIndex = -1;
+    }
+
+    private void HandleMergeSearchFocus()
+    {
+        if (!mergeTargetId.HasValue && !string.IsNullOrWhiteSpace(mergeSearchText))
+        {
+            showMergeSuggestions = true;
+        }
+    }
+
+    private void HandleMergeSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (!ShouldShowMergeSuggestions)
+        {
+            return;
+        }
+
+        if (e.Key == "ArrowDown")
+        {
+            highlightedMergeIndex = (highlightedMergeIndex + 1) % MergeAutocompleteMatches.Count;
+        }
+        else if (e.Key == "ArrowUp")
+        {
+            highlightedMergeIndex = highlightedMergeIndex <= 0
+                ? MergeAutocompleteMatches.Count - 1
+                : highlightedMergeIndex - 1;
+        }
+        else if (e.Key == "Enter" && highlightedMergeIndex >= 0 && highlightedMergeIndex < MergeAutocompleteMatches.Count)
+        {
+            SelectMergeTarget(MergeAutocompleteMatches[highlightedMergeIndex]);
+        }
+        else if (e.Key == "Escape")
+        {
+            showMergeSuggestions = false;
+            highlightedMergeIndex = -1;
+        }
+    }
+
+    private void SelectMergeTarget(MerchantDto target)
+    {
+        mergeTargetId = target.Id;
+        mergeSearchText = target.Name;
+        showMergeSuggestions = false;
+        highlightedMergeIndex = -1;
+    }
+
+    private void ClearMergeSelection()
+    {
+        mergeTargetId = null;
+        mergeSearchText = string.Empty;
+        showMergeSuggestions = false;
+        highlightedMergeIndex = -1;
+    }
+
+    private async Task SaveMerchantAsync()
+    {
+        nameError = string.IsNullOrWhiteSpace(editName) ? "Ange ett butiksnamn." : null;
+        categoryError = !editCategoryId.HasValue ? "Välj en standardkategori." : null;
+        if (nameError != null || categoryError != null)
+        {
+            return;
+        }
+
+        isBusy = true;
+        modalError = null;
+        try
+        {
+            var req = new SaveMerchantRequest { Name = editName, DefaultCategoryId = editCategoryId!.Value };
+            if (editingMerchant == null)
+            {
+                await FinanceClient.CreateMerchantAsync(req);
+                feedback.ShowSuccess("Butiken har skapats.");
+            }
+            else
+            {
+                await FinanceClient.UpdateMerchantAsync(editingMerchant.Id, req);
+                feedback.ShowSuccess("Butiken har uppdaterats.");
+            }
+
+            isModalVisible = false;
+            editingMerchant = null;
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task ArchiveMerchantAsync()
+    {
+        if (editingMerchant == null) return;
+        isBusy = true;
+        modalError = null;
+        try
+        {
+            await FinanceClient.ArchiveMerchantAsync(editingMerchant.Id);
+            isModalVisible = false;
+            editingMerchant = null;
+            feedback.ShowSuccess("Butiken har arkiverats.");
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task RestoreMerchantAsync()
+    {
+        if (editingMerchant == null) return;
+        isBusy = true;
+        modalError = null;
+        try
+        {
+            await FinanceClient.RestoreMerchantAsync(editingMerchant.Id);
+            isModalVisible = false;
+            editingMerchant = null;
+            feedback.ShowSuccess("Butiken har återställts.");
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void RequestMerge()
+    {
+        if (editingMerchant != null && mergeTargetId.HasValue)
+        {
+            isMergeConfirmVisible = true;
+        }
+    }
+
+    private async Task ConfirmMergeAsync()
+    {
+        if (editingMerchant == null || !mergeTargetId.HasValue) return;
+        isMergeConfirmVisible = false;
+        isBusy = true;
+        modalError = null;
+        try
+        {
+            await FinanceClient.MergeMerchantsAsync(editingMerchant.Id, mergeTargetId.Value);
+            isModalVisible = false;
+            editingMerchant = null;
+            feedback.ShowSuccess("Butikerna har slagits ihop.");
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void RequestDelete()
+    {
+        if (editingMerchant != null && editingMerchant.ExpenseCount == 0 && !isBusy)
+        {
+            isDeleteConfirmVisible = true;
+        }
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (editingMerchant == null) return;
+        isDeleteConfirmVisible = false;
+        isBusy = true;
+        modalError = null;
+        try
+        {
+            await FinanceClient.DeleteMerchantAsync(editingMerchant.Id);
+            isModalVisible = false;
+            editingMerchant = null;
+            feedback.ShowSuccess("Butiken har tagits bort.");
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        await ReleaseDialogAsync();
+    }
+}

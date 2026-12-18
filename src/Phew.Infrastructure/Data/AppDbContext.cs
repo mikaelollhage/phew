@@ -44,6 +44,11 @@ public class AppDbContext : DbContext
     public DbSet<ShoppingListSyncReceipt> ShoppingListSyncReceipts => Set<ShoppingListSyncReceipt>();
     public DbSet<ShoppingListSyncItemMapping> ShoppingListSyncItemMappings => Set<ShoppingListSyncItemMapping>();
     public DbSet<OfflineMutationReceipt> OfflineMutationReceipts => Set<OfflineMutationReceipt>();
+    public DbSet<ExpenseCategory> ExpenseCategories => Set<ExpenseCategory>();
+    public DbSet<Expense> Expenses => Set<Expense>();
+    public DbSet<Merchant> Merchants => Set<Merchant>();
+    public DbSet<MerchantAlias> MerchantAliases => Set<MerchantAlias>();
+    public DbSet<FinanceQuickRegistrationReceipt> FinanceQuickRegistrationReceipts => Set<FinanceQuickRegistrationReceipt>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -533,6 +538,155 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => e.CreatedAt)
                 .HasDatabaseName("IX_OfflineMutationReceipts_CreatedAt");
+        });
+
+        // ExpenseCategory (Household Finance)
+        modelBuilder.Entity<ExpenseCategory>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Key)
+                .IsRequired()
+                .HasMaxLength(ExpenseCategory.MaxKeyLength);
+            entity.Property(e => e.Name)
+                .IsRequired()
+                .HasMaxLength(ExpenseCategory.MaxNameLength)
+                .UseCollation("NOCASE");
+            entity.Property(e => e.IconKey).HasMaxLength(ExpenseCategory.MaxIconKeyLength);
+            entity.Property(e => e.ColorHex).HasMaxLength(ExpenseCategory.MaxColorHexLength);
+            entity.Property(e => e.SortOrder).HasDefaultValue(0);
+            entity.Property(e => e.IsSystem).HasDefaultValue(true);
+            entity.Property(e => e.IsArchived).HasDefaultValue(false);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.Key)
+                .IsUnique()
+                .HasDatabaseName("IX_ExpenseCategories_Key");
+            entity.HasIndex(e => e.Name)
+                .IsUnique()
+                .HasDatabaseName("IX_ExpenseCategories_Name");
+            entity.HasIndex(e => new { e.IsArchived, e.SortOrder })
+                .HasDatabaseName("IX_ExpenseCategories_IsArchived_SortOrder");
+        });
+
+        // Expense (Household Finance)
+        modelBuilder.Entity<Expense>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Amount)
+                .IsRequired()
+                .HasPrecision(18, 2);
+            entity.Property(e => e.CurrencyCode)
+                .IsRequired()
+                .HasMaxLength(Expense.MaxCurrencyCodeLength)
+                .HasDefaultValue(Expense.DefaultCurrencyCode);
+            entity.Property(e => e.Date).IsRequired();
+            entity.Property(e => e.Merchant)
+                .HasMaxLength(Expense.MaxMerchantLength)
+                .UseCollation("NOCASE");
+            entity.Property(e => e.Notes).HasMaxLength(Expense.MaxNotesLength);
+            entity.Property(e => e.Source)
+                .IsRequired()
+                .HasDefaultValue(ExpenseSource.Manual);
+            entity.Property(e => e.IsRecurringInstance).HasDefaultValue(false);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.Date)
+                .HasDatabaseName("IX_Expenses_Date");
+            entity.HasIndex(e => new { e.CategoryId, e.Date })
+                .HasDatabaseName("IX_Expenses_CategoryId_Date");
+            entity.HasIndex(e => e.Merchant)
+                .HasDatabaseName("IX_Expenses_Merchant");
+            entity.HasIndex(e => e.PaidByFamilyMemberId)
+                .HasDatabaseName("IX_Expenses_PaidByFamilyMemberId");
+            entity.HasIndex(e => e.MerchantId)
+                .HasDatabaseName("IX_Expenses_MerchantId");
+
+            entity.HasOne(e => e.Category)
+                .WithMany(c => c.Expenses)
+                .HasForeignKey(e => e.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.MerchantEntity)
+                .WithMany(m => m.Expenses)
+                .HasForeignKey(e => e.MerchantId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.PaidByFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.PaidByFamilyMemberId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Merchant (Household Finance Registry)
+        modelBuilder.Entity<Merchant>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name)
+                .IsRequired()
+                .HasMaxLength(Merchant.MaxNameLength);
+            entity.Property(e => e.NormalizedName)
+                .IsRequired()
+                .HasMaxLength(Merchant.MaxNameLength);
+            entity.Property(e => e.IsArchived).HasDefaultValue(false);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.NormalizedName)
+                .IsUnique()
+                .HasDatabaseName("IX_Merchants_NormalizedName");
+            entity.HasIndex(e => new { e.IsArchived, e.NormalizedName })
+                .HasDatabaseName("IX_Merchants_IsArchived_NormalizedName");
+            entity.HasIndex(e => e.DefaultCategoryId)
+                .HasDatabaseName("IX_Merchants_DefaultCategoryId");
+
+            entity.HasOne(e => e.DefaultCategory)
+                .WithMany()
+                .HasForeignKey(e => e.DefaultCategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // MerchantAlias
+        modelBuilder.Entity<MerchantAlias>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Alias)
+                .IsRequired()
+                .HasMaxLength(MerchantAlias.MaxAliasLength);
+            entity.Property(e => e.NormalizedAlias)
+                .IsRequired()
+                .HasMaxLength(MerchantAlias.MaxAliasLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+
+            entity.HasIndex(e => e.NormalizedAlias)
+                .IsUnique()
+                .HasDatabaseName("IX_MerchantAliases_NormalizedAlias");
+            entity.HasIndex(e => e.MerchantId)
+                .HasDatabaseName("IX_MerchantAliases_MerchantId");
+
+            entity.HasOne(e => e.Merchant)
+                .WithMany(m => m.Aliases)
+                .HasForeignKey(e => e.MerchantId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // FinanceQuickRegistrationReceipt (durable Jarvis idempotency)
+        modelBuilder.Entity<FinanceQuickRegistrationReceipt>(entity =>
+        {
+            entity.HasKey(e => e.IdempotencyKey);
+            entity.Property(e => e.IdempotencyKey)
+                .IsRequired()
+                .HasMaxLength(FinanceQuickRegistrationReceipt.MaxIdempotencyKeyLength);
+            entity.Property(e => e.PayloadHash)
+                .IsRequired()
+                .HasMaxLength(FinanceQuickRegistrationReceipt.MaxPayloadHashLength);
+            entity.Property(e => e.ExpenseId).IsRequired();
+            entity.Property(e => e.ResponseJson).IsRequired();
+            entity.Property(e => e.CreatedAt).IsRequired();
+
+            entity.HasIndex(e => e.CreatedAt)
+                .HasDatabaseName("IX_FinanceQuickRegistrationReceipts_CreatedAt");
         });
     }
 }

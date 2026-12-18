@@ -39,5 +39,6 @@ builder.Services.AddScoped<TodoClient>();
 builder.Services.AddScoped<RecipeAndHomeClient>();
 builder.Services.AddScoped<CalendarAndMenuClient>();
 builder.Services.AddScoped<AdminClient>();
+builder.Services.AddScoped<FinanceClient>();
 
 await builder.Build().RunAsync();

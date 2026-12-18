@@ -1,0 +1,829 @@
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Phew.Client.Components.Common
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
+
+@if (IsVisible)
+{
+    <div class="modal-backdrop-custom finance-modal-backdrop" @onclick="HandleBackdropClickAsync">
+        <div id="expense-form-dialog"
+             class="modal-dialog-custom finance-modal-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleKeyDownAsync"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="expense-form-dialog-title">
+            <div class="finance-modal-header">
+                <h2 id="expense-form-dialog-title" class="finance-modal-title">
+                    @(IsEditMode ? "Redigera utgift" : "Ny utgift")
+                </h2>
+                <button type="button"
+                        class="finance-modal-close-btn"
+                        aria-label="Stäng"
+                        title="Stäng"
+                        disabled="@IsBusy"
+                        @onclick="HandleCancelAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+
+            <form id="expense-form-body"
+                  class="finance-form-body"
+                  novalidate
+                  @onsubmit="HandleSubmitAsync"
+                  @onsubmit:preventDefault="true">
+
+                @if (IsOffline)
+                {
+                    <div class="finance-form-info-banner" role="status">
+                        Ändringar kräver serveranslutning.
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(submitError))
+                {
+                    <div id="expense-form-operational-error" class="finance-form-error-banner" role="alert">
+                        @submitError
+                    </div>
+                }
+
+                <div class="finance-form-field">
+                    <label for="expense-amount-input" class="finance-form-label">Belopp *</label>
+                    <div class="finance-amount-input-wrap">
+                        <input id="expense-amount-input"
+                               type="text"
+                               inputmode="decimal"
+                               autocomplete="off"
+                               class="form-input-custom finance-amount-input @(HasError(ExpenseFormField.Amount) ? "form-input-invalid" : "")"
+                               placeholder="0,00"
+                               aria-invalid="@(HasError(ExpenseFormField.Amount) ? "true" : null)"
+                               disabled="@IsBusy"
+                               value="@amountText"
+                               @oninput="HandleAmountInput" />
+                        <span class="finance-amount-suffix" aria-hidden="true">kr</span>
+                    </div>
+                    @if (GetError(ExpenseFormField.Amount) is { } amountError)
+                    {
+                        <div id="expense-amount-error" class="finance-field-error" role="alert">@amountError</div>
+                    }
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="expense-merchant-input" class="finance-form-label">Butik / mottagare</label>
+                    <div class="finance-merchant-input-wrap">
+                        <input id="expense-merchant-input"
+                               type="text"
+                               autocomplete="off"
+                               role="combobox"
+                               aria-autocomplete="list"
+                               aria-expanded="@(ShouldShowAutocompleteList ? "true" : "false")"
+                               aria-controls="expense-merchant-autocomplete-list"
+                               maxlength="@Expense.MaxMerchantLength"
+                               class="form-input-custom finance-merchant-input @(HasError(ExpenseFormField.Merchant) ? "form-input-invalid" : "")"
+                               placeholder="T.ex. ICA Maxi"
+                               aria-invalid="@(HasError(ExpenseFormField.Merchant) ? "true" : null)"
+                               disabled="@IsBusy"
+                               value="@merchantText"
+                               @oninput="HandleMerchantInput"
+                               @onfocus="HandleMerchantFocus"
+                               @onkeydown="HandleMerchantKeyDown" />
+                        @if (!string.IsNullOrEmpty(merchantText) && !IsBusy)
+                        {
+                            <button type="button"
+                                    id="expense-merchant-clear-btn"
+                                    class="finance-merchant-clear-btn"
+                                    aria-label="Rensa butik"
+                                    @onclick="ClearMerchant">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                            </button>
+                        }
+                    </div>
+                    @if (ShouldShowAutocompleteList)
+                    {
+                        <div id="expense-merchant-autocomplete-list"
+                             class="finance-autocomplete-list"
+                             role="listbox"
+                             aria-label="Föreslagna butiker">
+                            @for (int i = 0; i < AutocompleteMatches.Count; i++)
+                            {
+                                var item = AutocompleteMatches[i];
+                                var isHighlighted = i == highlightedSuggestionIndex;
+                                var catColor = string.IsNullOrWhiteSpace(item.DefaultCategoryColorHex)
+                                    ? "var(--rb-accent)"
+                                    : item.DefaultCategoryColorHex;
+                                <button type="button"
+                                        role="option"
+                                        aria-selected="@(isHighlighted ? "true" : "false")"
+                                        class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
+                                        @onclick="() => SelectMerchantSuggestion(item)">
+                                    <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                        <ExpenseCategoryIcon IconKey="@item.DefaultCategoryIconKey" />
+                                    </span>
+                                    <span class="finance-autocomplete-text">
+                                        <span class="finance-autocomplete-name">@item.Name</span>
+                                        @if (!string.IsNullOrWhiteSpace(item.DefaultCategoryName))
+                                        {
+                                            <span class="finance-autocomplete-cat">@item.DefaultCategoryName</span>
+                                        }
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            }
+                        </div>
+                    }
+                    @if (IsUnknownMerchant)
+                    {
+                        <div id="expense-new-merchant-hint" class="finance-new-merchant-hint" role="status">
+                            Ny butik. Sparas med vald standardkategori.
+                        </div>
+                    }
+                    @if (GetError(ExpenseFormField.Merchant) is { } merchantError)
+                    {
+                        <div id="expense-merchant-error" class="finance-field-error" role="alert">@merchantError</div>
+                    }
+                </div>
+
+                <div class="finance-form-row">
+                    <div class="finance-form-field">
+                        <label for="expense-category-select" class="finance-form-label">Kategori *</label>
+                        <select id="expense-category-select"
+                                class="form-input-custom @(HasError(ExpenseFormField.CategoryId) ? "form-input-invalid" : "")"
+                                aria-invalid="@(HasError(ExpenseFormField.CategoryId) ? "true" : null)"
+                                disabled="@IsBusy"
+                                value="@selectedCategoryIdString"
+                                @onchange="HandleCategoryChanged">
+                            <option value="">Välj kategori...</option>
+                            @if (selectedCategoryId.HasValue && !Categories.Any(c => c.Id == selectedCategoryId.Value))
+                            {
+                                <option value="@selectedCategoryId.Value">@($"{(string.IsNullOrWhiteSpace(FallbackCategoryName) ? "Arkiverad kategori" : FallbackCategoryName)} (arkiverad)")</option>
+                            }
+                            @foreach (var category in Categories)
+                            {
+                                <option value="@category.Id">@category.Name</option>
+                            }
+                        </select>
+                        @if (GetError(ExpenseFormField.CategoryId) is { } categoryError)
+                        {
+                            <div id="expense-category-error" class="finance-field-error" role="alert">@categoryError</div>
+                        }
+                    </div>
+
+                    <div class="finance-form-field">
+                        <label for="expense-date-input" class="finance-form-label">Datum *</label>
+                        <input id="expense-date-input"
+                               type="date"
+                               class="form-input-custom @(HasError(ExpenseFormField.Date) ? "form-input-invalid" : "")"
+                               aria-invalid="@(HasError(ExpenseFormField.Date) ? "true" : null)"
+                               disabled="@IsBusy"
+                               value="@dateString"
+                               @onchange="HandleDateChanged" />
+                        @if (GetError(ExpenseFormField.Date) is { } dateError)
+                        {
+                            <div id="expense-date-error" class="finance-field-error" role="alert">@dateError</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="expense-notes-input" class="finance-form-label">Anteckningar (valfritt)</label>
+                    <textarea id="expense-notes-input"
+                              rows="2"
+                              maxlength="@Expense.MaxNotesLength"
+                              class="form-input-custom finance-notes-textarea @(HasError(ExpenseFormField.Notes) ? "form-input-invalid" : "")"
+                              placeholder="Valfri anteckning..."
+                              aria-invalid="@(HasError(ExpenseFormField.Notes) ? "true" : null)"
+                              disabled="@IsBusy"
+                              value="@notesText"
+                              @oninput="HandleNotesInput"></textarea>
+                    @if (GetError(ExpenseFormField.Notes) is { } notesError)
+                    {
+                        <div id="expense-notes-error" class="finance-field-error" role="alert">@notesError</div>
+                    }
+                </div>
+
+                @if (IsEditMode && OnDelete != null)
+                {
+                    <div class="finance-delete-zone">
+                        <button type="button"
+                                id="expense-form-delete-btn"
+                                class="finance-delete-btn"
+                                disabled="@(IsBusy || IsOffline)"
+                                @onclick="RequestDelete">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Ta bort utgift</span>
+                        </button>
+                    </div>
+                }
+            </form>
+
+            <div class="finance-modal-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-md finance-modal-btn"
+                        disabled="@IsBusy"
+                        @onclick="HandleCancelAsync">
+                    Avbryt
+                </button>
+                <button type="submit"
+                        form="expense-form-body"
+                        id="expense-form-submit-btn"
+                        class="btn-primary-custom btn-md finance-modal-btn"
+                        disabled="@(IsBusy || IsOffline)">
+                    @(isSaving ? "Sparar..." : (IsEditMode ? "Spara ändringar" : "Spara"))
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="@isDeleteConfirmVisible"
+               Title="Ta bort utgift?"
+               Message="@DeleteConfirmMessage"
+               ConfirmText="@(isDeleting ? "Tar bort..." : "Ta bort")"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDeleteAsync"
+               OnCancel="CancelDelete" />
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public bool IsEditMode { get; set; }
+    [Parameter] public bool IsOffline { get; set; }
+    [Parameter] public ExpenseDraft? InitialDraft { get; set; }
+    [Parameter] public string? FallbackCategoryName { get; set; }
+    [Parameter] public IReadOnlyList<ExpenseCategoryDto> Categories { get; set; } = Array.Empty<ExpenseCategoryDto>();
+    [Parameter] public IReadOnlyList<string> MerchantSuggestions { get; set; } = Array.Empty<string>();
+    [Parameter] public IReadOnlyList<MerchantSuggestionDto> ActiveMerchants { get; set; } = Array.Empty<MerchantSuggestionDto>();
+    [Parameter] public Func<ExpenseDraft, Task>? OnSubmit { get; set; }
+    [Parameter] public Func<Task>? OnDelete { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private bool _wasVisible;
+    private ExpenseDraft? _lastDraftRef;
+    private bool isSaving;
+    private bool isDeleting;
+    private bool isDeleteConfirmVisible;
+    private bool hasAttemptedSubmit;
+    private bool userOverrodeCategory;
+    private bool showMerchantSuggestions;
+    private int highlightedSuggestionIndex = -1;
+    private string initialEditMerchantNormalized = string.Empty;
+    private string? submitError;
+    private ExpenseValidationResult validationResult = new();
+
+    private DotNetObjectReference<ExpenseFormModal>? _dialogRef;
+    private IDisposable? _navigationHandler;
+
+    private string amountText = string.Empty;
+    private string merchantText = string.Empty;
+    private int? selectedCategoryId;
+    private DateOnly? selectedDate;
+    private string notesText = string.Empty;
+    private ExpenseSource draftSource = ExpenseSource.Manual;
+    private bool draftIsRecurringInstance;
+    private int? draftPaidByFamilyMemberId;
+
+    private bool IsBusy => isSaving || isDeleting;
+    private string selectedCategoryIdString => selectedCategoryId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    private string dateString => selectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private string DeleteConfirmMessage
+    {
+        get
+        {
+            var label = !string.IsNullOrWhiteSpace(merchantText) ? merchantText.Trim() : "den här utgiften";
+            return $"Vill du ta bort {label}? Åtgärden går inte att ångra.";
+        }
+    }
+
+    private MerchantSuggestionDto? MatchedActiveMerchant
+    {
+        get
+        {
+            var normalized = MerchantNameNormalizer.Normalize(merchantText);
+            if (string.IsNullOrEmpty(normalized) || ActiveMerchants.Count == 0)
+            {
+                return null;
+            }
+
+            return ActiveMerchants.FirstOrDefault(m =>
+                string.Equals(MerchantNameNormalizer.Normalize(m.Name), normalized, StringComparison.Ordinal) ||
+                m.Aliases.Any(a => string.Equals(MerchantNameNormalizer.Normalize(a), normalized, StringComparison.Ordinal)));
+        }
+    }
+
+    private bool IsUnknownMerchant
+    {
+        get
+        {
+            var normalized = MerchantNameNormalizer.Normalize(merchantText);
+            if (string.IsNullOrEmpty(normalized))
+            {
+                return false;
+            }
+
+            if (MatchedActiveMerchant != null || AutocompleteMatches.Count > 0)
+            {
+                return false;
+            }
+
+            if (ActiveMerchants.Count == 0 && MerchantSuggestions.Count > 0)
+            {
+                return !MerchantSuggestions.Any(s =>
+                    string.Equals(MerchantNameNormalizer.Normalize(s), normalized, StringComparison.Ordinal));
+            }
+
+            return true;
+        }
+    }
+
+    private bool ShouldShowAutocompleteList =>
+        showMerchantSuggestions &&
+        !string.IsNullOrWhiteSpace(merchantText) &&
+        AutocompleteMatches.Count > 0;
+
+    private List<MerchantSuggestionDto> AutocompleteMatches
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(merchantText))
+            {
+                return new List<MerchantSuggestionDto>();
+            }
+
+            var source = ActiveMerchants.Count > 0
+                ? ActiveMerchants.ToList()
+                : MerchantSuggestions.Select((s, idx) => new MerchantSuggestionDto { Id = -(idx + 1), Name = s }).ToList();
+
+            if (source.Count == 0)
+            {
+                return new List<MerchantSuggestionDto>();
+            }
+
+            var candidates = source.Select(m => new MerchantSuggestionMatcher.Candidate(
+                m.Id,
+                m.Name,
+                MerchantNameNormalizer.Normalize(m.Name),
+                m.Aliases.Select(MerchantNameNormalizer.Normalize).Where(a => !string.IsNullOrEmpty(a)).ToList()));
+
+            var byId = source.ToDictionary(m => m.Id);
+            return MerchantSuggestionMatcher
+                .FindSuggestions(merchantText, candidates, maxResults: 8)
+                .Select(s => byId[s.Id])
+                .ToList();
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (IsVisible && (!_wasVisible || !ReferenceEquals(_lastDraftRef, InitialDraft)))
+        {
+            LoadFromDraft(InitialDraft);
+            _lastDraftRef = InitialDraft;
+        }
+
+        if (!IsVisible)
+        {
+            isDeleteConfirmVisible = false;
+            isDeleting = false;
+        }
+
+        _wasVisible = IsVisible;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!IsVisible)
+        {
+            await ReleaseDialogAsync();
+            return;
+        }
+
+        if (_dialogRef == null)
+        {
+            _dialogRef = DotNetObjectReference.Create(this);
+            _navigationHandler = Navigation.RegisterLocationChangingHandler(HandleNavigationAsync);
+            try
+            {
+                await JS.InvokeVoidAsync("phew.setExpenseFormState", _dialogRef);
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+            {
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task DismissExpenseFormAsync()
+    {
+        if (!IsVisible || _dialogRef == null)
+        {
+            return;
+        }
+
+        if (isDeleteConfirmVisible)
+        {
+            if (!isDeleting)
+            {
+                isDeleteConfirmVisible = false;
+                StateHasChanged();
+                try
+                {
+                    await JS.InvokeVoidAsync("phew.setExpenseFormState", _dialogRef);
+                }
+                catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+                {
+                }
+            }
+            return;
+        }
+
+        await HandleCancelAsync();
+    }
+
+    private async ValueTask HandleNavigationAsync(LocationChangingContext context)
+    {
+        bool isBack = false;
+        try
+        {
+            isBack = IsVisible && !context.IsNavigationIntercepted &&
+                     await JS.InvokeAsync<bool>("phew.isExpenseFormBack", context.TargetLocation);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+
+        if (isBack)
+        {
+            context.PreventNavigation();
+            await DismissExpenseFormAsync();
+        }
+    }
+
+    public ValueTask DisposeAsync() => ReleaseDialogAsync();
+
+    private async ValueTask ReleaseDialogAsync()
+    {
+        if (_dialogRef == null)
+        {
+            return;
+        }
+
+        _navigationHandler?.Dispose();
+        _navigationHandler = null;
+        _dialogRef.Dispose();
+        _dialogRef = null;
+        try
+        {
+            await JS.InvokeVoidAsync("phew.setExpenseFormState", (object?)null);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+    }
+
+    private void LoadFromDraft(ExpenseDraft? draft)
+    {
+        validationResult = new ExpenseValidationResult();
+        hasAttemptedSubmit = false;
+        userOverrodeCategory = false;
+        showMerchantSuggestions = false;
+        highlightedSuggestionIndex = -1;
+        initialEditMerchantNormalized = string.Empty;
+        submitError = null;
+        isSaving = false;
+        isDeleting = false;
+        isDeleteConfirmVisible = false;
+
+        if (draft == null)
+        {
+            amountText = string.Empty;
+            merchantText = string.Empty;
+            selectedCategoryId = null;
+            selectedDate = DateOnly.FromDateTime(DateTime.Today);
+            notesText = string.Empty;
+            draftSource = ExpenseSource.Manual;
+            draftIsRecurringInstance = false;
+            draftPaidByFamilyMemberId = null;
+            return;
+        }
+
+        amountText = draft.Amount.HasValue ? SwedishCurrencyFormatter.FormatForInput(draft.Amount.Value) : string.Empty;
+        merchantText = draft.Merchant ?? string.Empty;
+        initialEditMerchantNormalized = MerchantNameNormalizer.Normalize(merchantText);
+        selectedCategoryId = draft.CategoryId;
+        selectedDate = draft.Date;
+        notesText = draft.Notes ?? string.Empty;
+        draftSource = draft.Source;
+        draftIsRecurringInstance = draft.IsRecurringInstance;
+        draftPaidByFamilyMemberId = draft.PaidByFamilyMemberId;
+    }
+
+    private void HandleAmountInput(ChangeEventArgs e)
+    {
+        amountText = e.Value?.ToString() ?? string.Empty;
+        RevalidateFieldIfActive(ExpenseFormField.Amount);
+    }
+
+    private void HandleMerchantInput(ChangeEventArgs e)
+    {
+        merchantText = e.Value?.ToString() ?? string.Empty;
+        showMerchantSuggestions = !string.IsNullOrWhiteSpace(merchantText);
+        highlightedSuggestionIndex = -1;
+        ApplyMatchedMerchantDefaultCategoryIfAppropriate();
+        RevalidateFieldIfActive(ExpenseFormField.Merchant);
+    }
+
+    private void HandleMerchantFocus()
+    {
+        if (!string.IsNullOrWhiteSpace(merchantText) && MatchedActiveMerchant == null)
+        {
+            showMerchantSuggestions = true;
+        }
+    }
+
+    private void HandleMerchantKeyDown(KeyboardEventArgs e)
+    {
+        if (!ShouldShowAutocompleteList)
+        {
+            return;
+        }
+
+        if (e.Key == "ArrowDown")
+        {
+            highlightedSuggestionIndex = (highlightedSuggestionIndex + 1) % AutocompleteMatches.Count;
+        }
+        else if (e.Key == "ArrowUp")
+        {
+            highlightedSuggestionIndex = highlightedSuggestionIndex <= 0
+                ? AutocompleteMatches.Count - 1
+                : highlightedSuggestionIndex - 1;
+        }
+        else if (e.Key == "Enter" && highlightedSuggestionIndex >= 0 && highlightedSuggestionIndex < AutocompleteMatches.Count)
+        {
+            SelectMerchantSuggestion(AutocompleteMatches[highlightedSuggestionIndex]);
+        }
+        else if (e.Key == "Escape")
+        {
+            showMerchantSuggestions = false;
+            highlightedSuggestionIndex = -1;
+        }
+    }
+
+    private void ClearMerchant()
+    {
+        merchantText = string.Empty;
+        showMerchantSuggestions = false;
+        highlightedSuggestionIndex = -1;
+        RevalidateFieldIfActive(ExpenseFormField.Merchant);
+    }
+
+    private void HandleNotesInput(ChangeEventArgs e)
+    {
+        notesText = e.Value?.ToString() ?? string.Empty;
+        RevalidateFieldIfActive(ExpenseFormField.Notes);
+    }
+
+    private void HandleCategoryChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        selectedCategoryId = int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : null;
+        userOverrodeCategory = true;
+        RevalidateFieldIfActive(ExpenseFormField.CategoryId);
+    }
+
+    private void HandleDateChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        selectedDate = DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+        RevalidateFieldIfActive(ExpenseFormField.Date);
+    }
+
+    private void SelectMerchantSuggestion(MerchantSuggestionDto suggestion)
+    {
+        merchantText = suggestion.Name;
+        showMerchantSuggestions = false;
+        highlightedSuggestionIndex = -1;
+        if (suggestion.DefaultCategoryId > 0)
+        {
+            selectedCategoryId = suggestion.DefaultCategoryId;
+            userOverrodeCategory = false;
+            RevalidateFieldIfActive(ExpenseFormField.CategoryId);
+        }
+
+        RevalidateFieldIfActive(ExpenseFormField.Merchant);
+    }
+
+    private void ApplyMatchedMerchantDefaultCategoryIfAppropriate()
+    {
+        var matched = MatchedActiveMerchant;
+        if (matched == null || matched.DefaultCategoryId <= 0)
+        {
+            return;
+        }
+
+        if (IsEditMode)
+        {
+            var currentNorm = MerchantNameNormalizer.Normalize(merchantText);
+            if (string.Equals(currentNorm, initialEditMerchantNormalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        if (!userOverrodeCategory || !selectedCategoryId.HasValue)
+        {
+            selectedCategoryId = matched.DefaultCategoryId;
+            RevalidateFieldIfActive(ExpenseFormField.CategoryId);
+        }
+    }
+
+    private ExpenseDraft BuildCurrentDraft(out decimal? parsedAmount)
+    {
+        parsedAmount = null;
+        if (SwedishCurrencyFormatter.TryParseAmount(amountText, out var amount))
+        {
+            parsedAmount = amount;
+        }
+
+        return new ExpenseDraft
+        {
+            Amount = parsedAmount,
+            Date = selectedDate,
+            Merchant = merchantText,
+            CategoryId = selectedCategoryId,
+            Notes = notesText,
+            Source = draftSource,
+            IsRecurringInstance = draftIsRecurringInstance,
+            PaidByFamilyMemberId = draftPaidByFamilyMemberId
+        };
+    }
+
+    private ExpenseValidationResult ValidateAllFields(out ExpenseDraft draft)
+    {
+        draft = BuildCurrentDraft(out var parsedAmount);
+        var result = ExpenseValidator.Validate(draft);
+        if (!string.IsNullOrWhiteSpace(amountText) && !parsedAmount.HasValue)
+        {
+            result.SetError(ExpenseFormField.Amount, "Ogiltigt belopp. Ange siffror, t.ex. 249,50.");
+        }
+
+        return result;
+    }
+
+    private void RevalidateFieldIfActive(ExpenseFormField field)
+    {
+        if (!hasAttemptedSubmit && !HasError(field))
+        {
+            return;
+        }
+
+        var full = ValidateAllFields(out _);
+        validationResult.SetError(field, full.GetError(field));
+    }
+
+    private bool HasError(ExpenseFormField field) => validationResult.GetError(field) != null;
+    private string? GetError(ExpenseFormField field) => validationResult.GetError(field);
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await DismissExpenseFormAsync();
+        }
+    }
+
+    private Task HandleBackdropClickAsync()
+    {
+        return isDeleteConfirmVisible ? Task.CompletedTask : HandleCancelAsync();
+    }
+
+    private async Task HandleCancelAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (OnCancel.HasDelegate)
+        {
+            await OnCancel.InvokeAsync();
+        }
+    }
+
+    private void RequestDelete()
+    {
+        if (IsBusy || IsOffline || !IsEditMode)
+        {
+            return;
+        }
+
+        isDeleteConfirmVisible = true;
+    }
+
+    private void CancelDelete()
+    {
+        if (!isDeleting)
+        {
+            isDeleteConfirmVisible = false;
+        }
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (isDeleting || OnDelete == null)
+        {
+            return;
+        }
+
+        isDeleting = true;
+        submitError = null;
+        try
+        {
+            await OnDelete();
+            isDeleteConfirmVisible = false;
+        }
+        catch (Exception ex)
+        {
+            isDeleteConfirmVisible = false;
+            submitError = string.IsNullOrWhiteSpace(ex.Message)
+                ? "Kunde inte ta bort utgiften. Försök igen."
+                : ex.Message;
+        }
+        finally
+        {
+            isDeleting = false;
+        }
+    }
+
+    private async Task HandleSubmitAsync()
+    {
+        if (IsBusy || IsOffline)
+        {
+            return;
+        }
+
+        submitError = null;
+        hasAttemptedSubmit = true;
+        validationResult = ValidateAllFields(out var draft);
+
+        if (!validationResult.IsValid)
+        {
+            await ScrollFirstInvalidFieldAsync();
+            return;
+        }
+
+        if (OnSubmit == null)
+        {
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            await OnSubmit(draft);
+        }
+        catch (Exception ex)
+        {
+            submitError = string.IsNullOrWhiteSpace(ex.Message)
+                ? "Kunde inte spara utgiften. Försök igen."
+                : ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task ScrollFirstInvalidFieldAsync()
+    {
+        var (fieldId, errorId) = validationResult.Errors.Keys.FirstOrDefault() switch
+        {
+            ExpenseFormField.Amount => ("expense-amount-input", "expense-amount-error"),
+            ExpenseFormField.Merchant => ("expense-merchant-input", "expense-merchant-error"),
+            ExpenseFormField.CategoryId => ("expense-category-select", "expense-category-error"),
+            ExpenseFormField.Date => ("expense-date-input", "expense-date-error"),
+            ExpenseFormField.Notes => ("expense-notes-input", "expense-notes-error"),
+            _ => ("expense-form-dialog", "expense-form-operational-error")
+        };
+
+        try
+        {
+            await JS.InvokeVoidAsync("phew.scrollModalFieldIntoView", "expense-form-body", fieldId, errorId);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
+        {
+        }
+    }
+}

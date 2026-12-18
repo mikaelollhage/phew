@@ -1396,6 +1396,312 @@ namespace Phew.Infrastructure.Migrations
                 {
                     b.Navigation("SelectedCategories");
                 });
+
+            modelBuilder.Entity("Phew.Core.Models.ExpenseCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ColorHex")
+                        .HasMaxLength(9)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("IconKey")
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsSystem")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExpenseCategories_Key");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExpenseCategories_Name");
+
+                    b.HasIndex("IsArchived", "SortOrder")
+                        .HasDatabaseName("IX_ExpenseCategories_IsArchived_SortOrder");
+
+                    b.ToTable("ExpenseCategories");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.Expense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("SEK");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsRecurringInstance")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Merchant")
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<int?>("MerchantId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PaidByFamilyMemberId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RecurringRuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Source")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Date")
+                        .HasDatabaseName("IX_Expenses_Date");
+
+                    b.HasIndex("Merchant")
+                        .HasDatabaseName("IX_Expenses_Merchant");
+
+                    b.HasIndex("MerchantId")
+                        .HasDatabaseName("IX_Expenses_MerchantId");
+
+                    b.HasIndex("PaidByFamilyMemberId")
+                        .HasDatabaseName("IX_Expenses_PaidByFamilyMemberId");
+
+                    b.HasIndex("CategoryId", "Date")
+                        .HasDatabaseName("IX_Expenses_CategoryId_Date");
+
+                    b.ToTable("Expenses");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.Expense", b =>
+                {
+                    b.HasOne("Phew.Core.Models.ExpenseCategory", "Category")
+                        .WithMany("Expenses")
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.Merchant", "MerchantEntity")
+                        .WithMany("Expenses")
+                        .HasForeignKey("MerchantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Phew.Core.Models.FamilyMember", "PaidByFamilyMember")
+                        .WithMany()
+                        .HasForeignKey("PaidByFamilyMemberId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Category");
+
+                    b.Navigation("MerchantEntity");
+
+                    b.Navigation("PaidByFamilyMember");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.Merchant", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DefaultCategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DefaultCategoryId")
+                        .HasDatabaseName("IX_Merchants_DefaultCategoryId");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Merchants_NormalizedName");
+
+                    b.HasIndex("IsArchived", "NormalizedName")
+                        .HasDatabaseName("IX_Merchants_IsArchived_NormalizedName");
+
+                    b.ToTable("Merchants");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.MerchantAlias", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MerchantId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("NormalizedAlias")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MerchantId")
+                        .HasDatabaseName("IX_MerchantAliases_MerchantId");
+
+                    b.HasIndex("NormalizedAlias")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MerchantAliases_NormalizedAlias");
+
+                    b.ToTable("MerchantAliases");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.FinanceQuickRegistrationReceipt", b =>
+                {
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ExpenseId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PayloadHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .IsRequired();
+
+                    b.Property<string>("ResponseJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("IdempotencyKey");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("IX_FinanceQuickRegistrationReceipts_CreatedAt");
+
+                    b.ToTable("FinanceQuickRegistrationReceipts");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.Merchant", b =>
+                {
+                    b.HasOne("Phew.Core.Models.ExpenseCategory", "DefaultCategory")
+                        .WithMany()
+                        .HasForeignKey("DefaultCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("DefaultCategory");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.MerchantAlias", b =>
+                {
+                    b.HasOne("Phew.Core.Models.Merchant", "Merchant")
+                        .WithMany("Aliases")
+                        .HasForeignKey("MerchantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Merchant");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.Merchant", b =>
+                {
+                    b.Navigation("Aliases");
+
+                    b.Navigation("Expenses");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExpenseCategory", b =>
+                {
+                    b.Navigation("Expenses");
+                });
 #pragma warning restore 612, 618
         }
     }

@@ -93,13 +93,23 @@ window.phew = {
     },
 
     trackCalendarViewport: function (enabled) {
-        this._calendarViewportEvents?.abort();
+        this._trackModalViewport('_calendarViewportEvents', enabled, '.calendar-form-backdrop', '.calendar-form-body');
+    },
+
+    trackExpenseViewport: function (enabled) {
+        this._trackModalViewport('_expenseViewportEvents', enabled, '.finance-modal-backdrop', '.finance-form-body');
+    },
+
+    _trackModalViewport: function (stateKey, enabled, backdropSelector, bodySelector) {
+        this[stateKey]?.abort();
         const viewport = window.visualViewport;
-        const backdrop = document.querySelector('.calendar-form-backdrop');
+        const backdrop = document.querySelector(backdropSelector);
         if (!enabled || !viewport || !backdrop) return;
 
-        const body = backdrop.querySelector('.calendar-form-body');
-        const events = this._calendarViewportEvents = new AbortController();
+        const body = backdrop.querySelector(bodySelector);
+        if (!body) return;
+
+        const events = this[stateKey] = new AbortController();
         const update = () => {
             // Mobile keyboards can shrink and pan the visual viewport independently.
             backdrop.style.top = viewport.scale === 1 ? viewport.offsetTop + 'px' : '';
@@ -1890,6 +1900,18 @@ window.phew = {
 
     isCalendarFormBack: function (target) {
         return this._calendarFormBack?.url === target;
+    },
+
+    setExpenseFormState: function (dotNetRef) {
+        this._expenseFormBack?.dispose();
+        this._expenseFormBack = dotNetRef
+            ? this._watchBack(() => dotNetRef.invokeMethodAsync('DismissExpenseFormAsync'))
+            : null;
+        this.trackExpenseViewport(Boolean(dotNetRef));
+    },
+
+    isExpenseFormBack: function (target) {
+        return this._expenseFormBack?.url === target;
     },
 
     isDrawerBack: function (target) {

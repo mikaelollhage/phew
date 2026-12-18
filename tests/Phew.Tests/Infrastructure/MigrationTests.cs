@@ -293,5 +293,73 @@ public class MigrationTests : IDisposable
         var participant = await context.CalendarEventParticipants.AsNoTracking().SingleAsync();
         participant.FamilyMemberId.Should().Be(2);
     }
+
+    [Fact]
+    public async Task Migrate_AddHouseholdFinanceFoundation_WhenExistingDatabasePresent_ShouldApplyCleanlyAndSeedCategories()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_dbPath}")
+            .Options;
+
+        await using var context = new AppDbContext(options);
+
+        var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261208120000_AddTodoItemAssignedFamilyMember");
+
+        await DbInitializer.InitializeAsync(context, NullLogger.Instance);
+
+        var appliedAfter = (await context.Database.GetAppliedMigrationsAsync()).ToList();
+        appliedAfter.Should().Contain(m => m.Contains("AddHouseholdFinanceFoundation"));
+
+        var expenseCategories = await context.ExpenseCategories.AsNoTracking().ToListAsync();
+        expenseCategories.Should().HaveCount(12);
+        (await context.Expenses.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Migrate_AddMerchantRegistryAndJarvis_WhenExistingEcon1ExpensesPresent_ShouldBackfillMerchantsDeterministically()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_dbPath}")
+            .Options;
+
+        await using var context = new AppDbContext(options);
+
+        var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261218140000_AddHouseholdFinanceFoundation");
+
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO ExpenseCategories (Id, Key, Name, SortOrder, IsSystem, IsArchived, CreatedAt, UpdatedAt)
+            VALUES
+                (1, 'housing', 'Boende', 1, 1, 0, 639297000000000000, 639297000000000000),
+                (2, 'groceries', 'Mat & livsmedel', 2, 1, 0, 639297000000000000, 639297000000000000);
+
+            INSERT INTO Expenses (Amount, CurrencyCode, Date, Merchant, CategoryId, Notes, Source, IsRecurringInstance, CreatedAt, UpdatedAt)
+            VALUES
+                ('500.00', 'SEK', '2026-12-01', 'Willys', 2, 'Mat 1', 0, 0, 639297000000000000, 639297000000000000),
+                ('300.00', 'SEK', '2026-12-05', '  willys ', 2, 'Mat 2', 0, 0, 639297000000000000, 639297000000000000),
+                ('200.00', 'SEK', '2026-12-10', 'WILLYS', 1, 'Annat', 0, 0, 639297000000000000, 639297000000000000),
+                ('150.00', 'SEK', '2026-12-12', NULL, 1, 'Utan butik', 0, 0, 639297000000000000, 639297000000000000);
+            """);
+
+        await DbInitializer.InitializeAsync(context, NullLogger.Instance);
+
+        var appliedAfter = (await context.Database.GetAppliedMigrationsAsync()).ToList();
+        appliedAfter.Should().Contain(m => m.Contains("AddMerchantRegistryAndJarvis"));
+
+        var merchants = await context.Merchants.AsNoTracking().ToListAsync();
+        merchants.Should().ContainSingle();
+        merchants[0].NormalizedName.Should().Be("willys");
+        merchants[0].DefaultCategoryId.Should().Be(2); // Most frequent category
+
+        var expenses = await context.Expenses.AsNoTracking().OrderBy(e => e.Date).ToListAsync();
+        expenses.Should().HaveCount(4);
+        expenses[0].MerchantId.Should().Be(merchants[0].Id);
+        expenses[1].MerchantId.Should().Be(merchants[0].Id);
+        expenses[2].MerchantId.Should().Be(merchants[0].Id);
+        expenses[2].CategoryId.Should().Be(1); // Historical category preserved!
+        expenses[3].MerchantId.Should().BeNull();
+        expenses.Sum(e => e.Amount).Should().Be(1150.00m);
+    }
 }
 
