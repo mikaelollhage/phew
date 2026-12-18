@@ -366,11 +366,216 @@ Fem singleton-notifiers i `Phew.Core` (`ShoppingListNotifier`, `CalendarNotifier
 
 ## 18. Säkerhetskopiering och Återställning
 
-PHEW! skiljer mellan två typer av säkerhetskopior:
+PHEW! har tre former av säkerhetskopiering.
+
 1. **Portabel applikationsnivå-ZIP (`ZipBackupService`):** Exporterar och återställer långlivad familjedata (`manifest.json` med `formatVersion: 1`, `application: "Phew"`, `data.json`, `images/recipes/*`). **Inköpslistan och `WeeklyMenuShoppingContributions` exkluderas** från exporter (`shoppingListItemCount: 0`) och bevaras oförändrade vid återställning.
    - Zip-Bomb-gränser: `MaxArchiveSizeBytes = 100 MB`, `MaxTotalUncompressedBytes = 500 MB`, `MaxEntryCount = 5 000`, `MaxJsonEntryBytes = 50 MB`, samt Zip-Slip-kontroll (`Path.GetFullPath`).
    - Atomär SQLite-transaktion med global låsordning `TodoService.WriteLock -> ShoppingListService.WriteLock`, transaktionell `RecipeId`-frikoppling på bevarade inköpsvaror vid `replaceExisting: true`, rensning av `OfflineMutationReceipts` vid `replaceExisting: true` samt `RestoreGeneration`/`SourceRestoreGeneration`-uppdatering före notifiering.
 2. **Teknisk volymbackup (`scripts/deploy.ps1`, `scripts/rollback.ps1`):** Råkopia av `/app/data` inklusive `phew.db` och operativ synkmetadata.
+3. **Serverstyrd återställning från `/backup` (`RestoreCoordinator`).** Före filbytet sparas en SQLite-snapshot, bilder och nycklar i datavolymen. Vid avbrott kan följande manuella åtgärd behövas.
+
+### Manuell återgång efter avbruten återställning
+
+**Använd bara vid startfelet `Ofullständig återställning. Kontrollera .restore-pending …`.** Målet är att återgå till läget **före** återställningsförsöket. Markören anger vilken katalog som hör till försöket. Den visar inte hur långt filbytet kom. Även en fungerande live-databas kan ha fel bilder eller nycklar. Ta aldrig bort markören som första åtgärd.
+
+Gäller standardinstallationen på Ubuntu med lokal Docker, containern `phew` och den namngivna volymen `phew-data` på `/app/data`. Kör blocken i ordning i **samma separata Bash-session** med Docker-behörighet. Använd en skyddad värddisk med plats för hela volymen och en extra databas. Volymen behöver plats för ytterligare en uppsättning databas, bilder och nycklar. Arkivet innehåller privata nycklar. Håll klienter, driftsättningar och andra skrivare borta under hela arbetet.
+
+`Program.cs` kontrollerar `/app/data/.restore-pending` före databasinitiering. Filen innehåller den absoluta containersökvägen till `/app/data/phew_restore_rollback_<32 hextecken>`. I kommandona nedan är detta `$rb`. `RestoreCoordinator.BackupLiveStateToRollbackDirAsync` sparar följande delar tillsammans.
+
+| Bevarat underlag | Återläggs till |
+|---|---|
+| `$rb/database/phew.db` | `/app/data/phew.db` |
+| `$rb/images/` | `/app/data/images/` |
+| `$rb/keys/` | `/app/data/keys/` |
+
+**Kör ett block i taget. Vid fel eller osäkerhet, avbryt.** Kör inte nästa block. Behåll volymen, markören och alla underlag. Välj aldrig katalog efter datum. Om markören är oläslig eller underlaget saknas, är skadat eller verkar ofullständigt krävs separat granskning av en känd god kopia. `rollback.ps1 -RestoreData` ersätter hela volymen och kan förstöra underlaget.
+
+#### 1. Bekräfta installationen och stoppa skrivningar
+
+```bash
+bash
+```
+
+```bash
+set -euo pipefail
+umask 077
+command -v sqlite3
+docker context show
+docker info --format 'Docker-värd: {{.Name}}'
+docker logs --tail 80 phew 2>&1
+docker inspect -f '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}' phew
+vol=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' phew)
+test "$vol" = phew-data
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' phew | grep -Fx 'Storage__DataPath=/app/data'
+img=$(docker inspect -f '{{.Image}}' phew)
+cid=$(docker inspect -f '{{.Id}}' phew)
+```
+
+Kontrollera värdnamnet och att loggen visar startspärren för `.restore-pending` innan du stoppar containern. Om SQLite-klienten saknas, installera den på Ubuntu med `sudo apt-get install sqlite3` och börja om från steg 1.
+
+```bash
+test "$(docker inspect -f '{{.Id}}' phew)" = "$cid"
+docker stop -t 30 phew
+stopped() {
+  test "$(docker inspect -f '{{.Id}}' phew)" = "$cid"
+  test "$(docker inspect -f '{{.State.Status}}' phew)" = exited
+  docker volume inspect "$vol" >/dev/null
+  local writers
+  writers=$(docker ps -q --filter "volume=$vol")
+  test -z "$writers"
+}
+stopped
+work=$(mktemp -d "$HOME/phew-recovery.XXXXXXXX")
+printf 'Skyddad arbetskatalog: %s\n' "$work"
+df -h "$work"
+```
+
+Följande hjälpanrop använder den stoppade containerns exakta image utan att starta PHEW! eller montera extern lagring.
+
+#### 2. Identifiera underlaget och säkra hela volymen
+
+```bash
+ro() {
+  docker run --rm --network none --user app --entrypoint /bin/sh \
+    --mount "type=volume,src=$vol,dst=/app/data,readonly" "$img" -eu -c "$@"
+}
+rb=$(ro 'cd /app/data; test -f .restore-pending; test ! -L .restore-pending; cat .restore-pending')
+[[ "$rb" =~ ^/app/data/phew_restore_rollback_[0-9a-f]{32}$ ]]
+printf 'Underlag: %s\n' "$rb"
+ro '
+  cd /app/data
+  command -v cmp
+  command -v diff
+  printf %s "$1" | cmp - .restore-pending
+  test -d "$1" && test ! -L "$1" || exit 1
+  test -s "$1/database/phew.db"
+  test -f "$1/database/phew.db"
+  test -d "$1/images"
+  test -d "$1/keys"
+  unexpected=$(find "$1" ! -type f ! -type d -print)
+  test -z "$unexpected"
+  test ! -s "$1/database/phew.db-wal"
+  test ! -s "$1/database/phew.db-journal"
+  du -sh /app/data
+  du -sh "$1/database" "$1/images" "$1/keys"
+  df -h /app/data
+  find "$1/images" "$1/keys" -type f -printf "%s %p\n"
+' sh "$rb"
+```
+
+Kontrollera utrymme, förväntade bilder och nyckelfiler. En tom katalog kan vara avsiktlig. Avbryt om det inte går att förklara innehållet. En icke-tom WAL eller journal i rollbackkatalogen behöver särskild SQLite-granskning. Kopiera aldrig sådana filer till den återlagda databasen.
+
+```bash
+stopped
+rootro=(docker run --rm -i --network none --user 0 --entrypoint tar
+  --mount "type=volume,src=$vol,dst=/app/data,readonly" "$img")
+"${rootro[@]}" -C /app/data -cf - . < /dev/null > "$work/before.tar"
+"${rootro[@]}" -C /app/data -df - < "$work/before.tar"
+(cd "$work" && sha256sum before.tar > before.sha256 && sha256sum -c before.sha256)
+```
+
+`tar -d` ska avslutas utan skillnader och kontrollsumman ska ge `OK`. Kopian omfattar även markören, befintliga livefiler, WAL/SHM, lokala backuper och rollbackkatalogen.
+
+#### 3. Verifiera den bevarade databasen utan att ändra källan
+
+```bash
+ro 'cat "$1/database/phew.db"' sh "$rb" > "$work/snapshot.db"
+hash=$(sha256sum "$work/snapshot.db" | cut -d' ' -f1)
+ro 'printf "%s  %s/database/phew.db\n" "$2" "$1" | sha256sum -c -' sh "$rb" "$hash"
+uri="file:$work/snapshot.db?mode=ro&immutable=1"
+test "$(sqlite3 -bail "$uri" 'PRAGMA integrity_check;')" = ok
+fk=$(sqlite3 -bail "$uri" 'PRAGMA foreign_key_check;')
+test -z "$fk"
+sqlite3 -bail -header -column "$uri" \
+  'SELECT count(*) AS Recipes FROM Recipes;
+   SELECT count(*) AS ShoppingListItems FROM ShoppingListItems;
+   SELECT count(*) AS FamilyMembers FROM FamilyMembers;
+   SELECT SyncEpoch FROM ShoppingListSyncStates WHERE Id=1;'
+printf 'SHA-256: %s\n' "$hash"
+```
+
+Kontrollera att antalen stämmer med förväntat läge före avbrottet. Anteckna `SyncEpoch`. `RestoreCoordinator` sparar de ursprungliga SHA-256-värdena endast i minnet. Efter en omstart kan kontrollerna visa att databasen är strukturellt läsbar och att kopieringen är exakt. De kan inte bevisa att underlaget varit oförändrat sedan avbrottet. Jämför med oberoende underlag om det finns.
+
+#### 4. Återlägg en verifierad kopia och behåll de avbrutna livefilerna
+
+Fortsätt bara om du har godkänt underlaget och vill återgå till det. Blocket nedan körs som `app`, kopierar till en ny katalog på samma volym och flyttar undan tidigare livefiler. Det lämnar både originalunderlaget och `local-backups/` orörda. Markören ligger kvar under hela bytet.
+
+```bash
+stopped
+(cd "$work" && sha256sum -c before.sha256)
+rw() {
+  docker run --rm --network none --user app --entrypoint /bin/sh \
+    --mount "type=volume,src=$vol,dst=/app/data" "$img" -eu -c "$@"
+}
+rw '
+  cd /app/data
+  umask 077
+  printf %s "$1" | cmp - .restore-pending
+  hold=$(mktemp -d /app/data/manual-recovery.XXXXXXXX)
+  echo "Undanlagda livefiler: $hold"
+  mkdir "$hold/new"
+  cp "$1/database/phew.db" "$hold/new/phew.db"
+  cp -R "$1/images" "$1/keys" "$hold/new/"
+  verify() {
+    printf "%s  %s/phew.db\n" "$2" "$3" | sha256sum -c -
+    diff -qr "$1/images" "$3/images"
+    diff -qr "$1/keys" "$3/keys"
+  }
+  verify "$1" "$2" "$hold/new"
+  for f in phew.db phew.db-wal phew.db-shm phew.db-journal images keys .rotate-sync-epoch; do
+    if test -e "$f" || test -L "$f"; then mv "$f" "$hold/"; fi
+  done
+  mv "$hold/new/phew.db" "$hold/new/images" "$hold/new/keys" .
+  verify "$1" "$2" /app/data
+  touch .rotate-sync-epoch
+  sync
+' sh "$rb" "$hash"
+```
+
+Anteckna sökvägen `manual-recovery.…`. Vid avbrott mitt i bytet, behåll även denna katalog och den första `before.tar`. Starta inte containern med en blandad uppsättning filer. Signalen `.rotate-sync-epoch` följer samma rutin som vid teknisk databasåterställning. `DbInitializer` roterar inköpslistans synkepok vid uppstart.
+
+#### 5. Frigör startspärren och kontrollera PHEW!
+
+**Först när alla kontroller ovan har lyckats** får markören tas bort. Kontrollera på nytt att den pekar på samma underlag. Starta den befintliga containern med samma image och inställningar.
+
+```bash
+stopped
+rw '
+  cd /app/data
+  test ! -L .restore-pending
+  printf %s "$1" | cmp - .restore-pending
+  printf "%s  phew.db\n" "$2" | sha256sum -c -
+  diff -qr "$1/images" images
+  diff -qr "$1/keys" keys
+  for f in phew.db-wal phew.db-shm phew.db-journal; do
+    test ! -e "$f"
+    test ! -L "$f"
+  done
+  mkdir -p images/recipes
+  test -f .rotate-sync-epoch
+  rm -- .restore-pending
+  sync
+' sh "$rb" "$hash"
+docker start "$cid"
+healthy=no
+for attempt in {1..30}; do
+  if docker exec phew dotnet Phew.Web.dll --healthcheck &&
+     docker exec phew sh -ec "test ! -e /app/data/.restore-pending; test ! -e /app/data/.rotate-sync-epoch"; then
+    healthy=yes
+    break
+  fi
+  sleep 2
+done
+if test "$healthy" != yes; then
+  docker stop -t 30 phew
+  docker logs --tail 100 phew 2>&1
+  exit 1
+fi
+docker logs --tail 80 phew 2>&1
+docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' phew
+```
+
+Den inbyggda kontrollen anropar `/health` på containerport 8080 och kontrollerar SQLite. Docker kan fortfarande visa `starting` fram till nästa hälsokontroll. Vänta på `healthy`. Kontrollera recept, bilder, familjemedlemmar, inköpslista och synkronisering i en kontrollerad klient innan övrig trafik släpps på. Vid fel efter att spärren tagits bort, stoppa med `docker stop -t 30 phew` och behåll allt underlag för manuell felsökning. Automatisk rollback körs inte av denna procedur. Behåll säkerhetskopian och de undanlagda filerna skyddade tills återgången är godkänd.
 
 ---
 

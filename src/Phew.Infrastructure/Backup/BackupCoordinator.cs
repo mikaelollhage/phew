@@ -49,13 +49,34 @@ public sealed class BackupCoordinator
         _logger = logger;
     }
 
+    private volatile bool _restoreActive;
+    internal Action? BeforeRetentionRescanTestHook { get; set; }
+
+    internal bool TryBeginRestore()
+    {
+        if (!_backupLock.Wait(0)) return false;
+        _restoreActive = true;
+        return true;
+    }
+
+    internal void EndRestore(bool safeToResume)
+    {
+        _restoreActive = !safeToResume;
+        _backupLock.Release();
+    }
+
+    internal Task<BackupRunResultDto> CreateSafetyBackupUnderLockAsync(CancellationToken ct) =>
+        CreateBackupCoreAsync(BackupTrigger.PreRestoreSafety, ct);
+
     public async Task<BackupRunResultDto> CreateBackupAsync(
         BackupTrigger trigger = BackupTrigger.Manual,
         CancellationToken cancellationToken = default)
     {
+        if (_restoreActive) return new() { ErrorMessage = "Återställning eller manuell återställningskontroll pågår." };
         await _backupLock.WaitAsync(cancellationToken);
         try
         {
+            if (_restoreActive) return new() { ErrorMessage = "Säkerhetskopiering spärrad efter återställningsfel." };
             return await CreateBackupCoreAsync(trigger, cancellationToken);
         }
         finally
@@ -258,7 +279,7 @@ public sealed class BackupCoordinator
         if (File.Exists(localArchive))
         {
             var verification = await _archiveBuilder.VerifyArchiveAsync(localArchive, cancellationToken);
-            if (verification.IsVerified && verification.Manifest != null)
+            if (verification.IsVerified && verification.Manifest?.BackupId == backupId)
             {
                 return (new ResolvedBackupArchive(backupId, localArchive, BackupStorageLocation.Local, verification), null);
             }
@@ -273,7 +294,7 @@ public sealed class BackupCoordinator
             if (File.Exists(externalArchive))
             {
                 var verification = await _archiveBuilder.VerifyArchiveAsync(externalArchive, cancellationToken);
-                if (verification.IsVerified && verification.Manifest != null)
+                if (verification.IsVerified && verification.Manifest?.BackupId == backupId)
                 {
                     return (new ResolvedBackupArchive(backupId, externalArchive, BackupStorageLocation.External, verification), null);
                 }
@@ -491,8 +512,18 @@ public sealed class BackupCoordinator
                 displayName);
 
             // Run GFS retention independently for this destination
-            outcome.PrunedCount = await ApplyRetentionAsync(destinationDir, cancellationToken);
-            CleanupStalePartFiles(destinationDir);
+            if (destVerification.Manifest!.Trigger != BackupTrigger.PreRestoreSafety)
+            {
+                try
+                {
+                    outcome.PrunedCount = await ApplyRetentionAsync(destinationDir, destinationId == "external", backupId, cancellationToken);
+                    CleanupStalePartFiles(destinationDir);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Rensning avbruten för {Destination}.", displayName);
+                }
+            }
             return outcome;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -505,20 +536,43 @@ public sealed class BackupCoordinator
         }
     }
 
-    private async Task<int> ApplyRetentionAsync(string destinationDir, CancellationToken cancellationToken)
+    private async Task<int> ApplyRetentionAsync(string destinationDir, bool external, string newId, CancellationToken cancellationToken)
     {
-        var scanned = new Dictionary<string, ScannedArchive>(StringComparer.Ordinal);
-        await ScanDestinationAsync(destinationDir, scanned, cancellationToken);
+        bool Available() => Directory.Exists(destinationDir) &&
+            (!external || _mountVerifier.CheckExternalDestination(_options).IsAvailable);
+        string[] ListArchives() => Directory.GetFiles(destinationDir, $"{BackupArchiveBuilder.ArchivePrefix}*.zip")
+            .Order(StringComparer.Ordinal).ToArray();
 
-        var candidates = scanned.Values
-            .Where(s => s.IsVerified && s.Manifest != null)
-            .Select(s => new BackupRetentionPolicy.RetentionCandidate(
-                s.BackupId,
-                s.Manifest!.CreatedAtUtc,
-                s.Manifest.Generations is { Count: > 0 }
-                    ? s.Manifest.Generations
-                    : new[] { s.Manifest.Generation }))
-            .ToList();
+        if (!Available() || _options.DailyRetentionCount <= 0 ||
+            _options.WeeklyRetentionCount <= 0 || _options.MonthlyRetentionCount <= 0) return 0;
+
+        var paths = ListArchives();
+        if (paths.Length <= _options.DailyRetentionCount) return 0;
+
+        // A display scan can repair metadata and merge IDs. Deletion requires an unambiguous,
+        // complete inventory and independent verification of the on-disk files.
+        var scanned = new Dictionary<string, (string ArchivePath, string Hash)>(StringComparer.Ordinal);
+        var candidates = new List<BackupRetentionPolicy.RetentionCandidate>();
+        foreach (var path in paths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var meta = await BackupArchiveBuilder.TryReadFreshSidecarMetaAsync(path, cancellationToken);
+            if (meta is not { IsVerified: true, Manifest: not null } || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                return 0;
+            var result = await _archiveBuilder.VerifyArchiveAsync(path, cancellationToken);
+            var manifest = result.Manifest;
+            if (!result.IsVerified || manifest == null || result.ArchiveSha256 != meta.ArchiveSha256 ||
+                !BackupArchiveBuilder.SameManifest(manifest, meta.Manifest) ||
+                BackupArchiveBuilder.GetArchiveFileName(manifest.BackupId) != Path.GetFileName(path) ||
+                !scanned.TryAdd(manifest.BackupId, (path, meta.ArchiveSha256))) return 0;
+
+            if (!manifest.IsSafetyBackup)
+                candidates.Add(new(manifest.BackupId, manifest.CreatedAtUtc, manifest.Generations));
+        }
+
+        if (!scanned.ContainsKey(newId)) return 0;
+        BeforeRetentionRescanTestHook?.Invoke();
+        if (!Available() || !paths.SequenceEqual(ListArchives())) return 0;
 
         var (_, pruneIds) = BackupRetentionPolicy.EvaluateRetention(
             candidates,
@@ -529,21 +583,24 @@ public sealed class BackupCoordinator
         var pruned = 0;
         foreach (var id in pruneIds)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (id == newId) continue;
+            if (!Available()) break;
             if (scanned.TryGetValue(id, out var entry))
             {
                 try
                 {
-                    if (File.Exists(entry.ArchivePath))
-                    {
-                        File.Delete(entry.ArchivePath);
-                    }
+                    if (await BackupArchiveBuilder.ComputeFileSha256Async(entry.ArchivePath, cancellationToken) != entry.Hash)
+                        break;
+                    File.Delete(entry.ArchivePath);
                     var sidecar = BackupArchiveBuilder.GetSidecarPath(entry.ArchivePath);
                     TryDeleteFileQuietly(sidecar);
                     pruned++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogWarning(ex, "Kunde inte rensa gammal säkerhetskopia {BackupId}.", id);
+                    break;
                 }
             }
         }

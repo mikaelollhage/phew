@@ -56,6 +56,15 @@ public sealed class BackupApiIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void PendingRestore_BlocksStartupBeforeDatabaseInitialization()
+    {
+        File.WriteAllText(Path.Combine(_dataDir, RestoreCoordinator.PendingRestoreFile), _tempRoot);
+        Action start = () => _factory.CreateClient();
+        start.Should().Throw<InvalidOperationException>().WithMessage("*.restore-pending*");
+        File.Exists(Path.Combine(_dataDir, "phew.db")).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task ManualBackup_Overview_And_StagedRestoreWithConcurrentWriteBlockingAndReconnect_WorkEndToEnd()
     {
         using var client = _factory.CreateClient();

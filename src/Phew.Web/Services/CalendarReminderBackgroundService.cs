@@ -1,4 +1,5 @@
 using Phew.Infrastructure.Push;
+using Phew.Infrastructure.Backup;
 
 namespace Phew.Web.Services;
 
@@ -12,13 +13,16 @@ public sealed class CalendarReminderBackgroundService : BackgroundService
     private readonly CalendarReminderScheduler _scheduler;
     private readonly ILogger<CalendarReminderBackgroundService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly RestoreCoordinator? _restore;
 
     public CalendarReminderBackgroundService(
         CalendarReminderScheduler scheduler,
         ILogger<CalendarReminderBackgroundService> logger,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RestoreCoordinator? restore = null)
     {
         _scheduler = scheduler;
+        _restore = restore;
         _logger = logger;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
@@ -31,7 +35,8 @@ public sealed class CalendarReminderBackgroundService : BackgroundService
         {
             try
             {
-                await _scheduler.RunOnceAsync(stoppingToken);
+                if (_restore?.IsWriteBlocked != true)
+                    await _scheduler.RunOnceAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

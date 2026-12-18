@@ -90,6 +90,8 @@ Driftsättning sker från Windows till Ubuntu-servern (`/opt/phew`, volym `phew-
 3. **Vanlig uppdatering:** `.\scripts\deploy.ps1` (testar på Windows, packar källkod, bygger `phew:<version>` på Ubuntu medan nuvarande container kör, tar verifierad rå volymbackup + app-ZIP, startar ny container och verifierar `GET /health`). Förhandsgranska med `.\scripts\deploy.ps1 -DryRun`.
 4. **Rollback:** `.\scripts\rollback.ps1` (endast Docker-image) eller `.\scripts\rollback.ps1 -RestoreData` (återställer även `phew-data` och markerar `.rotate-sync-epoch`).
 
+**Om `.restore-pending` blockerar starten**, följ [Manuell återgång efter avbruten återställning](ARCHITECTURE.md#manuell-återgång-efter-avbruten-återställning). Behåll markören tills databas, bilder och nycklar har verifierats och återlagts tillsammans.
+
 ---
 
 ## Dokumentation och Sanningshierarki

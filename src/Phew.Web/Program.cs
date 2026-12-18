@@ -36,6 +36,8 @@ if (!builder.Environment.IsDevelopment())
 // Configure Storage Paths
 var dataPath = builder.Configuration["Storage:DataPath"] ?? Path.Combine(AppContext.BaseDirectory, "data");
 Directory.CreateDirectory(dataPath);
+if (File.Exists(Path.Combine(dataPath, RestoreCoordinator.PendingRestoreFile)))
+    throw new InvalidOperationException("Ofullständig återställning. Kontrollera .restore-pending och återställningsunderlaget innan start.");
 var dbPath = Path.Combine(dataPath, "phew.db");
 var imagesPath = Path.Combine(dataPath, "images");
 var keysPath = Path.Combine(dataPath, "keys");

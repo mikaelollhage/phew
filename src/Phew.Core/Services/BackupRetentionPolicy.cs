@@ -64,10 +64,20 @@ public static class BackupRetentionPolicy
 
         var keep = new HashSet<string>(StringComparer.Ordinal);
 
+        if (dailyRetention <= 0 || weeklyRetention <= 0 || monthlyRetention <= 0 ||
+            ordered.Any(c => string.IsNullOrWhiteSpace(c.BackupId) || c.CreatedAtUtc == default ||
+                c.Generations is not { Count: > 0 } || c.Generations.Any(g => !Enum.IsDefined(g))) ||
+            ordered.Select(c => c.BackupId).Distinct(StringComparer.Ordinal).Count() != ordered.Count)
+        {
+            keep.UnionWith(ordered.Select(c => c.BackupId));
+            return (keep, []);
+        }
+
+        // Never prune the newest verified point, even with unexpected generation coverage.
+        if (ordered.Count > 0) keep.Add(ordered[0].BackupId);
+
         void RetainForGeneration(BackupGeneration generation, int limit)
         {
-            if (limit <= 0) return;
-
             var count = 0;
             foreach (var candidate in ordered)
             {

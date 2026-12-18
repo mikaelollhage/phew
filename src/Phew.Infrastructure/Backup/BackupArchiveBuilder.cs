@@ -195,40 +195,38 @@ public sealed class BackupArchiveBuilder
     /// 3. Every listed file exists and its SHA-256 matches, plus PayloadSha256 matches.
     /// 4. Required database/phew.db is present, opens cleanly in SQLite, and passes PRAGMA integrity_check.
     /// </summary>
-    public async Task<BackupVerificationResult> VerifyArchiveAsync(
-        string archivePath,
-        CancellationToken cancellationToken = default)
+    public async Task<BackupVerificationResult> VerifyArchiveAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        var result = await VerifyAndStageAsync(archivePath, null, null, cancellationToken);
+        if (!result.IsVerified)
+            _logger.LogWarning("Verifiering av {ArchivePath} misslyckades: {Reason}", archivePath, result.ErrorMessage);
+        return result;
+    }
+
+    internal static bool SameManifest(DisasterRecoveryManifest first, DisasterRecoveryManifest second) =>
+        JsonSerializer.Serialize(first, JsonOptions) == JsonSerializer.Serialize(second, JsonOptions);
+
+    internal static async Task<BackupVerificationResult> VerifyAndStageAsync(
+        string archivePath, string? stagingDir, string? expectedHash, CancellationToken cancellationToken)
     {
         if (!File.Exists(archivePath))
         {
             return new BackupVerificationResult(false, null, "Arkivfilen saknas.", 0, null);
         }
 
-        long archiveSize;
-        string archiveSha256;
-        try
-        {
-            var info = new FileInfo(archivePath);
-            archiveSize = info.Length;
-            if (archiveSize == 0)
-            {
-                return new BackupVerificationResult(false, null, "Arkivfilen är tom.", 0, null);
-            }
-
-            archiveSha256 = await ComputeFileSha256Async(archivePath, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return new BackupVerificationResult(false, null, $"Arkivfilen kunde inte läsas: {ex.Message}", 0, null);
-        }
-
-        var tempDbDir = Path.Combine(Path.GetTempPath(), $"phew_bk_verify_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDbDir);
-        var extractedDbPath = Path.Combine(tempDbDir, "phew.db");
+        long archiveSize = 0;
+        string? archiveSha256 = null;
+        var root = stagingDir ?? Path.Combine(Path.GetTempPath(), $"phew_bk_verify_{Guid.NewGuid():N}");
+        var extractedDbPath = Path.Combine(root, DatabaseArchivePath);
 
         try
         {
             await using var fs = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            archiveSize = fs.Length;
+            archiveSha256 = Convert.ToHexString(await SHA256.HashDataAsync(fs, cancellationToken)).ToLowerInvariant();
+            if (expectedHash != null && archiveSha256 != expectedHash)
+                throw new InvalidDataException("Arkivet har ändrats efter verifiering.");
+            fs.Position = 0;
             using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
 
             if (archive.Entries.Count > MaxEntryCount)
@@ -236,34 +234,59 @@ public sealed class BackupArchiveBuilder
                 return new BackupVerificationResult(false, null, "Arkivet innehåller för många filer.", archiveSize, archiveSha256);
             }
 
-            // Validate paths for Zip-Slip
+            // The writer emits canonical, relative file names only. Reject aliases instead of
+            // resolving one name for verification and another for extraction.
+            var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            long declared = 0;
             foreach (var entry in archive.Entries)
             {
-                var normalized = entry.FullName.Replace('\\', '/');
-                if (normalized.Contains("..") || Path.IsPathRooted(normalized) || normalized.StartsWith('/'))
-                {
-                    return new BackupVerificationResult(false, null, $"Otillåten sökväg i arkivet: '{entry.FullName}'.", archiveSize, archiveSha256);
-                }
+                var name = entry.FullName;
+                if ((name != "manifest.json" && name != DatabaseArchivePath &&
+                    !name.StartsWith("images/", StringComparison.Ordinal) && !name.StartsWith("keys/", StringComparison.Ordinal)) ||
+                    name.Contains('\\') || name.Contains(':') || name.Contains('\0') ||
+                    name.Split('/').Any(p => p is "" or "." or ".." || p.EndsWith('.') || p.EndsWith(' ')) ||
+                    !entries.TryAdd(name.Normalize(), entry))
+                    throw new InvalidDataException($"Otillåten eller dubblerad sökväg: '{name}'.");
+
+                if (entry.Length > MaxUncompressedBytes - declared)
+                    throw new InvalidDataException("Arkivets uppackade storlek överskrider tillåten gräns.");
+                declared += entry.Length;
             }
 
-            var manifestEntry = archive.GetEntry("manifest.json");
-            if (manifestEntry == null)
-            {
-                return new BackupVerificationResult(false, null, "Arkivet saknar manifest.json.", archiveSize, archiveSha256);
-            }
+            foreach (var path in entries.Keys)
+                for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                    if (entries.ContainsKey(path[..i]))
+                        throw new InvalidDataException("En sökväg används som både fil och katalog.");
 
-            DisasterRecoveryManifest? manifest;
+            if (!entries.Remove("manifest.json", out var manifestEntry))
+                throw new InvalidDataException("Arkivet saknar manifest.json.");
+
+            const int maxManifestBytes = 32 * 1024 * 1024;
+            if (manifestEntry.Length > maxManifestBytes)
+                throw new InvalidDataException("För stort manifest.");
+            using var buffer = new MemoryStream();
             await using (var ms = manifestEntry.Open())
-            {
-                manifest = await JsonSerializer.DeserializeAsync<DisasterRecoveryManifest>(ms, JsonOptions, cancellationToken);
-            }
+                await CopyAndHashAsync(ms, buffer, cancellationToken, manifestEntry.Length);
+            buffer.Position = 0;
+            using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
+            var json = document.RootElement;
+            if (json.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != json.EnumerateObject().Count())
+                throw new InvalidDataException("Dubblerade fält i manifestet.");
+            foreach (var key in new[] { "application", "formatVersion", "createdAtUtc", "trigger", "isSafetyBackup", "generation", "generations" })
+                if (!json.TryGetProperty(key, out _)) throw new InvalidDataException("Ofullständigt manifest.");
+            var manifest = json.Deserialize<DisasterRecoveryManifest>(JsonOptions);
 
             if (manifest == null ||
+                manifest.CreatedAtUtc == default || !Enum.IsDefined(manifest.Trigger) ||
+                manifest.IsSafetyBackup != (manifest.Trigger == BackupTrigger.PreRestoreSafety) ||
+                manifest.Generations is not { Count: > 0 } || !manifest.Generations.Contains(BackupGeneration.Daily) ||
+                manifest.Generations.Any(g => !Enum.IsDefined(g)) || manifest.Generation != manifest.Generations.Max() ||
+                manifest.Generations.Distinct().Count() != manifest.Generations.Count ||
                 !string.Equals(manifest.Application, DisasterRecoveryManifest.CanonicalApplicationName, StringComparison.Ordinal) ||
                 manifest.FormatVersion != DisasterRecoveryManifest.CurrentFormatVersion ||
                 string.IsNullOrWhiteSpace(manifest.BackupId) ||
                 manifest.Files == null ||
-                manifest.Files.Count == 0)
+                manifest.Files.Count == 0 || manifest.Files.Count != entries.Count)
             {
                 return new BackupVerificationResult(false, manifest, "Ogiltigt eller inkomplett manifest i arkivet.", archiveSize, archiveSha256);
             }
@@ -282,56 +305,28 @@ public sealed class BackupArchiveBuilder
             }
 
             // Verify every file in manifest exists and matches SHA-256 & size; extract phew.db for integrity check
-            long totalUncompressed = 0;
-            var expectedPaths = new HashSet<string>(StringComparer.Ordinal);
-
+            long totalUncompressed = buffer.Length;
             foreach (var fileEntry in manifest.Files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                expectedPaths.Add(fileEntry.RelativePath);
-
-                var zipEntry = archive.GetEntry(fileEntry.RelativePath);
-                if (zipEntry == null)
-                {
-                    return new BackupVerificationResult(false, manifest, $"Filen '{fileEntry.RelativePath}' saknas i arkivet.", archiveSize, archiveSha256);
-                }
+                var path = fileEntry.RelativePath;
+                if (!entries.Remove(path.Normalize(), out var zipEntry) || zipEntry.FullName != path)
+                    throw new InvalidDataException($"Saknad eller dubblerad fil: '{path}'.");
 
                 await using var entryStream = zipEntry.Open();
-                string actualSha;
-                long actualSize;
-
-                if (string.Equals(fileEntry.RelativePath, DatabaseArchivePath, StringComparison.Ordinal))
-                {
-                    await using var dbOut = new FileStream(extractedDbPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                    (actualSize, actualSha) = await CopyAndHashAsync(entryStream, dbOut, cancellationToken, MaxUncompressedBytes - totalUncompressed);
-                }
-                else
-                {
-                    (actualSize, actualSha) = await HashStreamAsync(entryStream, cancellationToken, MaxUncompressedBytes - totalUncompressed);
-                }
-
+                var target = Path.Combine(root, path);
+                var write = stagingDir != null || path == DatabaseArchivePath;
+                if (write) Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await using Stream output = write
+                    ? new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                    : Stream.Null;
+                var (actualSize, actualSha) = await CopyAndHashAsync(entryStream, output, cancellationToken,
+                    Math.Min(zipEntry.Length, MaxUncompressedBytes - totalUncompressed));
                 totalUncompressed += actualSize;
-                if (totalUncompressed > MaxUncompressedBytes)
-                {
-                    return new BackupVerificationResult(false, manifest, "Arkivets uppackade storlek överskrider tillåten gräns.", archiveSize, archiveSha256);
-                }
-
-                if (actualSize != fileEntry.SizeBytes ||
+                if (actualSize != zipEntry.Length || actualSize != fileEntry.SizeBytes ||
                     !string.Equals(actualSha, fileEntry.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     return new BackupVerificationResult(false, manifest, $"Kontrollsumman för '{fileEntry.RelativePath}' stämmer inte.", archiveSize, archiveSha256);
-                }
-            }
-
-            // Ensure no unexpected extra files exist inside archive (other than manifest.json and directories)
-            foreach (var entry in archive.Entries)
-            {
-                if (string.IsNullOrEmpty(entry.Name)) continue;
-                var norm = entry.FullName.Replace('\\', '/');
-                if (norm == "manifest.json") continue;
-                if (!expectedPaths.Contains(norm))
-                {
-                    return new BackupVerificationResult(false, manifest, $"Oväntad fil i arkivet: '{norm}'.", archiveSize, archiveSha256);
                 }
             }
 
@@ -350,13 +345,11 @@ public sealed class BackupArchiveBuilder
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Verifiering av arkiv '{ArchivePath}' misslyckades.", archivePath);
             return new BackupVerificationResult(false, null, $"Verifiering misslyckades: {ex.Message}", archiveSize, archiveSha256);
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
-            TryDeleteDirectoryQuietly(tempDbDir);
+            if (stagingDir == null) TryDeleteDirectoryQuietly(root);
         }
     }
 
@@ -364,7 +357,7 @@ public sealed class BackupArchiveBuilder
         string dbFilePath,
         CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(dbFilePath))
+        if (!File.Exists(dbFilePath) || new FileInfo(dbFilePath).Length == 0)
         {
             return (false, "Databasfilen saknas.");
         }
@@ -582,7 +575,7 @@ public sealed class BackupArchiveBuilder
         return false;
     }
 
-    private static async Task<string> ComputeFileSha256Async(string filePath, CancellationToken cancellationToken)
+    internal static async Task<string> ComputeFileSha256Async(string filePath, CancellationToken cancellationToken = default)
     {
         await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var hash = await SHA256.HashDataAsync(fs, cancellationToken);
@@ -608,28 +601,6 @@ public sealed class BackupArchiveBuilder
             }
             sha.AppendData(buffer, 0, read);
             await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-        }
-
-        return (total, Convert.ToHexString(sha.GetCurrentHash()).ToLowerInvariant());
-    }
-
-    private static async Task<(long Size, string Sha256)> HashStreamAsync(
-        Stream source,
-        CancellationToken cancellationToken,
-        long? maxBytes = null)
-    {
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
-        {
-            total += read;
-            if (maxBytes.HasValue && total > maxBytes.Value)
-            {
-                throw new InvalidOperationException("Filstorleken överskrider tillåten gräns.");
-            }
-            sha.AppendData(buffer, 0, read);
         }
 
         return (total, Convert.ToHexString(sha.GetCurrentHash()).ToLowerInvariant());

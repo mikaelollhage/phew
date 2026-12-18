@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -15,7 +14,7 @@ namespace Phew.Infrastructure.Backup;
 /// Server-controlled, staged disaster-recovery restore coordinator.
 /// Runs independently of browser HTTP requests so clients can disconnect and reconnect cleanly,
 /// creates and verifies a mandatory safety backup before touching live data, blocks concurrent writes
-/// using existing application locks + HTTP write gate, and rolls back atomically on failure.
+/// using existing application locks + HTTP write gate, and verifies rollback on failure.
 /// </summary>
 public sealed class RestoreCoordinator
 {
@@ -68,6 +67,8 @@ public sealed class RestoreCoordinator
         _recipeRatingNotifier = recipeRatingNotifier;
     }
 
+    public const string PendingRestoreFile = ".restore-pending";
+
     public bool IsWriteBlocked => _isWriteBlocked;
 
     public bool IsRestoreRunning
@@ -111,6 +112,9 @@ public sealed class RestoreCoordinator
                 return (false, true, "En återställning pågår redan.", CloneStatus(_currentJob));
             }
 
+            if (_isWriteBlocked || !_backupCoordinator.TryBeginRestore())
+                return (false, true, "Säkerhetskopiering pågår eller återställning är spärrad.", GetStatus());
+
             var nowUtc = _timeProvider.GetUtcNow();
             var stages = CreateInitialStages();
             _currentJob = new RestoreJobStatusDto
@@ -149,8 +153,12 @@ public sealed class RestoreCoordinator
     private async Task ExecuteRestoreAsync(string backupId, CancellationToken cancellationToken)
     {
         var stagingDir = Path.Combine(Path.GetTempPath(), $"phew_restore_stage_{Guid.NewGuid():N}");
-        var rollbackDir = Path.Combine(Path.GetTempPath(), $"phew_restore_rollback_{Guid.NewGuid():N}");
+        var pending = Path.Combine(_options.DataPath, PendingRestoreFile);
+        var rollbackDir = Path.Combine(_options.DataPath, $"phew_restore_rollback_{Guid.NewGuid():N}");
         var liveSwapStarted = false;
+        var verifiedRestore = false;
+        var safeToResume = true;
+        var rollbackHashes = new Dictionary<string, string>(StringComparer.Ordinal);
 
         try
         {
@@ -178,7 +186,8 @@ public sealed class RestoreCoordinator
             BeginStage("safety_backup", "Skapar och verifierar en säkerhetskopia av nuvarande data...");
             if (StageTestHook != null) await StageTestHook("safety_backup", cancellationToken);
 
-            var safetyResult = await _backupCoordinator.CreateBackupAsync(BackupTrigger.PreRestoreSafety, cancellationToken);
+            _isWriteBlocked = true;
+            var safetyResult = await _backupCoordinator.CreateSafetyBackupUnderLockAsync(cancellationToken);
             if (!safetyResult.Success || string.IsNullOrWhiteSpace(safetyResult.BackupId))
             {
                 var err = safetyResult.ErrorMessage ?? "Kunde inte skapa en verifierad säkerhetskopia av nuvarande data.";
@@ -198,13 +207,11 @@ public sealed class RestoreCoordinator
             if (StageTestHook != null) await StageTestHook("stage_files", cancellationToken);
 
             Directory.CreateDirectory(stagingDir);
-            await ExtractArchiveToStagingAsync(resolved.ArchivePath, stagingDir, cancellationToken);
-
-            var stagedDbPath = Path.Combine(stagingDir, "database", "phew.db");
-            var (stagedDbOk, stagedDbErr) = await BackupArchiveBuilder.CheckSqliteIntegrityAsync(stagedDbPath, cancellationToken);
-            if (!stagedDbOk)
+            var staged = await BackupArchiveBuilder.VerifyAndStageAsync(
+                resolved.ArchivePath, stagingDir, resolved.Verification.ArchiveSha256, cancellationToken);
+            if (!staged.IsVerified)
             {
-                var err = stagedDbErr ?? "Den förberedda databasen klarade inte integritetskontrollen.";
+                var err = staged.ErrorMessage ?? "Den förberedda databasen klarade inte integritetskontrollen.";
                 FailStage("stage_files", err);
                 FinishFailed(
                     $"Återställningen avbröts vid förberedelse av filer: {err}",
@@ -224,7 +231,6 @@ public sealed class RestoreCoordinator
             var familyLocked = false;
             var ratingLocked = false;
 
-            _isWriteBlocked = true;
             try
             {
                 // Acquire existing application write locks in deterministic order
@@ -242,7 +248,15 @@ public sealed class RestoreCoordinator
 
                 // Snapshot current live state into rollback directory before modifying anything
                 Directory.CreateDirectory(rollbackDir);
-                BackupLiveStateToRollbackDir(_options.DataPath, rollbackDir);
+                BackupArchiveBuilder.ApplyRestrictedDirectoryPermissions(rollbackDir);
+                await BackupLiveStateToRollbackDirAsync(_options.DataPath, rollbackDir, cancellationToken);
+                foreach (var file in Directory.EnumerateFiles(rollbackDir, "*", SearchOption.AllDirectories))
+                {
+                    if (Path.GetRelativePath(rollbackDir, file).Replace('\\', '/') is "database/phew.db-shm" or "database/phew.db-wal") continue;
+                    rollbackHashes.Add(file, await BackupArchiveBuilder.ComputeFileSha256Async(file, cancellationToken));
+                }
+                await File.WriteAllTextAsync(pending, rollbackDir, cancellationToken);
+                safeToResume = false;
                 liveSwapStarted = true;
 
                 // Swap live database, images, and keys from staging
@@ -276,6 +290,8 @@ public sealed class RestoreCoordinator
                 _vapidKeyProvider?.ResetCache();
                 CompleteStage("reinitialize", "PHEW! har återställts och är redo att användas.");
 
+                File.Delete(pending);
+                verifiedRestore = safeToResume = true;
                 FinishSucceeded();
             }
             catch (Exception ex)
@@ -288,10 +304,11 @@ public sealed class RestoreCoordinator
 
                 if (liveSwapStarted)
                 {
-                    rollbackOk = TryRollbackLiveState(_options.DataPath, rollbackDir);
+                    rollbackOk = await TryRollbackLiveStateAsync(_options.DataPath, rollbackDir, pending, rollbackHashes);
+                    safeToResume = rollbackOk.Value;
                     recoveryMsg = rollbackOk == true
-                        ? "Tidigare data har återställts automatiskt utan dataförlust."
-                        : "Automatisk återgång misslyckades delvis. En verifierad säkerhetskopia av tidigare data skapades före återställningen.";
+                        ? "Tidigare data har återställts automatiskt och verifierats."
+                        : "KRITISKT: Automatisk återgång kunde inte verifieras. Skrivningar är spärrade. Manuell kontroll krävs.";
                 }
                 else
                 {
@@ -310,7 +327,6 @@ public sealed class RestoreCoordinator
                 if (familyLocked) FamilyMemberService.ReleaseWriteLock();
                 if (shoppingLocked) ShoppingListService.ReleaseWriteLock();
                 if (todoLocked) TodoService.ReleaseWriteLock();
-                _isWriteBlocked = false;
             }
 
             // Notify connected clients outside locks so SSE clients reload fresh restored data
@@ -327,58 +343,22 @@ public sealed class RestoreCoordinator
         }
         finally
         {
-            _isWriteBlocked = false;
             TryDeleteDirectoryQuietly(stagingDir);
-            TryDeleteDirectoryQuietly(rollbackDir);
+            if (verifiedRestore) TryDeleteDirectoryQuietly(rollbackDir);
+            else if (Directory.Exists(rollbackDir))
+                _logger.LogWarning("Återställningsunderlag sparat i {RollbackDir}.", rollbackDir);
+            _isWriteBlocked = !safeToResume;
+            _backupCoordinator.EndRestore(safeToResume);
         }
     }
 
-    private static async Task ExtractArchiveToStagingAsync(
-        string archivePath,
-        string stagingDir,
-        CancellationToken cancellationToken)
+    private static async Task BackupLiveStateToRollbackDirAsync(string dataPath, string rollbackDir, CancellationToken ct)
     {
-        var canonicalRoot = Path.GetFullPath(stagingDir) + Path.DirectorySeparatorChar;
-        await using var fs = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
-
-        foreach (var entry in archive.Entries)
-        {
-            if (string.IsNullOrEmpty(entry.Name)) continue;
-
-            var normalized = entry.FullName.Replace('\\', '/');
-            if (normalized == "manifest.json") continue;
-
-            if (normalized.Contains("..") || Path.IsPathRooted(normalized) || normalized.StartsWith('/'))
-            {
-                throw new InvalidOperationException($"Otillåten sökväg i arkivet: '{entry.FullName}'.");
-            }
-
-            var targetPath = Path.GetFullPath(Path.Combine(stagingDir, normalized));
-            if (!targetPath.StartsWith(canonicalRoot, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException($"Sökvägen pekar utanför staging-mappen: '{entry.FullName}'.");
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-            await using var entryStream = entry.Open();
-            await using var outStream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await entryStream.CopyToAsync(outStream, cancellationToken);
-        }
-    }
-
-    private static void BackupLiveStateToRollbackDir(string dataPath, string rollbackDir)
-    {
-        // Copy live SQLite DB via online backup or direct copy (pools are cleared & writes blocked)
-        var liveDb = Path.Combine(dataPath, "phew.db");
-        if (File.Exists(liveDb))
-        {
-            var rbDbDir = Path.Combine(rollbackDir, "database");
-            Directory.CreateDirectory(rbDbDir);
-            CopyFileIfExists(liveDb, Path.Combine(rbDbDir, "phew.db"));
-            CopyFileIfExists(liveDb + "-wal", Path.Combine(rbDbDir, "phew.db-wal"));
-            CopyFileIfExists(liveDb + "-shm", Path.Combine(rbDbDir, "phew.db-shm"));
-        }
+        var rbDbDir = Directory.CreateDirectory(Path.Combine(rollbackDir, "database"));
+        var snapshot = Path.Combine(rbDbDir.FullName, "phew.db");
+        await BackupArchiveBuilder.CreateOnlineSqliteSnapshotAsync(Path.Combine(dataPath, "phew.db"), snapshot, ct);
+        var (ok, error) = await BackupArchiveBuilder.CheckSqliteIntegrityAsync(snapshot, ct);
+        if (!ok) throw new InvalidDataException(error);
 
         CopyDirectoryContents(Path.Combine(dataPath, "images"), Path.Combine(rollbackDir, "images"));
         CopyDirectoryContents(Path.Combine(dataPath, "keys"), Path.Combine(rollbackDir, "keys"));
@@ -390,8 +370,8 @@ public sealed class RestoreCoordinator
         var stagedDb = Path.Combine(stagingDir, "database", "phew.db");
 
         // Remove stale WAL/SHM sidecar files before replacing phew.db
-        TryDeleteFileQuietly(liveDb + "-wal");
-        TryDeleteFileQuietly(liveDb + "-shm");
+        File.Delete(liveDb + "-wal");
+        File.Delete(liveDb + "-shm");
 
         File.Copy(stagedDb, liveDb, overwrite: true);
         BackupArchiveBuilder.ApplyRestrictedFilePermissions(liveDb);
@@ -407,7 +387,7 @@ public sealed class RestoreCoordinator
         Directory.CreateDirectory(liveKeys);
     }
 
-    private static Task VerifyRestoredFilesMatchStagingAsync(string dataPath, string stagingDir)
+    private static async Task VerifyRestoredFilesMatchStagingAsync(string dataPath, string stagingDir)
     {
         foreach (var sub in new[] { "images", "keys" })
         {
@@ -419,17 +399,17 @@ public sealed class RestoreCoordinator
             {
                 var rel = Path.GetRelativePath(stagedSub, stagedFile);
                 var liveFile = Path.Combine(liveSub, rel);
-                if (!File.Exists(liveFile))
+                if (!File.Exists(liveFile) || await BackupArchiveBuilder.ComputeFileSha256Async(liveFile) !=
+                    await BackupArchiveBuilder.ComputeFileSha256Async(stagedFile))
                 {
-                    throw new InvalidOperationException($"Återställd fil saknas: '{sub}/{rel}'.");
+                    throw new InvalidOperationException($"Återställd fil saknas eller avviker: '{sub}/{rel}'.");
                 }
             }
         }
-
-        return Task.CompletedTask;
     }
 
-    private bool TryRollbackLiveState(string dataPath, string rollbackDir)
+    private async Task<bool> TryRollbackLiveStateAsync(string dataPath, string rollbackDir, string pending,
+        Dictionary<string, string> rollbackHashes)
     {
         try
         {
@@ -437,14 +417,16 @@ public sealed class RestoreCoordinator
 
             var liveDb = Path.Combine(dataPath, "phew.db");
             var rbDb = Path.Combine(rollbackDir, "database", "phew.db");
-            if (File.Exists(rbDb))
-            {
-                TryDeleteFileQuietly(liveDb + "-wal");
-                TryDeleteFileQuietly(liveDb + "-shm");
-                File.Copy(rbDb, liveDb, overwrite: true);
-                CopyFileIfExists(rbDb + "-wal", liveDb + "-wal");
-                CopyFileIfExists(rbDb + "-shm", liveDb + "-shm");
-            }
+            foreach (var (file, hash) in rollbackHashes)
+                if (await BackupArchiveBuilder.ComputeFileSha256Async(file) != hash)
+                    throw new InvalidDataException("Återställningsunderlaget har ändrats.");
+            var (valid, error) = await BackupArchiveBuilder.CheckSqliteIntegrityAsync(rbDb);
+            if (!valid) throw new InvalidDataException(error);
+            File.Delete(liveDb + "-wal");
+            File.Delete(liveDb + "-shm");
+            File.Copy(rbDb, liveDb, overwrite: true);
+            if (await BackupArchiveBuilder.ComputeFileSha256Async(rbDb) != await BackupArchiveBuilder.ComputeFileSha256Async(liveDb))
+                throw new InvalidDataException("Felaktig databaskopia vid återgång.");
 
             var liveImages = Path.Combine(dataPath, "images");
             ReplaceDirectoryContents(Path.Combine(rollbackDir, "images"), liveImages);
@@ -454,7 +436,11 @@ public sealed class RestoreCoordinator
             ReplaceDirectoryContents(Path.Combine(rollbackDir, "keys"), liveKeys);
             Directory.CreateDirectory(liveKeys);
 
+            await VerifyRestoredFilesMatchStagingAsync(dataPath, rollbackDir);
+            var (ok, liveError) = await BackupArchiveBuilder.CheckSqliteIntegrityAsync(liveDb);
+            if (!ok) throw new InvalidDataException(liveError);
             _vapidKeyProvider?.ResetCache();
+            File.Delete(pending);
             return true;
         }
         catch (Exception ex)
@@ -615,14 +601,6 @@ public sealed class RestoreCoordinator
         }).ToList()
     };
 
-    private static void CopyFileIfExists(string source, string dest)
-    {
-        if (File.Exists(source))
-        {
-            File.Copy(source, dest, overwrite: true);
-        }
-    }
-
     private static void CopyDirectoryContents(string sourceDir, string destDir)
     {
         if (!Directory.Exists(sourceDir)) return;
@@ -652,11 +630,6 @@ public sealed class RestoreCoordinator
         }
 
         CopyDirectoryContents(sourceDir, targetDir);
-    }
-
-    private static void TryDeleteFileQuietly(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private static void TryDeleteDirectoryQuietly(string path)

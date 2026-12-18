@@ -127,6 +127,257 @@ public sealed class DisasterRecoveryBackupTests : IDisposable
         EnableScheduledBackups = true
     };
 
+    private async Task<(BackupCoordinator Backup, RestoreCoordinator Restore, FakeTimeProvider Clock,
+        DisasterRecoveryBackupOptions Options)> SetupSafetyTestAsync(bool external = false)
+    {
+        var factory = await InitializeLiveDataAsync();
+        var options = CreateOptions(external ? _externalBackupDir : null);
+        options.DailyRetentionCount = 1;
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 2, 0, 0, TimeSpan.Zero));
+        var backup = new BackupCoordinator(Options.Create(options), new(NullLogger<BackupArchiveBuilder>.Instance),
+            new StubExternalMountVerifier(), clock, NullLogger<BackupCoordinator>.Instance);
+        return (backup, new RestoreCoordinator(Options.Create(options), backup, factory, clock,
+            NullLogger<RestoreCoordinator>.Instance), clock, options);
+    }
+
+    private string ArchivePath(string id) => Path.Combine(_localBackupDir, BackupArchiveBuilder.GetArchiveFileName(id));
+
+    [Fact]
+    public async Task Restore_ProtectsSelectionAndSafetyBackup_AndRejectsConcurrentBackup()
+    {
+        var (backup, restore, clock, _) = await SetupSafetyTestAsync();
+        var selected = (await backup.CreateBackupAsync()).BackupId!;
+        clock.Advance(TimeSpan.FromHours(1));
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        restore.StageTestHook = async (stage, _) =>
+        {
+            if (stage == "stage_files")
+            {
+                paused.SetResult();
+                await resume.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            if (stage == "reinitialize")
+            {
+                Directory.GetDirectories(_dataDir, "phew_restore_rollback_*").Should().ContainSingle();
+                File.Exists(Path.Combine(_dataDir, RestoreCoordinator.PendingRestoreFile)).Should().BeTrue();
+            }
+        };
+        restore.StartRestore(selected).Started.Should().BeTrue();
+        try
+        {
+            await paused.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            File.Exists(ArchivePath(selected)).Should().BeTrue();
+            (await backup.CreateBackupAsync()).Success.Should().BeFalse();
+            (await backup.CreateBackupAsync(BackupTrigger.Scheduled)).Success.Should().BeFalse();
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await restore.WaitForCurrentRestoreAsync();
+        }
+
+        restore.GetStatus()!.State.Should().Be(RestoreOperationState.Succeeded);
+        Directory.GetDirectories(_dataDir, "phew_restore_rollback_*").Should().BeEmpty();
+        File.Exists(Path.Combine(_dataDir, RestoreCoordinator.PendingRestoreFile)).Should().BeFalse();
+        File.Exists(ArchivePath(selected)).Should().BeTrue();
+        clock.Advance(TimeSpan.FromHours(1));
+        var next = await backup.CreateBackupAsync();
+        next.Local.PrunedCount.Should().Be(1);
+        File.Exists(ArchivePath(selected)).Should().BeFalse();
+        File.Exists(ArchivePath(next.BackupId!)).Should().BeTrue();
+        File.Exists(ArchivePath(restore.GetStatus()!.SafetyBackupId!)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_FailedRollback_PreservesMaterialAndBlocksWrites(bool corruptSnapshot)
+    {
+        var (backup, restore, _, _) = await SetupSafetyTestAsync();
+        var id = (await backup.CreateBackupAsync()).BackupId!;
+        restore.StageTestHook = (stage, _) =>
+        {
+            if (stage == "verify_restored")
+            {
+                if (corruptSnapshot)
+                {
+                    var dir = Directory.GetDirectories(_dataDir, "phew_restore_rollback_*").Single();
+                    File.WriteAllText(Path.Combine(dir, "database", "phew.db"), "damaged");
+                }
+                else
+                {
+                    // A directory at the live file path prevents rollback replacement on all platforms.
+                    SqliteConnection.ClearAllPools();
+                    File.Move(_dbPath, _dbPath + ".blocked");
+                    Directory.CreateDirectory(_dbPath);
+                }
+                throw new IOException("Simulated failure");
+            }
+            return Task.CompletedTask;
+        };
+        restore.StartRestore(id).Started.Should().BeTrue();
+        await restore.WaitForCurrentRestoreAsync();
+        restore.GetStatus()!.RollbackSucceeded.Should().BeFalse();
+        restore.GetStatus()!.RecoveryStatusMessage.Should().Contain("KRITISKT");
+        restore.IsWriteBlocked.Should().BeTrue();
+        restore.StartRestore(id).Started.Should().BeFalse();
+        (await backup.CreateBackupAsync()).Success.Should().BeFalse();
+        var recovery = await File.ReadAllTextAsync(Path.Combine(_dataDir, RestoreCoordinator.PendingRestoreFile));
+        File.Exists(Path.Combine(recovery, "database", "phew.db")).Should().BeTrue();
+        File.Exists(Path.Combine(recovery, "keys", "key-001.xml")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Restore_CannotStartDuringRetention()
+    {
+        var (backup, restore, clock, _) = await SetupSafetyTestAsync();
+        var id = (await backup.CreateBackupAsync()).BackupId!;
+        clock.Advance(TimeSpan.FromHours(1));
+        bool? started = null;
+        backup.BeforeRetentionRescanTestHook = () => started = restore.StartRestore(id).Started;
+        var next = await backup.CreateBackupAsync();
+        started.Should().BeFalse();
+        next.Local.PrunedCount.Should().Be(1);
+        File.Exists(ArchivePath(next.BackupId!)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("zero")]
+    [InlineData("negative")]
+    [InlineData("missing")]
+    [InlineData("corrupt")]
+    [InlineData("ambiguous")]
+    [InlineData("incomplete")]
+    [InlineData("changed")]
+    public async Task Retention_UnsafeInventoryOrLimits_KeepExistingArchive(string scenario)
+    {
+        var (backup, _, clock, options) = await SetupSafetyTestAsync(external: true);
+        var old = await backup.CreateBackupAsync();
+        var path = ArchivePath(old.BackupId!);
+        var meta = BackupArchiveBuilder.GetSidecarPath(path);
+        switch (scenario)
+        {
+            case "zero": options.WeeklyRetentionCount = 0; break;
+            case "negative": options.MonthlyRetentionCount = -1; break;
+            case "missing": File.Delete(meta); break;
+            case "corrupt": await File.WriteAllTextAsync(meta, "{"); break;
+            case "ambiguous": await File.WriteAllTextAsync(meta, (await File.ReadAllTextAsync(meta)).Replace(old.BackupId!, "other")); break;
+            case "incomplete": backup.BeforeRetentionRescanTestHook = () =>
+            {
+                backup.BeforeRetentionRescanTestHook = null;
+                throw new IOException("Interrupted enumeration");
+            }; break;
+            case "changed": backup.BeforeRetentionRescanTestHook = () => File.Copy(path, ArchivePath("unexpected"), true); break;
+        }
+        clock.Advance(TimeSpan.FromHours(1));
+        var newer = await backup.CreateBackupAsync();
+        newer.Local.Succeeded.Should().BeTrue();
+        newer.Local.PrunedCount.Should().Be(0);
+        File.Exists(path).Should().BeTrue();
+        File.Exists(ArchivePath(newer.BackupId!)).Should().BeTrue();
+        newer.External.PrunedCount.Should().Be(scenario is "zero" or "negative" ? 0 : 1);
+    }
+
+    [Theory]
+    [InlineData(0, 4, 6)]
+    [InlineData(7, -1, 6)]
+    [InlineData(7, 4, 0)]
+    public void Retention_InvalidLimitsNeverPrune(int daily, int weekly, int monthly)
+    {
+        var points = Enumerable.Range(1, 20).Select(i => new BackupRetentionPolicy.RetentionCandidate(
+            i.ToString(), DateTimeOffset.UnixEpoch.AddDays(i), [BackupGeneration.Daily]));
+        BackupRetentionPolicy.EvaluateRetention(points, daily, weekly, monthly).PruneIds.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("database/phew.db")]
+    [InlineData("manifest.json")]
+    [InlineData("images/recipes/meatballs.webp")]
+    [InlineData("images/recipes/MEATBALLS.webp")]
+    [InlineData("images/../outside")]
+    [InlineData("images\\recipes\\meatballs.webp")]
+    [InlineData("images//recipes/meatballs.webp")]
+    [InlineData("images/./recipes/meatballs.webp")]
+    [InlineData("/rooted")]
+    [InlineData("C:/escape")]
+    [InlineData("images/recipes")]
+    public async Task Archive_RejectsDuplicatesTraversalAndAliasesBeforeStaging(string name)
+    {
+        var (backup, _, _, _) = await SetupSafetyTestAsync();
+        var path = ArchivePath((await backup.CreateBackupAsync()).BackupId!);
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+            zip.CreateEntry(name);
+        var builder = new BackupArchiveBuilder(NullLogger<BackupArchiveBuilder>.Instance);
+        var stage = Path.Combine(_rootDir, "stage");
+        (await builder.VerifyArchiveAsync(path)).IsVerified.Should().BeFalse();
+        (await BackupArchiveBuilder.VerifyAndStageAsync(path, stage, null, default)).IsVerified.Should().BeFalse();
+        Directory.Exists(stage).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Archive_StagesOnlyVerifiedBytes_AndRejectsChangedArchive()
+    {
+        var (backup, _, _, _) = await SetupSafetyTestAsync();
+        var path = ArchivePath((await backup.CreateBackupAsync()).BackupId!);
+        var builder = new BackupArchiveBuilder(NullLogger<BackupArchiveBuilder>.Instance);
+        var verified = await builder.VerifyArchiveAsync(path);
+        verified.IsVerified.Should().BeTrue();
+        var stage = Path.Combine(_rootDir, "stage");
+        (await BackupArchiveBuilder.VerifyAndStageAsync(path, stage, verified.ArchiveSha256, default)).IsVerified.Should().BeTrue();
+        foreach (var file in verified.Manifest!.Files)
+            (await BackupArchiveBuilder.ComputeFileSha256Async(Path.Combine(stage, file.RelativePath))).Should().Be(file.Sha256);
+
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var image = zip.GetEntry("images/recipes/meatballs.webp")!;
+            using var stream = image.Open();
+            stream.WriteByte(0);
+        }
+        var changed = Path.Combine(_rootDir, "changed");
+        var replaced = await BackupArchiveBuilder.VerifyAndStageAsync(path, changed, verified.ArchiveSha256, default);
+        replaced.IsVerified.Should().BeFalse();
+        Directory.Exists(changed).Should().BeFalse();
+        var mismatch = await BackupArchiveBuilder.VerifyAndStageAsync(path, changed, null, default);
+        mismatch.IsVerified.Should().BeFalse();
+        mismatch.ErrorMessage.Should().Contain("Kontrollsumman");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Archive_EnforcesEntryAndSizeLimits(bool count)
+    {
+        var path = Path.Combine(_rootDir, "limit.zip");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            if (count)
+            {
+                for (var i = 0; i <= BackupArchiveBuilder.MaxEntryCount; i++)
+                    zip.CreateEntry($"images/{i}");
+            }
+            else
+            {
+                zip.CreateEntry("images/large");
+                using var second = zip.CreateEntry("keys/file").Open();
+                second.Write(new byte[8]);
+            }
+        }
+        if (!count)
+        {
+            // Simulate a >4 GiB declared total without allocating the payload.
+            var bytes = await File.ReadAllBytesAsync(path);
+            var offset = bytes.AsSpan().IndexOf("PK\u0001\u0002"u8);
+            offset.Should().BePositive();
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 24), uint.MaxValue - 1);
+            await File.WriteAllBytesAsync(path, bytes);
+        }
+        var builder = new BackupArchiveBuilder(NullLogger<BackupArchiveBuilder>.Instance);
+        var result = await builder.VerifyArchiveAsync(path);
+        result.IsVerified.Should().BeFalse();
+        result.ErrorMessage.Should().Contain(count ? "för många" : "storlek");
+    }
+
     [Fact]
     public void Classification_ClassifiesDailyWeeklyMonthlyAndOverlapsInStockholmTimeZone()
     {
@@ -636,6 +887,10 @@ public sealed class DisasterRecoveryBackupTests : IDisposable
         var status = restoreCoordinator.GetStatus()!;
         status.State.Should().Be(RestoreOperationState.Failed);
         status.RollbackSucceeded.Should().BeTrue();
+        restoreCoordinator.IsWriteBlocked.Should().BeFalse();
+        var rollback = Directory.GetDirectories(_dataDir, "phew_restore_rollback_*").Single();
+        File.Exists(Path.Combine(rollback, "database", "phew.db")).Should().BeTrue();
+        File.Exists(Path.Combine(_dataDir, RestoreCoordinator.PendingRestoreFile)).Should().BeFalse();
         status.RecoveryStatusMessage.Should().Contain("återställts automatiskt");
 
         // Live state must be completely rolled back to Current state (no mixed state!)
