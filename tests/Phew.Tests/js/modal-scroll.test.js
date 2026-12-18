@@ -30,8 +30,9 @@ const cookingHelperSource = fs.readFileSync(
     'utf8'
 );
 
-function createTestEnvironment({ elements = {}, reducedMotion = false } = {}) {
+function createTestEnvironment({ elements = {}, reducedMotion = false, visualViewport, activeElement } = {}) {
     const windowObj = {
+        visualViewport,
         matchMedia: (query) => ({
             matches: query.includes('prefers-reduced-motion') ? reducedMotion : false,
             addEventListener: () => {},
@@ -39,11 +40,14 @@ function createTestEnvironment({ elements = {}, reducedMotion = false } = {}) {
         })
     };
     const documentObj = {
+        activeElement,
+        querySelector: (selector) => elements[selector] || null,
         getElementById: (id) => elements[id] || null,
         addEventListener: () => {},
         removeEventListener: () => {}
     };
     const context = {
+        AbortController,
         window: windowObj,
         document: documentObj,
         navigator: {},
@@ -53,6 +57,38 @@ function createTestEnvironment({ elements = {}, reducedMotion = false } = {}) {
     vm.runInNewContext(cookingHelperSource, context);
     return context.window.phew;
 }
+
+test('Calendar follows a panned keyboard viewport, reveals the focused field and stops tracking on close', () => {
+    const listeners = {};
+    const viewport = {
+        height: 800, offsetTop: 0, scale: 1,
+        addEventListener(name, callback, { signal }) {
+            listeners[name] = callback;
+            signal.addEventListener('abort', () => delete listeners[name]);
+        }
+    };
+    const field = { getBoundingClientRect: () => ({ top: 356, bottom: 400 }) };
+    const body = {
+        scrollTop: 0,
+        contains: element => element === field,
+        getBoundingClientRect: () => ({ top: 60, bottom: viewport.height - 60 })
+    };
+    const backdrop = { style: {}, querySelector: () => body };
+    const phew = createTestEnvironment({
+        visualViewport: viewport, activeElement: field, elements: { '.calendar-form-backdrop': backdrop }
+    });
+    phew.trackCalendarViewport(true);
+    assert.equal(body.scrollTop, 0);
+    viewport.height = 380;
+    listeners.resize();
+    assert.equal(backdrop.style.height, '380px');
+    assert.equal(body.scrollTop, 80);
+    viewport.offsetTop = 42;
+    listeners.scroll();
+    assert.equal(backdrop.style.top, '42px');
+    phew.trackCalendarViewport(false);
+    assert.deepEqual(Object.keys(listeners), []);
+});
 
 test('Scrolls modal container up to reveal field and error above viewport', () => {
     const scrollCalls = [];
@@ -72,7 +108,7 @@ test('Scrolls modal container up to reveal field and error above viewport', () =
 
     const phew = createTestEnvironment({
         elements: {
-            'calendar-form-dialog': container,
+            'calendar-form-body': container,
             'calendar-event-end-time': fieldEl,
             'calendar-event-end-time-error': errorEl
         },
@@ -80,7 +116,7 @@ test('Scrolls modal container up to reveal field and error above viewport', () =
     });
 
     const ok = phew.scrollModalFieldIntoView(
-        'calendar-form-dialog',
+        'calendar-form-body',
         'calendar-event-end-time',
         'calendar-event-end-time-error'
     );
@@ -109,14 +145,14 @@ test('Scrolls modal container down to reveal both field and its error message be
 
     const phew = createTestEnvironment({
         elements: {
-            'calendar-form-dialog': container,
+            'calendar-form-body': container,
             'calendar-event-end-time': fieldEl,
             'calendar-event-end-time-error': errorEl
         }
     });
 
     const ok = phew.scrollModalFieldIntoView(
-        'calendar-form-dialog',
+        'calendar-form-body',
         'calendar-event-end-time',
         'calendar-event-end-time-error'
     );
@@ -142,14 +178,14 @@ test('Respects prefers-reduced-motion by using auto scroll behavior', () => {
 
     const phew = createTestEnvironment({
         elements: {
-            'calendar-form-dialog': container,
+            'calendar-form-body': container,
             'calendar-event-title': fieldEl
         },
         reducedMotion: true
     });
 
     const ok = phew.scrollModalFieldIntoView(
-        'calendar-form-dialog',
+        'calendar-form-body',
         'calendar-event-title',
         'calendar-event-title-error'
     );
@@ -177,14 +213,14 @@ test('Does not scroll when field and error are already inside modal viewport', (
 
     const phew = createTestEnvironment({
         elements: {
-            'calendar-form-dialog': container,
+            'calendar-form-body': container,
             'calendar-event-end-time': fieldEl,
             'calendar-event-end-time-error': errorEl
         }
     });
 
     const ok = phew.scrollModalFieldIntoView(
-        'calendar-form-dialog',
+        'calendar-form-body',
         'calendar-event-end-time',
         'calendar-event-end-time-error'
     );

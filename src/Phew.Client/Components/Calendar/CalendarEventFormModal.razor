@@ -3,6 +3,8 @@
 @inject CalendarAndMenuClient ApiClient
 @inject ConnectivityService Connectivity
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
 
 @if (IsVisible)
 {
@@ -25,20 +27,21 @@
                 </button>
             </div>
 
-            @if (EditScope == CalendarEditScope.SingleOccurrence)
-            {
-                <div class="calendar-form-info-banner" role="note">
-                    Du redigerar endast detta tillfälle. Upprepningsregeln för resten av serien ändras inte.
-                </div>
-            }
-            else if (EditScope == CalendarEditScope.EntireSeries && IsRecurring)
-            {
-                <div class="calendar-form-info-banner" role="note">
-                    Ändringar av händelsen och upprepningsregeln gäller hela serien.
-                </div>
-            }
+            <form id="calendar-form-body" class="calendar-form-body" novalidate
+                  @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault="true">
+                @if (EditScope == CalendarEditScope.SingleOccurrence)
+                {
+                    <div class="calendar-form-info-banner" role="note">
+                        Du redigerar endast detta tillfälle. Upprepningsregeln för resten av serien ändras inte.
+                    </div>
+                }
+                else if (EditScope == CalendarEditScope.EntireSeries && IsRecurring)
+                {
+                    <div class="calendar-form-info-banner" role="note">
+                        Ändringar av händelsen och upprepningsregeln gäller hela serien.
+                    </div>
+                }
 
-            <form class="calendar-form-body" novalidate @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault="true">
                 <div class="calendar-form-field">
                     <label for="calendar-event-title" class="calendar-form-label">Rubrik *</label>
                     <input id="calendar-event-title"
@@ -59,28 +62,11 @@
                     }
                 </div>
 
-                <div class="calendar-form-row">
-                    <div class="calendar-form-field">
+                <div class="calendar-form-field">
+                    <div class="calendar-date-header">
                         <label for="calendar-event-date" class="calendar-form-label">
                             @(EditScope == CalendarEditScope.EntireSeries && IsRecurring ? "Startdatum för serie *" : "Datum *")
                         </label>
-                        <input id="calendar-event-date"
-                               type="date"
-                               class="form-input-custom @(HasError(CalendarFormField.Date) ? "form-input-invalid" : "")"
-                               aria-invalid="@(HasError(CalendarFormField.Date) ? "true" : null)"
-                               aria-describedby="@GetDescribedBy(CalendarFormField.Date)"
-                               value="@dateString"
-                               @onchange="HandleDateChanged" />
-                        @if (GetError(CalendarFormField.Date) is { } dateError)
-                        {
-                            <div id="@GetErrorId(CalendarFormField.Date)" class="field-validation-error calendar-field-error" aria-live="polite">
-                                <span class="calendar-field-error-icon" aria-hidden="true">!</span>
-                                <span>@dateError</span>
-                            </div>
-                        }
-                    </div>
-
-                    <div class="calendar-form-field calendar-form-checkbox-field">
                         <label class="calendar-checkbox-label">
                             <input id="calendar-event-allday"
                                    type="checkbox"
@@ -89,11 +75,25 @@
                             <span>Heldag</span>
                         </label>
                     </div>
+                    <input id="calendar-event-date"
+                           type="date"
+                           class="form-input-custom @(HasError(CalendarFormField.Date) ? "form-input-invalid" : "")"
+                           aria-invalid="@(HasError(CalendarFormField.Date) ? "true" : null)"
+                           aria-describedby="@GetDescribedBy(CalendarFormField.Date)"
+                           value="@dateString"
+                           @onchange="HandleDateChanged" />
+                    @if (GetError(CalendarFormField.Date) is { } dateError)
+                    {
+                        <div id="@GetErrorId(CalendarFormField.Date)" class="field-validation-error calendar-field-error" aria-live="polite">
+                            <span class="calendar-field-error-icon" aria-hidden="true">!</span>
+                            <span>@dateError</span>
+                        </div>
+                    }
                 </div>
 
                 @if (!isAllDay)
                 {
-                    <div class="calendar-form-row">
+                    <div class="calendar-form-row calendar-time-row">
                         <div class="calendar-form-field">
                             <label for="calendar-event-start-time" class="calendar-form-label">Starttid *</label>
                             <input id="calendar-event-start-time"
@@ -155,10 +155,10 @@
                 <div class="calendar-form-field">
                     <div class="calendar-participants-header">
                         <label class="calendar-form-label">Deltagare</label>
-                        @if (AvailableFamilyMembers.Count > 0)
+                        @if (AvailableFamilyMembers.Count > 0 && !HasLegacyParticipants)
                         {
                             <span class="calendar-participants-count">
-                                @(selectedMemberIds.Count == 0 ? "Inga valda" : $"{selectedMemberIds.Count} valda")
+                                @(selectedMemberIds.Count switch { 0 => "Gemensam", 1 => "1 vald", var count => $"{count} valda" })
                             </span>
                         }
                     </div>
@@ -189,7 +189,7 @@
                         </div>
                     }
 
-                    @if (legacyParticipantNames.Count > 0 && selectedMemberIds.Count == 0 && !clearLegacyParticipants)
+                    @if (HasLegacyParticipants)
                     {
                         <div class="calendar-participants-legacy-note" role="note">
                             <span>Tidigare sparade deltagare (okopplade): <strong>@string.Join(", ", legacyParticipantNames)</strong>. Välj familjemedlem ovan för att koppla, eller</span>
@@ -317,7 +317,7 @@
                 <div class="calendar-form-field">
                     <label for="calendar-event-notes" class="calendar-form-label">Anteckningar (valfritt)</label>
                     <textarea id="calendar-event-notes"
-                              rows="3"
+                              rows="2"
                               class="form-input-custom @(HasError(CalendarFormField.Notes) ? "form-input-invalid" : "")"
                               maxlength="@CalendarEvent.MaxNotesLength"
                               placeholder="T.ex. ta med vattenflaska..."
@@ -341,21 +341,21 @@
                         <span>@operationalError</span>
                     </div>
                 }
-
-                <div class="calendar-form-actions">
-                    <button type="button"
-                            class="btn-secondary-custom btn-md"
-                            disabled="@isSaving"
-                            @onclick="HandleCancel">
-                        Avbryt
-                    </button>
-                    <button type="submit"
-                            class="btn-primary-custom btn-md calendar-form-save-btn"
-                            disabled="@isSaving">
-                        @(isSaving ? "Sparar..." : "Spara")
-                    </button>
-                </div>
             </form>
+
+            <div class="calendar-form-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-md"
+                        disabled="@isSaving"
+                        @onclick="HandleCancel">
+                    Avbryt
+                </button>
+                <button type="submit" form="calendar-form-body"
+                        class="btn-primary-custom btn-md calendar-form-save-btn"
+                        disabled="@isSaving">
+                    @(isSaving ? "Sparar..." : "Spara")
+                </button>
+            </div>
         </div>
     </div>
 }
@@ -392,9 +392,12 @@
     private string? operationalError;
     private bool isSaving;
     private bool _wasVisible;
+    private DotNetObjectReference<CalendarEventFormModal>? _dialogRef;
+    private IDisposable? _navigationHandler;
     private CalendarFormField? _pendingScrollField;
     private bool _pendingScrollToOperationalError;
 
+    private bool HasLegacyParticipants => selectedMemberIds.Count == 0 && legacyParticipantNames.Count > 0 && !clearLegacyParticipants;
     private bool IsRecurring => isRecurring;
     private bool IsEditingPendingLocal => !string.IsNullOrWhiteSpace(PendingOpIdToEdit) && PendingInputToEdit != null;
 
@@ -417,13 +420,47 @@
         _wasVisible = IsVisible;
     }
 
+    [JSInvokable]
+    public Task DismissCalendarFormAsync() =>
+        IsVisible && _dialogRef != null ? HandleCancel() : Task.CompletedTask;
+
+    private async ValueTask HandleNavigationAsync(LocationChangingContext context)
+    {
+        if (IsVisible && !context.IsNavigationIntercepted &&
+            await JS.InvokeAsync<bool>("phew.isCalendarFormBack", context.TargetLocation))
+        {
+            context.PreventNavigation();
+            await DismissCalendarFormAsync();
+        }
+    }
+
+    public ValueTask DisposeAsync() => ReleaseDialogAsync();
+
+    private async ValueTask ReleaseDialogAsync()
+    {
+        if (_dialogRef == null) return;
+        _navigationHandler?.Dispose();
+        _navigationHandler = null;
+        _dialogRef.Dispose();
+        _dialogRef = null;
+        await JS.InvokeVoidAsync("phew.setCalendarFormState", (object?)null);
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!IsVisible)
         {
+            await ReleaseDialogAsync();
             _pendingScrollField = null;
             _pendingScrollToOperationalError = false;
             return;
+        }
+
+        if (_dialogRef == null)
+        {
+            _dialogRef = DotNetObjectReference.Create(this);
+            _navigationHandler = Navigation.RegisterLocationChangingHandler(HandleNavigationAsync);
+            await JS.InvokeVoidAsync("phew.setCalendarFormState", _dialogRef);
         }
 
         if (_pendingScrollField is { } fieldToScroll)
@@ -885,7 +922,7 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("phew.scrollModalFieldIntoView", "calendar-form-dialog", fieldId, errorId);
+            await JS.InvokeVoidAsync("phew.scrollModalFieldIntoView", "calendar-form-body", fieldId, errorId);
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException or TaskCanceledException)
         {

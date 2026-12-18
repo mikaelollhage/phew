@@ -8529,10 +8529,25 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 /* Calendar Modals */
+html:has(.calendar-form-backdrop),
+body:has(.calendar-form-backdrop) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.calendar-form-backdrop {
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+           max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+}
+
 .calendar-form-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   max-width: 560px;
-  max-height: 90dvh;
-  overflow-y: auto;
+  max-height: 100%;
+  padding: 0 16px;
+  overflow: hidden;
 }
 
 .calendar-form-header {
@@ -8540,7 +8555,8 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--rb-border);
 }
 
 .calendar-dialog-title {
@@ -8556,6 +8572,9 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .calendar-form-close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -8px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--rb-text-secondary);
@@ -8623,13 +8642,31 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   border: 1px solid var(--rb-accent-border);
   color: var(--rb-text-primary);
   font-size: 13px;
-  margin-bottom: 14px;
 }
 
 .calendar-form-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 4px;
+  margin: 0 -4px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.calendar-form-body > * {
+  flex: none;
+}
+
+.calendar-form-dialog .form-input-custom,
+.calendar-form-actions button,
+.calendar-weekday-btn {
+  min-height: 44px;
+}
+
+.calendar-form-dialog .form-input-custom {
+  max-width: 100%;
 }
 
 .calendar-form-row {
@@ -8642,7 +8679,8 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 .calendar-form-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  min-width: 0;
+  gap: 4px;
 }
 
 .calendar-form-label {
@@ -8651,13 +8689,19 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   color: var(--rb-text-secondary);
 }
 
-.calendar-form-checkbox-field {
-  padding-top: 30px;
+.calendar-date-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
 }
 
 .calendar-checkbox-label {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
+  accent-color: var(--rb-checkbox-accent);
   gap: 8px;
   font-size: 14px;
   color: var(--rb-text-primary);
@@ -8694,12 +8738,20 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   gap: 8px;
 }
 
+.calendar-member-quickselect {
+  gap: 4px;
+}
+
 .calendar-member-toggle-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 12px;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
   border-radius: 999px;
   border: 1px solid var(--rb-border);
   background-color: var(--rb-bg-surface);
@@ -8747,16 +8799,14 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .calendar-form-recurrence-box {
-  padding: 12px;
-  border-radius: var(--rb-radius-md);
-  background-color: var(--rb-bg-surface);
-  border: 1px solid var(--rb-border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .calendar-recurrence-details {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -8769,6 +8819,7 @@ fluent-dialog.recipe-picker-dialog::part(control) {
 }
 
 .calendar-weekday-btn {
+  min-width: 44px;
   padding: 6px 10px;
   border-radius: var(--rb-radius-sm);
   border: 1px solid var(--rb-border);
@@ -8792,6 +8843,12 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 6px;
+}
+
+.calendar-form-actions {
+  border-top: 1px solid var(--rb-border);
+  margin-top: 0;
+  padding: 12px 0;
 }
 
 /* Home Calendar Summary Section (HOME-UX-3 / CAL-UX-1.5.2 visual language) */
@@ -8968,13 +9025,27 @@ fluent-dialog.recipe-picker-dialog::part(control) {
     padding: 8px 8px 8px 10px;
   }
 
-  .calendar-form-row {
-    grid-template-columns: 1fr;
-    gap: 14px;
+  .calendar-form-dialog {
+    padding: 0 12px;
   }
 
-  .calendar-form-checkbox-field {
-    padding-top: 0;
+  .calendar-form-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 0;
+  }
+
+  .calendar-form-actions button {
+    justify-content: center;
+  }
+
+  .calendar-form-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .calendar-time-row {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
   }
 
   .calendar-scope-actions {

@@ -3528,6 +3528,116 @@ public class WasmProductionComponentTests : TestContext
         expandedDetails.QuerySelectorAll(".calendar-participant-separator").Should().HaveCount(3);
     }
 
+    [Theory]
+    [InlineData("back")]
+    [InlineData("native")]
+    [InlineData("close")]
+    [InlineData("cancel")]
+    [InlineData("save")]
+    public async Task CalendarPage_FormDismissalPreservesWeekAndReleasesBack(string action)
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/calendar?datum=2026-12-06");
+        var original = nav.Uri;
+        var target = nav.ToAbsoluteUri("/todo").AbsoluteUri;
+        JSInterop.Setup<bool>("phew.isCalendarFormBack", target).SetResult(true);
+        _httpHandler.MapPost("/api/v1/calendar/events", _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var cut = RenderComponent<CalendarPage>();
+        cut.WaitForElement("[data-date='2026-12-06'] .calendar-day-add-btn").Click();
+        cut.Find("#calendar-event-title").Change("Träning");
+        switch (action)
+        {
+            case "back": await cut.InvokeAsync(() => nav.NavigateTo(target)); break;
+            case "native": await cut.InvokeAsync(cut.FindComponent<CalendarEventFormModal>().Instance.DismissCalendarFormAsync); break;
+            case "close": cut.Find(".calendar-form-close-btn").Click(); break;
+            case "cancel": cut.Find(".calendar-form-actions button[type=button]").Click(); break;
+            case "save": cut.Find("#calendar-form-body").Submit(); break;
+        }
+
+        cut.WaitForAssertion(() => cut.FindAll("#calendar-form-dialog").Should().BeEmpty());
+        cut.Find("[data-date='2026-12-06']");
+        nav.Uri.Should().Be(original);
+        JSInterop.Invocations["phew.setCalendarFormState"].Last().Arguments.Single().Should().BeNull();
+        await cut.InvokeAsync(() => nav.NavigateTo(target));
+        nav.Uri.Should().Be(target);
+    }
+
+    [Theory]
+    [InlineData(CalendarEditScope.EntireSeries, false)]
+    [InlineData(CalendarEditScope.EntireSeries, true)]
+    [InlineData(CalendarEditScope.SingleOccurrence, true)]
+    public async Task CalendarEventFormModal_BackUsesCancelForEveryEditMode(CalendarEditScope scope, bool recurring)
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var target = nav.ToAbsoluteUri("/todo").AbsoluteUri;
+        JSInterop.Setup<bool>("phew.isCalendarFormBack", target).SetResult(true);
+        var cancelled = 0;
+        var date = new DateOnly(2026, 12, 6);
+        var cut = RenderComponent<CalendarEventFormModal>(p => p
+            .Add(c => c.IsVisible, true)
+            .Add(c => c.EditScope, scope)
+            .Add(c => c.SeriesEventToEdit, new CalendarEventDetailDto { Date = date, IsRecurring = recurring })
+            .Add(c => c.OccurrenceToEdit, new CalendarOccurrenceDto { Date = date, IsRecurring = recurring })
+            .Add(c => c.OnCancel, () => cancelled++));
+        var original = nav.Uri;
+        await cut.InvokeAsync(() => nav.NavigateTo(target));
+        cancelled.Should().Be(1);
+        nav.Uri.Should().Be(original);
+    }
+
+    [Fact]
+    public void CalendarEventFormModal_TracksSelectionAndConditionalFields()
+    {
+        var members = new[] { "Pappa", "Mamma", "Ebba", "Saga" }
+            .Select((name, index) => new FamilyMember { Id = index + 1, Name = name }).ToList();
+        var cut = RenderComponent<CalendarEventFormModal>(p => p
+            .Add(c => c.IsVisible, true)
+            .Add(c => c.InitialDate, new DateOnly(2026, 12, 18))
+            .Add(c => c.AvailableFamilyMembers, members));
+        cut.Find(".calendar-participants-count").TextContent.Trim().Should().Be("Gemensam");
+        cut.Find(".calendar-date-header #calendar-event-allday");
+        cut.FindAll(".calendar-time-row input[type=time]").Should().HaveCount(2);
+        cut.Find("#calendar-form-dialog > .calendar-form-header");
+        cut.Find("#calendar-form-dialog > .calendar-form-actions button[type=submit]")
+            .GetAttribute("form").Should().Be(cut.Find("form").Id);
+        cut.Find("[data-member-id='1']").Click();
+        cut.Find(".calendar-participants-count").TextContent.Trim().Should().Be("1 vald");
+        cut.Find("[data-member-id='2']").Click();
+        cut.Find(".calendar-participants-count").TextContent.Trim().Should().Be("2 valda");
+        cut.Find("#calendar-event-recurring").Change(true);
+        cut.FindAll(".calendar-weekday-btn").Should().HaveCount(7);
+        cut.Find("#calendar-event-recurring").Change(false);
+        cut.FindAll(".calendar-recurrence-details").Should().BeEmpty();
+        cut.Find("#calendar-event-allday").Change(true);
+        cut.FindAll("input[type=time]").Should().BeEmpty();
+        cut.Find("#calendar-event-allday").Change(false);
+        cut.Find("#calendar-event-start-time").GetAttribute("value").Should().Be("09:00");
+        cut.Find("form").Submit();
+        cut.Find("#calendar-form-body #calendar-event-title-error");
+        JSInterop.VerifyInvoke("phew.scrollModalFieldIntoView")
+            .Arguments[0].Should().Be("calendar-form-body");
+    }
+
+    [Fact]
+    public void CalendarEventFormModal_LegacyEventIsSharedOnlyAfterExplicitClear()
+    {
+        var series = new CalendarEventDetailDto
+        {
+            Title = "Träning", Date = new DateOnly(2026, 12, 18), IsRecurring = true,
+            LegacyFamilyMembersCsv = "Alex"
+        };
+        var cut = RenderComponent<CalendarEventFormModal>(p => p
+            .Add(c => c.IsVisible, true)
+            .Add(c => c.EditScope, CalendarEditScope.EntireSeries)
+            .Add(c => c.SeriesEventToEdit, series)
+            .Add(c => c.AvailableFamilyMembers, new[] { new FamilyMember { Id = 1, Name = new string('A', 80) } }));
+        cut.Find("#calendar-form-body .calendar-form-info-banner");
+        cut.Find(".calendar-participants-legacy-note").TextContent.Should().Contain("Alex");
+        cut.FindAll(".calendar-participants-count").Should().BeEmpty();
+        cut.Find(".calendar-participants-clear-legacy-btn").Click();
+        cut.Find(".calendar-participants-count").TextContent.Trim().Should().Be("Gemensam");
+    }
+
     [Fact]
     public void CalendarPage_RendersSevenDayContainers_ColorRails_AndPreselectsDayOnAdd()
     {

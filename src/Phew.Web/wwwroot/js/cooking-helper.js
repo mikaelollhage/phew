@@ -92,6 +92,30 @@ window.phew = {
         return copied;
     },
 
+    trackCalendarViewport: function (enabled) {
+        this._calendarViewportEvents?.abort();
+        const viewport = window.visualViewport;
+        const backdrop = document.querySelector('.calendar-form-backdrop');
+        if (!enabled || !viewport || !backdrop) return;
+
+        const body = backdrop.querySelector('.calendar-form-body');
+        const events = this._calendarViewportEvents = new AbortController();
+        const update = () => {
+            // Mobile keyboards can shrink and pan the visual viewport independently.
+            backdrop.style.top = viewport.scale === 1 ? viewport.offsetTop + 'px' : '';
+            backdrop.style.height = viewport.scale === 1 ? viewport.height + 'px' : '';
+            const field = document.activeElement;
+            if (viewport.scale !== 1 || !body.contains(field)) return;
+            const bounds = body.getBoundingClientRect();
+            const rect = field.getBoundingClientRect();
+            if (rect.top < bounds.top) body.scrollTop += rect.top - bounds.top;
+            else if (rect.bottom > bounds.bottom) body.scrollTop += rect.bottom - bounds.bottom;
+        };
+        viewport.addEventListener('resize', update, { signal: events.signal });
+        viewport.addEventListener('scroll', update, { signal: events.signal });
+        update();
+    },
+
     trackImportViewport: function (enabled) {
         this._importViewportEvents?.abort();
         const viewport = window.visualViewport;
@@ -1815,13 +1839,61 @@ window.phew = {
     _navDrawerMediaQuery: null,
     _navDrawerMediaHandler: null,
     _navDrawerDotNetRef: null,
-    _navDrawerEvents: null,
+    _navDrawerBack: null,
     _navDrawerIsOpen: false,
-    _navDrawerCloseWatcher: null,
-    _navDrawerBackUrl: null,
+
+    _watchBack: function (dismiss) {
+        const events = new AbortController();
+        const { signal } = events;
+        const back = {
+            signal,
+            url: null,
+            dispose() {
+                this.watcher?.destroy();
+                events.abort();
+            }
+        };
+        // Android can issue a native close request even on the first PWA page.
+        if (window.CloseWatcher) {
+            back.watcher = new window.CloseWatcher();
+            back.watcher.onclose = dismiss;
+        }
+
+        // Do not push an entry: that would discard any existing Forward history.
+        const position = () => window.navigation?.currentEntry?.index ?? window.history.state?._index ?? 0;
+        const openedAt = position();
+        const onTraversal = event => {
+            if (event.navigationType !== 'traverse') return;
+            window.navigation.removeEventListener('navigate', onTraversal);
+            if (event.cancelable && event.destination.index < openedAt) {
+                event.preventDefault();
+                dismiss();
+            }
+        };
+        window.navigation?.addEventListener('navigate', onTraversal, { signal });
+
+        // For non-cancelable or legacy traversals let Blazor prevent navigation.
+        // Observe only the first popstate, before Blazor restores the original entry.
+        window.addEventListener('popstate', () => {
+            if (position() < openedAt) back.url = window.location.href;
+        }, { capture: true, once: true, signal });
+        return back;
+    },
+
+    setCalendarFormState: function (dotNetRef) {
+        this._calendarFormBack?.dispose();
+        this._calendarFormBack = dotNetRef
+            ? this._watchBack(() => dotNetRef.invokeMethodAsync('DismissCalendarFormAsync'))
+            : null;
+        this.trackCalendarViewport(Boolean(dotNetRef));
+    },
+
+    isCalendarFormBack: function (target) {
+        return this._calendarFormBack?.url === target;
+    },
 
     isDrawerBack: function (target) {
-        return this._navDrawerIsOpen && this._navDrawerBackUrl === target;
+        return this._navDrawerIsOpen && this._navDrawerBack?.url === target;
     },
 
     registerNavDrawerListener: function (dotNetRef) {
@@ -1887,34 +1959,10 @@ window.phew = {
             root.classList.add('phew-drawer-open');
             body.classList.add('phew-drawer-open');
 
-            if (!this._navDrawerEvents) {
-                this._navDrawerEvents = new AbortController();
-                const { signal } = this._navDrawerEvents;
+            if (!this._navDrawerBack) {
                 const dismiss = () => this._navDrawerDotNetRef?.invokeMethodAsync('DismissDrawerAsync');
-                // Android can issue a native close request even on the first PWA page.
-                if (window.CloseWatcher) {
-                    this._navDrawerCloseWatcher = new window.CloseWatcher();
-                    this._navDrawerCloseWatcher.onclose = dismiss;
-                }
-
-                // Do not push an entry: that would discard any existing Forward history.
-                const position = () => window.navigation?.currentEntry?.index ?? window.history.state?._index ?? 0;
-                const openedAt = position();
-                const onTraversal = event => {
-                    if (event.navigationType !== 'traverse') return;
-                    window.navigation.removeEventListener('navigate', onTraversal);
-                    if (event.cancelable && event.destination.index < openedAt) {
-                        event.preventDefault();
-                        dismiss();
-                    }
-                };
-                window.navigation?.addEventListener('navigate', onTraversal, { signal });
-
-                // For non-cancelable or legacy traversals let Blazor prevent navigation.
-                // Observe only the first popstate, before Blazor restores the original entry.
-                window.addEventListener('popstate', () => {
-                    if (position() < openedAt) this._navDrawerBackUrl = window.location.href;
-                }, { capture: true, once: true, signal });
+                this._navDrawerBack = this._watchBack(dismiss);
+                const { signal } = this._navDrawerBack;
 
                 document.addEventListener('keydown', (event) => {
                     if (!this._navDrawerIsOpen) return;
@@ -1969,11 +2017,8 @@ window.phew = {
             root.classList.remove('phew-drawer-open');
             body.classList.remove('phew-drawer-open');
 
-            this._navDrawerCloseWatcher?.destroy();
-            this._navDrawerCloseWatcher = null;
-            this._navDrawerEvents?.abort();
-            this._navDrawerEvents = null;
-            this._navDrawerBackUrl = null;
+            this._navDrawerBack?.dispose();
+            this._navDrawerBack = null;
 
             if (restoreFocus) {
                 window.requestAnimationFrame(() => {

@@ -13,7 +13,9 @@ navigation.currentEntry = { index: 2 };
 window.history = { state: { _index: 2 } };
 window.location = { href: 'https://localhost/todo' };
 window.requestAnimationFrame = fn => fn();
+let lastWatcher;
 window.CloseWatcher = class {
+    constructor() { lastWatcher = this; }
     destroy() { this.destroyed = true; }
 };
 document.body = document.documentElement = { classList: { add() {}, remove() {} } };
@@ -75,7 +77,7 @@ assert.equal(phew.isDrawerBack(window.location.href), false);
 console.log('PASS: Blazor fallback identifies only the original Back target');
 
 phew.setNavDrawerState(true, false);
-const watcher = phew._navDrawerCloseWatcher;
+const watcher = lastWatcher;
 watcher.onclose();
 assert.equal(watcher.destroyed, true);
 assert.equal(dismissals, 2);
@@ -87,3 +89,49 @@ document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
 assert.equal(dismissals, 3);
 assert.equal(traverse(2), false);
 console.log('PASS: native close, Escape and teardown leave no desktop handlers');
+
+document.querySelector = () => null;
+let calendarDismissals = 0;
+const calendar = {
+    invokeMethodAsync(name) {
+        assert.equal(name, 'DismissCalendarFormAsync');
+        calendarDismissals++;
+        phew.setCalendarFormState(null);
+    }
+};
+
+phew.setCalendarFormState(calendar);
+const calendarWatcher = lastWatcher;
+calendarWatcher.onclose();
+assert.equal(calendarWatcher.destroyed, true);
+assert.equal(calendarDismissals, 1);
+assert.equal(traverse(2), false);
+assert.equal(calendarDismissals, 1);
+console.log('PASS: native calendar dismissal releases Back even without a visual viewport');
+
+phew.setCalendarFormState(calendar);
+assert.equal(traverse(2), true);
+assert.equal(calendarDismissals, 2);
+assert.equal(traverse(2), false);
+phew.setCalendarFormState(calendar);
+phew.setCalendarFormState(null);
+assert.equal(lastWatcher.destroyed, true);
+assert.equal(traverse(2), false);
+assert.equal(calendarDismissals, 2);
+console.log('PASS: calendar consumes one Back and explicit close leaves navigation untouched');
+
+phew.setCalendarFormState(calendar);
+assert.equal(traverse(4), false);
+phew.setCalendarFormState(null);
+delete window.navigation;
+delete window.CloseWatcher;
+phew.setCalendarFormState(calendar);
+window.history.state._index = 1;
+window.dispatchEvent(new Event('popstate'));
+window.history.state._index = 2;
+window.dispatchEvent(new Event('popstate'));
+assert.equal(phew.isCalendarFormBack(window.location.href), true);
+assert.equal(phew.isDrawerBack(window.location.href), false);
+phew.setCalendarFormState(null);
+assert.equal(phew.isCalendarFormBack(window.location.href), false);
+console.log('PASS: calendar allows Forward and isolates the legacy Back target from the drawer');
