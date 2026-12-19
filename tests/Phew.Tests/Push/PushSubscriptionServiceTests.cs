@@ -122,6 +122,58 @@ public class PushSubscriptionServiceTests : IDisposable
         status.ActiveDeviceCount.Should().Be(0);
     }
 
+    [Fact]
+    public async Task SubscribeOrUpdateAsync_WhenEndpointWasInactive_ReactivatesWithoutDuplicating()
+    {
+        var client = new StubWebPushClient((_, _) => new WebPushSendResult(true, 201, null, false, false));
+        var service = CreateService(client);
+        const string endpoint = "https://fcm.googleapis.com/fcm/send/reactivate-1";
+
+        await SubscribeValidAsync(service, endpoint);
+        await service.UnsubscribeAsync(endpoint);
+
+        using (var db = _dbFactory.CreateDbContext())
+        {
+            var inactive = await db.PushSubscriptions.SingleAsync(s => s.Endpoint == endpoint);
+            inactive.IsActive.Should().BeFalse();
+        }
+
+        await SubscribeValidAsync(service, endpoint);
+
+        using (var db = _dbFactory.CreateDbContext())
+        {
+            var all = await db.PushSubscriptions.Where(s => s.Endpoint == endpoint).ToListAsync();
+            all.Should().ContainSingle();
+            all[0].IsActive.Should().BeTrue();
+            all[0].ConsecutiveFailures.Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task SendTestNotificationAsync_WhenTransientNetworkFailureOccurs_DoesNotDeactivateSubscription()
+    {
+        var handler = new StubHttpMessageHandler(_ => throw new HttpRequestException("Transient network error"));
+        using var httpClient = new HttpClient(handler);
+        var realClient = new WebPushClient(
+            httpClient,
+            _vapidKeyProvider,
+            NullLogger<WebPushClient>.Instance,
+            _timeProvider);
+
+        var service = CreateService(realClient);
+        const string endpoint = "https://fcm.googleapis.com/fcm/send/transient-net-1";
+        await SubscribeValidAsync(service, endpoint);
+
+        var result = await service.SendTestNotificationAsync(endpoint);
+
+        result.Success.Should().BeFalse();
+
+        using var db = _dbFactory.CreateDbContext();
+        var sub = await db.PushSubscriptions.SingleAsync(s => s.Endpoint == endpoint);
+        sub.IsActive.Should().BeTrue();
+        sub.ConsecutiveFailures.Should().Be(1);
+    }
+
     private PushSubscriptionService CreateService(IWebPushClient client) =>
         new(_dbFactory, _vapidKeyProvider, client, NullLogger<PushSubscriptionService>.Instance, _timeProvider);
 

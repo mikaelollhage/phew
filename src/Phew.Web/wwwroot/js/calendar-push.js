@@ -1,5 +1,34 @@
-(function () {
+(function (globalScope) {
     const boundButtons = new WeakMap();
+    const PUSH_ENABLED_STORAGE_KEY = 'phew.push.enabled';
+    let activeReconcilePromise = null;
+
+    function readPushEnabledPreference() {
+        try {
+            if (!globalScope || !globalScope.localStorage) {
+                return null;
+            }
+            const value = globalScope.localStorage.getItem(PUSH_ENABLED_STORAGE_KEY);
+            if (value === 'true' || value === 'false') {
+                return value;
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    function setEnabledPreference(enabled) {
+        const value = enabled ? 'true' : 'false';
+        try {
+            if (globalScope && globalScope.localStorage) {
+                globalScope.localStorage.setItem(PUSH_ENABLED_STORAGE_KEY, value);
+            }
+        } catch {
+            // Ignore storage errors (e.g. private browsing restrictions)
+        }
+        return value;
+    }
 
     function urlBase64ToUint8Array(base64String) {
         const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -52,11 +81,12 @@
 
     async function getEnvironmentState() {
         const isSupported = 'serviceWorker' in navigator &&
-            'PushManager' in window &&
-            'Notification' in window;
+            'PushManager' in globalScope &&
+            'Notification' in globalScope;
         const isIos = isIosDevice();
         const isStandalone = isStandalonePwa();
         const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+        const preference = readPushEnabledPreference();
 
         let endpoint = null;
         if (isSupported) {
@@ -78,8 +108,107 @@
             isIos: isIos,
             isStandalone: isStandalone,
             permission: permission,
-            endpoint: endpoint
+            endpoint: endpoint,
+            preference: preference
         };
+    }
+
+    async function reconcileSubscriptionInternal() {
+        const preference = readPushEnabledPreference();
+        if (preference !== 'true') {
+            return {
+                status: 'skipped',
+                reason: preference === 'false' ? 'opted_out' : 'not_enabled'
+            };
+        }
+
+        const isSupported = typeof navigator !== 'undefined' &&
+            'serviceWorker' in navigator &&
+            'PushManager' in globalScope &&
+            'Notification' in globalScope;
+        if (!isSupported) {
+            return { status: 'skipped', reason: 'unsupported' };
+        }
+
+        if (Notification.permission !== 'granted') {
+            return { status: 'skipped', reason: 'permission_' + Notification.permission };
+        }
+
+        if (typeof navigator.onLine === 'boolean' && !navigator.onLine) {
+            return { status: 'transient_error', reason: 'offline' };
+        }
+
+        try {
+            const registration = await navigator.serviceWorker.ready;
+            if (!registration || !registration.pushManager) {
+                return { status: 'missing_subscription' };
+            }
+
+            const subscription = await registration.pushManager.getSubscription();
+            if (!subscription || !subscription.endpoint) {
+                return { status: 'missing_subscription' };
+            }
+
+            const statusUrl = '/api/v1/push/status?endpoint=' + encodeURIComponent(subscription.endpoint);
+            const statusResp = await globalScope.fetch(statusUrl, {
+                method: 'GET',
+                cache: 'no-store'
+            });
+
+            if (!statusResp.ok) {
+                return { status: 'transient_error', httpStatus: statusResp.status };
+            }
+
+            const statusJson = await statusResp.json();
+            if (statusJson && statusJson.isSubscribed === true) {
+                return { status: 'active', endpoint: subscription.endpoint };
+            }
+
+            const p256dh = arrayBufferToBase64Url(subscription.getKey('p256dh'));
+            const auth = arrayBufferToBase64Url(subscription.getKey('auth'));
+            if (!p256dh || !auth) {
+                return { status: 'invalid_subscription' };
+            }
+
+            const subscribeResp = await globalScope.fetch('/api/v1/push/subscribe', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    endpoint: subscription.endpoint,
+                    p256dh: p256dh,
+                    auth: auth,
+                    deviceLabel: detectDeviceLabel()
+                })
+            });
+
+            if (!subscribeResp.ok) {
+                return { status: 'transient_error', httpStatus: subscribeResp.status };
+            }
+
+            const subscribeJson = await subscribeResp.json();
+            if (subscribeJson && subscribeJson.success === false) {
+                return {
+                    status: 'error',
+                    message: subscribeJson.error || subscribeJson.errorMessage || 'subscribe_failed'
+                };
+            }
+
+            return { status: 'reconciled', endpoint: subscription.endpoint };
+        } catch {
+            return { status: 'transient_error' };
+        }
+    }
+
+    function reconcileSubscription() {
+        if (activeReconcilePromise) {
+            return activeReconcilePromise;
+        }
+        activeReconcilePromise = reconcileSubscriptionInternal().finally(function () {
+            activeReconcilePromise = null;
+        });
+        return activeReconcilePromise;
     }
 
     function bindEnableButton(buttonEl, dotNetRef, vapidPublicKey) {
@@ -173,10 +302,35 @@
         return endpoint;
     }
 
-    window.phewPush = {
+    const api = {
         getEnvironmentState: getEnvironmentState,
+        getPreference: readPushEnabledPreference,
+        setEnabledPreference: setEnabledPreference,
+        reconcileSubscription: reconcileSubscription,
         bindEnableButton: bindEnableButton,
         unbindEnableButton: unbindEnableButton,
         unsubscribeCurrentDevice: unsubscribeCurrentDevice
     };
-})();
+
+    globalScope.phewPush = api;
+
+    if (typeof globalScope.addEventListener === 'function' && !globalScope.__phewDisableAutoPushReconcile) {
+        globalScope.addEventListener('online', function () {
+            reconcileSubscription();
+        });
+
+        if (typeof document !== 'undefined' && document.readyState === 'loading') {
+            globalScope.addEventListener('load', function () {
+                reconcileSubscription();
+            });
+        } else {
+            queueMicrotask(function () {
+                reconcileSubscription();
+            });
+        }
+    }
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = api;
+    }
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -21,77 +21,112 @@
     {
         <p class="calendar-push-info-desc">Kontrollerar pushstöd för den här enheten...</p>
     }
-    else if (!_envState.IsSupported)
+    else
     {
-        @if (_envState.IsIos && !_envState.IsStandalone)
+        var uiStatus = GetCurrentUiStatus();
+        if (uiStatus == PushUiStatus.Unsupported)
+        {
+            @if (_envState.IsIos && !_envState.IsStandalone)
+            {
+                <p class="calendar-push-info-desc">
+                    På iPhone och iPad krävs att PHEW! öppnas som installerad webbapp (PWA) för att pushnotiser ska fungera.
+                    Tryck på dela-knappen i Safari och välj <strong>Lägg till på hemskärmen</strong>, och öppna sedan appen från hemskärmen.
+                </p>
+            }
+            else
+            {
+                <p class="calendar-push-info-desc">
+                    Den här webbläsaren eller enheten stöder inte Web Push-notiser. Dina påminnelseval sparas ändå på varje händelse.
+                </p>
+            }
+        }
+        else if (uiStatus == PushUiStatus.TemporaryError)
         {
             <p class="calendar-push-info-desc">
-                På iPhone och iPad krävs att PHEW! öppnas som installerad webbapp (PWA) för att pushnotiser ska fungera.
-                Tryck på dela-knappen i Safari och välj <strong>Lägg till på hemskärmen</strong>, och öppna sedan appen från hemskärmen.
+                @if (!Connectivity.IsEffectivelyOnline)
+                {
+                    <span>Notisinställningar kräver serveranslutning. Statusen kunde inte kontrolleras just nu.</span>
+                }
+                else
+                {
+                    <span>Kunde inte kontrollera notisstatus just nu. Försök igen om en stund.</span>
+                }
             </p>
+
+            <div class="calendar-push-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-sm calendar-push-retry-btn"
+                        disabled="@_isBusy"
+                        @onclick="RetryRefreshAsync">
+                    Försök igen
+                </button>
+            </div>
         }
         else
         {
             <p class="calendar-push-info-desc">
-                Den här webbläsaren eller enheten stöder inte Web Push-notiser. Dina påminnelseval sparas ändå på varje händelse.
+                @switch (uiStatus)
+                {
+                    case PushUiStatus.Enabled:
+                        <span>Påminnelser är aktiverade på den här enheten.</span>
+                        break;
+                    case PushUiStatus.PermissionDenied:
+                        <span>Notisbehörighet är blockerad i webbläsaren. Tillåt notiser för PHEW! i webbläsarens eller enhetens inställningar och försök igen.</span>
+                        break;
+                    case PushUiStatus.PermissionGrantedSubscriptionMissing:
+                        <span>Notisbehörighet är beviljad, men den här enheten saknar en aktiv push-prenumeration. Klicka på Aktivera påminnelser för att återaktivera.</span>
+                        break;
+                    case PushUiStatus.SubscriptionExistsServerMissing:
+                        <span>Enheten har en lokal push-prenumeration som inte är registrerad på servern. Klicka på Aktivera påminnelser för att registrera den.</span>
+                        break;
+                    default:
+                        @if (string.Equals(_envState.Preference, "false", StringComparison.Ordinal))
+                        {
+                            <span>Kalenderpåminnelser är avstängda på den här enheten.</span>
+                        }
+                        else
+                        {
+                            <span>Få påminnelser om kommande aktiviteter.</span>
+                        }
+                        break;
+                }
             </p>
+
+            @if (_envState.IsIos)
+            {
+                <p class="calendar-push-ios-hint">
+                    iPhone/iPad: kräver iOS 16.4+ och att appen är installerad på hemskärmen.
+                </p>
+            }
+
+            <div class="calendar-push-actions">
+                @if (uiStatus != PushUiStatus.Enabled)
+                {
+                    <button type="button"
+                            @ref="_enableButtonRef"
+                            class="btn-primary-custom btn-sm calendar-push-enable-btn"
+                            disabled="@_isBusy">
+                        Aktivera påminnelser
+                    </button>
+                }
+                else
+                {
+                    <button type="button"
+                            class="btn-secondary-custom btn-sm calendar-push-test-btn"
+                            disabled="@_isBusy"
+                            @onclick="SendTestNotificationAsync">
+                        Skicka testnotis
+                    </button>
+
+                    <button type="button"
+                            class="btn-secondary-custom btn-sm calendar-push-disable-btn"
+                            disabled="@_isBusy"
+                            @onclick="DisablePushAsync">
+                        Avaktivera påminnelser
+                    </button>
+                }
+            </div>
         }
-    }
-    else if (!Connectivity.IsEffectivelyOnline)
-    {
-        <p class="calendar-push-info-desc">Notisinställningar kräver serveranslutning.</p>
-    }
-    else
-    {
-        <p class="calendar-push-info-desc">
-            @if (_isSubscribed)
-            {
-                <span>Påminnelser är aktiverade på den här enheten.</span>
-            }
-            else if (string.Equals(_envState.Permission, "denied", StringComparison.OrdinalIgnoreCase))
-            {
-                <span>Notisbehörighet är blockerad i webbläsaren. Tillåt notiser för PHEW! i webbläsarens eller enhetens inställningar och försök igen.</span>
-            }
-            else
-            {
-                <span>Få påminnelser om kommande aktiviteter.</span>
-            }
-        </p>
-
-        @if (_envState.IsIos)
-        {
-            <p class="calendar-push-ios-hint">
-                iPhone/iPad: kräver iOS 16.4+ och att appen är installerad på hemskärmen.
-            </p>
-        }
-
-        <div class="calendar-push-actions">
-            @if (!_isSubscribed)
-            {
-                <button type="button"
-                        @ref="_enableButtonRef"
-                        class="btn-primary-custom btn-sm calendar-push-enable-btn"
-                        disabled="@_isBusy">
-                    Aktivera påminnelser
-                </button>
-            }
-            else
-            {
-                <button type="button"
-                        class="btn-secondary-custom btn-sm calendar-push-test-btn"
-                        disabled="@_isBusy"
-                        @onclick="SendTestNotificationAsync">
-                    Skicka testnotis
-                </button>
-
-                <button type="button"
-                        class="btn-secondary-custom btn-sm calendar-push-disable-btn"
-                        disabled="@_isBusy"
-                        @onclick="DisablePushAsync">
-                    Avaktivera påminnelser
-                </button>
-            }
-        </div>
     }
 
     <ContextualFeedback State="_feedback"
@@ -110,9 +145,52 @@
     private bool _isChecking = true;
     private bool _isBusy;
     private bool _isSubscribed;
+    private bool _statusCheckFailed;
+    private bool _wasEffectivelyOnline;
+    private Task? _inFlightRefresh;
     private string? _vapidPublicKey;
     private readonly FeedbackState _feedback = new();
     private PushEnvironmentState _envState = new();
+
+    private enum PushUiStatus
+    {
+        Unsupported,
+        PermissionDenied,
+        TemporaryError,
+        Enabled,
+        PermissionGrantedSubscriptionMissing,
+        SubscriptionExistsServerMissing,
+        Disabled
+    }
+
+    protected override void OnInitialized()
+    {
+        _wasEffectivelyOnline = Connectivity.IsEffectivelyOnline;
+        Connectivity.OnChanged += HandleConnectivityChanged;
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (_isDisposed)
+            return;
+
+        var isOnlineNow = Connectivity.IsEffectivelyOnline;
+        var becameOnline = !_wasEffectivelyOnline && isOnlineNow;
+        _wasEffectivelyOnline = isOnlineNow;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed)
+                return;
+
+            if (becameOnline || (isOnlineNow && _statusCheckFailed))
+            {
+                await RefreshStateAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
 
     public void ClearSuccessFeedback()
     {
@@ -137,26 +215,91 @@
         await EnsureEnableButtonBoundAsync();
     }
 
-    private async Task RefreshStateAsync()
+    private async Task RefreshStateAsync(bool coalesce = true)
     {
+        if (coalesce && _inFlightRefresh is { IsCompleted: false } existing)
+        {
+            await existing;
+            return;
+        }
+
+        if (_inFlightRefresh is { IsCompleted: false } inFlight)
+        {
+            await inFlight;
+        }
+
+        var task = RefreshStateCoreAsync();
+        _inFlightRefresh = task;
+        try
+        {
+            await task;
+        }
+        finally
+        {
+            if (ReferenceEquals(_inFlightRefresh, task))
+            {
+                _inFlightRefresh = null;
+            }
+        }
+    }
+
+    private async Task RefreshStateCoreAsync()
+    {
+        _statusCheckFailed = false;
+
         try
         {
             var env = await JSRuntime.InvokeAsync<PushEnvironmentState>("phewPush.getEnvironmentState");
             _envState = env ?? new PushEnvironmentState();
 
-            if (Connectivity.IsEffectivelyOnline)
+            if (!_envState.IsSupported)
             {
-                var status = await AdminClient.GetPushStatusAsync(_envState.Endpoint);
-                _isSubscribed = (status?.IsSubscribed ?? false) &&
-                                string.Equals(_envState.Permission, "granted", StringComparison.OrdinalIgnoreCase);
-                _vapidPublicKey = status?.VapidPublicKey;
+                _isSubscribed = false;
+                return;
+            }
+
+            if (!Connectivity.IsEffectivelyOnline)
+            {
+                _statusCheckFailed = true;
+                return;
+            }
+
+            if (string.Equals(_envState.Preference, "true", StringComparison.Ordinal) &&
+                string.Equals(_envState.Permission, "granted", StringComparison.OrdinalIgnoreCase))
+            {
+                var reconcileResult = await JSRuntime.InvokeAsync<PushReconcileResult?>("phewPush.reconcileSubscription");
+                if (reconcileResult != null && string.Equals(reconcileResult.Status, "transient_error", StringComparison.Ordinal))
+                {
+                    _statusCheckFailed = true;
+                    return;
+                }
+                if (reconcileResult != null && !string.IsNullOrWhiteSpace(reconcileResult.Endpoint))
+                {
+                    _envState.Endpoint = reconcileResult.Endpoint;
+                }
+            }
+
+            var status = await AdminClient.GetPushStatusAsync(_envState.Endpoint);
+            if (status == null)
+            {
+                _statusCheckFailed = true;
+                return;
+            }
+
+            _isSubscribed = status.IsSubscribed &&
+                            string.Equals(_envState.Permission, "granted", StringComparison.OrdinalIgnoreCase);
+            _vapidPublicKey = status.VapidPublicKey;
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            if (!_isDisposed)
+            {
+                _statusCheckFailed = true;
             }
         }
-        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
-        }
-        catch
-        {
+            _statusCheckFailed = true;
         }
         finally
         {
@@ -164,9 +307,22 @@
         }
     }
 
+    private async Task RetryRefreshAsync()
+    {
+        if (_isBusy)
+            return;
+
+        _isChecking = true;
+        _feedback.Clear();
+        StateHasChanged();
+
+        await RefreshStateAsync(coalesce: false);
+        StateHasChanged();
+    }
+
     private async Task EnsureEnableButtonBoundAsync()
     {
-        if (_isDisposed || _isChecking || !_envState.IsSupported || _isSubscribed || string.IsNullOrWhiteSpace(_vapidPublicKey) || !Connectivity.IsEffectivelyOnline)
+        if (_isDisposed || _isChecking || !_envState.IsSupported || _isSubscribed || _statusCheckFailed || string.IsNullOrWhiteSpace(_vapidPublicKey) || !Connectivity.IsEffectivelyOnline)
         {
             return;
         }
@@ -224,8 +380,9 @@
                 DeviceLabel = payload.DeviceLabel
             });
 
+            await JSRuntime.InvokeAsync<string?>("phewPush.setEnabledPreference", true);
             await UnbindEnableButtonAsync();
-            await RefreshStateAsync();
+            await RefreshStateAsync(coalesce: false);
             if (OnSuccessFeedbackShown.HasDelegate)
             {
                 await OnSuccessFeedbackShown.InvokeAsync();
@@ -283,13 +440,14 @@
         try
         {
             var unsubscribedEndpoint = await JSRuntime.InvokeAsync<string?>("phewPush.unsubscribeCurrentDevice");
+            await JSRuntime.InvokeAsync<string?>("phewPush.setEnabledPreference", false);
             var targetEndpoint = unsubscribedEndpoint ?? _envState.Endpoint;
             if (!string.IsNullOrWhiteSpace(targetEndpoint))
             {
                 await AdminClient.UnsubscribePushAsync(targetEndpoint);
             }
 
-            await RefreshStateAsync();
+            await RefreshStateAsync(coalesce: false);
             if (OnSuccessFeedbackShown.HasDelegate)
             {
                 await OnSuccessFeedbackShown.InvokeAsync();
@@ -344,27 +502,44 @@
         }
     }
 
-    private string GetStatusText()
+    private PushUiStatus GetCurrentUiStatus()
     {
         if (!_envState.IsSupported)
-            return "Stöds ej";
-        if (_isSubscribed)
-            return "Aktiverad";
+            return PushUiStatus.Unsupported;
         if (string.Equals(_envState.Permission, "denied", StringComparison.OrdinalIgnoreCase))
-            return "Blockerad";
-        return "Avstängd";
+            return PushUiStatus.PermissionDenied;
+        if (!Connectivity.IsEffectivelyOnline || _statusCheckFailed)
+            return PushUiStatus.TemporaryError;
+        if (_isSubscribed)
+            return PushUiStatus.Enabled;
+        if (string.Equals(_envState.Permission, "granted", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.IsNullOrWhiteSpace(_envState.Endpoint)
+                ? PushUiStatus.PermissionGrantedSubscriptionMissing
+                : PushUiStatus.SubscriptionExistsServerMissing;
+        }
+        return PushUiStatus.Disabled;
     }
 
-    private string GetStatusBadgeClass()
+    private string GetStatusText() => GetCurrentUiStatus() switch
     {
-        if (!_envState.IsSupported)
-            return "is-unsupported";
-        if (_isSubscribed)
-            return "is-active";
-        if (string.Equals(_envState.Permission, "denied", StringComparison.OrdinalIgnoreCase))
-            return "is-denied";
-        return "is-off";
-    }
+        PushUiStatus.Unsupported => "Stöds ej",
+        PushUiStatus.PermissionDenied => "Blockerad",
+        PushUiStatus.TemporaryError => "Okänd status",
+        PushUiStatus.Enabled => "Aktiverad",
+        PushUiStatus.SubscriptionExistsServerMissing => "Ej synkad",
+        _ => "Avstängd"
+    };
+
+    private string GetStatusBadgeClass() => GetCurrentUiStatus() switch
+    {
+        PushUiStatus.Unsupported => "is-unsupported",
+        PushUiStatus.PermissionDenied => "is-denied",
+        PushUiStatus.TemporaryError => "is-warning",
+        PushUiStatus.Enabled => "is-active",
+        PushUiStatus.SubscriptionExistsServerMissing => "is-warning",
+        _ => "is-off"
+    };
 
     public async ValueTask DisposeAsync()
     {
@@ -372,6 +547,7 @@
             return;
 
         _isDisposed = true;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
         await UnbindEnableButtonAsync();
         _dotNetRef?.Dispose();
         _dotNetRef = null;
@@ -383,6 +559,14 @@
         public bool IsIos { get; set; }
         public bool IsStandalone { get; set; }
         public string Permission { get; set; } = "default";
+        public string? Endpoint { get; set; }
+        public string? Preference { get; set; }
+    }
+
+    public sealed class PushReconcileResult
+    {
+        public string Status { get; set; } = string.Empty;
+        public string? Reason { get; set; }
         public string? Endpoint { get; set; }
     }
 

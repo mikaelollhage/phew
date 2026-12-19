@@ -2050,6 +2050,125 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void CalendarPushSettingsCard_WhenServerStatusCheckFails_ShowsUnknownStatusAndRetry_NotDisabled()
+    {
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = true,
+                Permission = "granted",
+                Endpoint = "https://fcm.googleapis.com/fcm/send/err-1",
+                Preference = "false"
+            });
+
+        var shouldFail = true;
+        _httpHandler.MapGet("/api/v1/push/status", () =>
+        {
+            if (shouldFail)
+                throw new HttpRequestException("Server unavailable");
+
+            return new PushStatusResponseDto { IsSubscribed = true, VapidPublicKey = "vapid-pub" };
+        });
+
+        var cut = RenderComponent<CalendarPushSettingsCard>();
+        cut.WaitForElement(".calendar-push-retry-btn");
+        cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Okänd status");
+        cut.Find(".calendar-push-status-badge").TextContent.Should().NotBe("Avstängd");
+
+        shouldFail = false;
+        cut.Find(".calendar-push-retry-btn").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Aktiverad");
+        });
+    }
+
+    [Fact]
+    public void CalendarPushSettingsCard_WhenConnectivityRestored_RefreshesStatusAndShowsActive()
+    {
+        var connectivity = Services.GetRequiredService<ConnectivityService>();
+        connectivity.UpdateBrowserOnline(false);
+
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = true,
+                Permission = "granted",
+                Endpoint = "https://fcm.googleapis.com/fcm/send/offline-1",
+                Preference = "true"
+            });
+        JSInterop.Setup<CalendarPushSettingsCard.PushReconcileResult>("phewPush.reconcileSubscription")
+            .SetResult(new CalendarPushSettingsCard.PushReconcileResult
+            {
+                Status = "reconciled",
+                Endpoint = "https://fcm.googleapis.com/fcm/send/offline-1"
+            });
+        _httpHandler.MapGet("/api/v1/push/status", () => new PushStatusResponseDto
+        {
+            IsSubscribed = true,
+            VapidPublicKey = "vapid-pub"
+        });
+
+        var cut = RenderComponent<CalendarPushSettingsCard>();
+        cut.WaitForElement(".calendar-push-retry-btn");
+        cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Okänd status");
+
+        connectivity.UpdateBrowserOnline(true);
+        connectivity.UpdateServerReachable(true);
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Aktiverad");
+            cut.FindAll(".calendar-push-disable-btn").Should().ContainSingle();
+        });
+    }
+
+    [Fact]
+    public void CalendarPushSettingsCard_DistinguishesMissingSubscriptionAndUnsyncedServerState()
+    {
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = true,
+                Permission = "granted",
+                Endpoint = null,
+                Preference = "true"
+            });
+        JSInterop.Setup<CalendarPushSettingsCard.PushReconcileResult>("phewPush.reconcileSubscription")
+            .SetResult(new CalendarPushSettingsCard.PushReconcileResult
+            {
+                Status = "missing_subscription"
+            });
+        _httpHandler.MapGet("/api/v1/push/status", () => new PushStatusResponseDto
+        {
+            IsSubscribed = false,
+            VapidPublicKey = "vapid-pub"
+        });
+
+        var cut = RenderComponent<CalendarPushSettingsCard>();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-push-status-badge").TextContent.Should().Be("Avstängd");
+            cut.Find(".calendar-push-info-desc").TextContent.Should().Contain("saknar en aktiv push-prenumeration");
+        });
+
+        JSInterop.Setup<CalendarPushSettingsCard.PushEnvironmentState>("phewPush.getEnvironmentState")
+            .SetResult(new CalendarPushSettingsCard.PushEnvironmentState
+            {
+                IsSupported = true,
+                Permission = "granted",
+                Endpoint = "https://fcm.googleapis.com/fcm/send/unsynced-1",
+                Preference = null
+            });
+
+        var cutUnsynced = RenderComponent<CalendarPushSettingsCard>();
+        cutUnsynced.WaitForAssertion(() =>
+        {
+            cutUnsynced.Find(".calendar-push-status-badge").TextContent.Should().Be("Ej synkad");
+            cutUnsynced.Find(".calendar-push-info-desc").TextContent.Should().Contain("inte är registrerad på servern");
+        });
+    }
+
+    [Fact]
     public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
     {
         var cut = RenderComponent<BackupPage>();

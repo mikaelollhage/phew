@@ -8491,6 +8491,12 @@ fluent-dialog.recipe-picker-dialog::part(control) {
   border: 1px solid rgba(224, 122, 95, 0.38);
 }
 
+.calendar-push-status-badge.is-warning {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
 .calendar-push-ios-hint {
   margin-top: 6px;
   font-size: 12px;
@@ -10721,6 +10727,12 @@ body:has(.calendar-form-backdrop) {
   background-color: rgba(180, 74, 47, 0.14);
   color: #96361e;
   border-color: rgba(180, 74, 47, 0.38);
+}
+
+[data-theme="light"] .calendar-push-status-badge.is-warning {
+  background-color: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.38);
 }
 
 [data-theme="light"] .calendar-recurring-indicator,
