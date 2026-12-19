@@ -1,0 +1,537 @@
+@page "/finances/analytics"
+@page "/finances/statistics"
+@page "/ekonomi/statistik"
+@implements IDisposable
+@using System.Globalization
+@using Phew.Client.Components.Common
+@using Phew.Client.Components.Finance
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject FinanceClient FinanceClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
+
+<PageTitle>Statistik &amp; trender — Ekonomi — PHEW!</PageTitle>
+
+<div class="finance-manage-page" data-phew-pending="@(isLoading ? "true" : null)">
+    <div class="todo-detail-nav">
+        <a href="/finances" id="finance-analytics-back-link" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Tillbaka till Ekonomi</span>
+        </a>
+    </div>
+
+    <div class="finance-page-header">
+        <div>
+            <h1 class="page-title">Statistik &amp; trender</h1>
+        </div>
+    </div>
+
+    <section class="detail-card finance-analytics-filter-card" aria-label="Tidsperiod och filter">
+        <div class="finance-period-pills" role="group" aria-label="Välj tidsperiod">
+            @foreach (var option in PeriodOptions)
+            {
+                var isSelected = selectedPreset == option.Preset;
+                <button type="button"
+                        id="analytics-preset-@((int)option.Preset)"
+                        class="finance-period-pill @(isSelected ? "is-active" : "")"
+                        aria-pressed="@(isSelected ? "true" : "false")"
+                        @onclick="() => SelectPresetAsync(option.Preset)">
+                    @option.Label
+                </button>
+            }
+        </div>
+
+        @if (selectedPreset == AnalyticsPeriodPreset.Custom)
+        {
+            <div class="finance-form-row-2" style="margin-top: 10px;">
+                <div class="finance-form-field">
+                    <label for="analytics-from-date" class="finance-form-label">Från datum</label>
+                    <input id="analytics-from-date"
+                           type="date"
+                           class="form-input-custom"
+                           value="@(customFromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "")"
+                           @onchange="HandleCustomFromChanged" />
+                </div>
+                <div class="finance-form-field">
+                    <label for="analytics-to-date" class="finance-form-label">Till datum</label>
+                    <input id="analytics-to-date"
+                           type="date"
+                           class="form-input-custom"
+                           value="@(customToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "")"
+                           @onchange="HandleCustomToChanged" />
+                </div>
+            </div>
+        }
+
+        <div class="finance-form-row-2" style="margin-top: 10px;">
+            <div class="finance-form-field">
+                <label for="analytics-category-filter" class="finance-form-label">Kategori</label>
+                <select id="analytics-category-filter"
+                        class="form-input-custom"
+                        value="@(filterCategoryId?.ToString(CultureInfo.InvariantCulture) ?? "")"
+                        @onchange="HandleCategoryFilterChanged">
+                    <option value="">Alla kategorier</option>
+                    @if (analytics != null)
+                    {
+                        @foreach (var cat in analytics.FilterCategories)
+                        {
+                            <option value="@cat.Id">@cat.Name</option>
+                        }
+                    }
+                </select>
+            </div>
+
+            <div class="finance-form-field">
+                <label for="analytics-merchant-filter" class="finance-form-label">Butik / mottagare</label>
+                <select id="analytics-merchant-filter"
+                        class="form-input-custom"
+                        value="@(filterMerchant ?? "")"
+                        @onchange="HandleMerchantFilterChanged">
+                    <option value="">Alla butiker</option>
+                    @if (analytics != null)
+                    {
+                        @foreach (var m in analytics.FilterMerchants)
+                        {
+                            <option value="@m">@m</option>
+                        }
+                    }
+                </select>
+            </div>
+        </div>
+
+        @if (filterCategoryId.HasValue || !string.IsNullOrWhiteSpace(filterMerchant))
+        {
+            <div style="margin-top: 8px;">
+                <button type="button"
+                        id="analytics-reset-filters-btn"
+                        class="btn-secondary-custom btn-sm"
+                        @onclick="ResetFiltersAsync">
+                    Återställ filter
+                </button>
+            </div>
+        }
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="detail-card finance-error-card" role="alert">
+            <p>@loadError</p>
+            <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadAnalyticsAsync">Försök igen</button>
+        </div>
+    }
+    else if (isLoading && analytics == null)
+    {
+        <div class="detail-card finance-loading-card" role="status">
+            <FluentProgressRing Style="width: 24px; height: 24px;" />
+            <span>Beräknar statistik...</span>
+        </div>
+    }
+    else if (analytics != null)
+    {
+        <div class="finance-dashboard-grid">
+            <section class="detail-card finance-summary-card" aria-labelledby="analytics-summary-heading">
+                <div class="finance-summary-row">
+                    <div class="finance-summary-main">
+                        <div id="analytics-summary-heading" class="finance-summary-label">
+                            Registrerade utgifter · @analytics.PeriodLabel
+                        </div>
+                        <div id="analytics-total-amount" class="finance-summary-amount">
+                            @SwedishCurrencyFormatter.FormatSek(analytics.TotalAmount)
+                        </div>
+                        <div class="finance-analytics-substats">
+                            <span>@analytics.ExpenseCount @(analytics.ExpenseCount == 1 ? "utgift" : "utgifter")</span>
+                            @if (analytics.MonthCount > 1)
+                            {
+                                <span> · Snitt @SwedishCurrencyFormatter.FormatSek(analytics.AverageMonthlyAmount)/mån</span>
+                            }
+                        </div>
+                    </div>
+
+                    @if (analytics.ChangePercent.HasValue && analytics.ChangeAmount.HasValue)
+                    {
+                        var isUp = analytics.ChangeAmount.Value > 0m;
+                        <div id="analytics-period-delta" class="finance-analytics-delta-pill @(isUp ? "is-up" : (analytics.ChangeAmount.Value < 0m ? "is-down" : ""))">
+                            <span>@(isUp ? "↑" : (analytics.ChangeAmount.Value < 0m ? "↓" : "→")) @FormatSignedPercent(analytics.ChangePercent.Value)</span>
+                            <span class="finance-analytics-delta-sub">vs föreg. period</span>
+                        </div>
+                    }
+                </div>
+
+                @if (analytics.HasPreviousYearData && analytics.YearOverYearChangePercent.HasValue && analytics.YearOverYearChangeAmount.HasValue)
+                {
+                    <div id="analytics-yoy-row" class="finance-analytics-yoy">
+                        Jämfört med samma period föregående år (@SwedishCurrencyFormatter.FormatSek(analytics.PreviousYearTotalAmount ?? 0m)):
+                        <strong>@FormatSignedPercent(analytics.YearOverYearChangePercent.Value)</strong>
+                        (@FormatSignedSek(analytics.YearOverYearChangeAmount.Value))
+                    </div>
+                }
+            </section>
+
+            @if (analytics.TotalAmount == 0m)
+            {
+                <section class="detail-card finance-empty-state">
+                    <h2 class="finance-empty-title">Ingen utgiftsdata för vald period</h2>
+                    <p class="finance-empty-text">Registrera utgifter eller välj en annan tidsperiod för att se trender och fördelning.</p>
+                </section>
+            }
+            else
+            {
+                <section class="detail-card finance-analytics-card" aria-labelledby="analytics-split-heading">
+                    <div class="finance-section-header">
+                        <h2 id="analytics-split-heading" class="finance-section-title">Återkommande vs rörliga utgifter</h2>
+                    </div>
+
+                    <div class="finance-analytics-split-bar"
+                         role="img"
+                         aria-label="Fördelning: @analytics.RecurringSharePercent.ToString("0.#", SwedishCulture)% återkommande och @analytics.VariableSharePercent.ToString("0.#", SwedishCulture)% rörliga utgifter">
+                        @if (analytics.RecurringSharePercent > 0m)
+                        {
+                            <div class="finance-analytics-split-recurring"
+                                 style="width: @analytics.RecurringSharePercent.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                        }
+                        @if (analytics.VariableSharePercent > 0m)
+                        {
+                            <div class="finance-analytics-split-variable"
+                                 style="width: @analytics.VariableSharePercent.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                        }
+                    </div>
+
+                    <div class="finance-analytics-split-grid">
+                        <div class="finance-analytics-split-item">
+                            <span class="finance-analytics-dot is-recurring" aria-hidden="true"></span>
+                            <div>
+                                <div class="finance-analytics-split-label">Återkommande (@analytics.RecurringSharePercent.ToString("0.#", SwedishCulture)%)</div>
+                                <div id="analytics-recurring-total" class="finance-analytics-split-value">@SwedishCurrencyFormatter.FormatSek(analytics.RecurringAmount)</div>
+                                <div class="finance-analytics-split-meta">@analytics.RecurringCount @(analytics.RecurringCount == 1 ? "utgift" : "utgifter")</div>
+                            </div>
+                        </div>
+
+                        <div class="finance-analytics-split-item">
+                            <span class="finance-analytics-dot is-variable" aria-hidden="true"></span>
+                            <div>
+                                <div class="finance-analytics-split-label">Rörliga &amp; engångs (@analytics.VariableSharePercent.ToString("0.#", SwedishCulture)%)</div>
+                                <div id="analytics-variable-total" class="finance-analytics-split-value">@SwedishCurrencyFormatter.FormatSek(analytics.VariableAmount)</div>
+                                <div class="finance-analytics-split-meta">@analytics.VariableCount @(analytics.VariableCount == 1 ? "utgift" : "utgifter")</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (analytics.MonthlyRecurringBaseline > 0m)
+                    {
+                        <div class="finance-analytics-baseline-note">
+                            Aktuell månatlig baslinje från aktiva återkommande regler:
+                            <strong>@SwedishCurrencyFormatter.FormatSek(analytics.MonthlyRecurringBaseline)/mån</strong>
+                        </div>
+                    }
+                </section>
+
+                @if (analytics.MonthlyTrend.Count > 0)
+                {
+                    var maxMonthTotal = analytics.MonthlyTrend.Max(m => m.TotalAmount);
+                    <section class="detail-card finance-analytics-card" aria-labelledby="analytics-trend-heading">
+                        <div class="finance-section-header">
+                            <h2 id="analytics-trend-heading" class="finance-section-title">Utveckling per månad</h2>
+                        </div>
+
+                        <div class="finance-trend-list">
+                            @foreach (var point in analytics.MonthlyTrend)
+                            {
+                                var totalWidth = maxMonthTotal > 0m
+                                    ? Math.Clamp(point.TotalAmount * 100m / maxMonthTotal, 0m, 100m)
+                                    : 0m;
+                                var recPart = point.TotalAmount > 0m
+                                    ? point.RecurringAmount * 100m / point.TotalAmount
+                                    : 0m;
+                                var varPart = 100m - recPart;
+                                <div class="finance-trend-row"
+                                     aria-label="@point.Label: totalt @SwedishCurrencyFormatter.FormatSek(point.TotalAmount), varav @SwedishCurrencyFormatter.FormatSek(point.RecurringAmount) återkommande">
+                                    <span class="finance-trend-label">@point.Label</span>
+                                    <div class="finance-trend-track">
+                                        @if (totalWidth > 0m)
+                                        {
+                                            <div class="finance-trend-bar" style="width: @totalWidth.ToString("0.#", CultureInfo.InvariantCulture)%;">
+                                                @if (recPart > 0m)
+                                                {
+                                                    <span class="finance-trend-seg is-recurring" style="width: @recPart.ToString("0.#", CultureInfo.InvariantCulture)%;"></span>
+                                                }
+                                                @if (varPart > 0m)
+                                                {
+                                                    <span class="finance-trend-seg is-variable" style="width: @varPart.ToString("0.#", CultureInfo.InvariantCulture)%;"></span>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                    <span class="finance-trend-amount">@SwedishCurrencyFormatter.FormatSek(point.TotalAmount)</span>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="finance-trend-legend">
+                            <span><span class="finance-analytics-dot is-recurring" aria-hidden="true"></span> Återkommande</span>
+                            <span><span class="finance-analytics-dot is-variable" aria-hidden="true"></span> Rörliga &amp; engångs</span>
+                        </div>
+                    </section>
+                }
+
+                @if (analytics.Insights.Count > 0)
+                {
+                    <section class="detail-card finance-analytics-card" aria-labelledby="analytics-insights-heading">
+                        <div class="finance-section-header">
+                            <h2 id="analytics-insights-heading" class="finance-section-title">Insikter</h2>
+                        </div>
+
+                        <ul class="finance-insights-list" aria-label="Utgiftsinsikter">
+                            @foreach (var insight in analytics.Insights)
+                            {
+                                <li class="finance-insight-item">
+                                    <span class="finance-insight-badge is-@insight.Direction" aria-hidden="true">
+                                        @(insight.Direction == "up" ? "↑" : (insight.Direction == "down" ? "↓" : "•"))
+                                    </span>
+                                    <span class="finance-insight-text">@insight.Description</span>
+                                </li>
+                            }
+                        </ul>
+                        <p class="finance-analytics-disclaimer">Baserat på registrerade utgifter. Väntande återkommande påminnelser ingår inte.</p>
+                    </section>
+                }
+
+                @if (analytics.CategoriesBreakdown.Count > 0)
+                {
+                    <section class="detail-card finance-expenses-card" aria-labelledby="analytics-categories-heading">
+                        <div class="finance-section-header">
+                            <h2 id="analytics-categories-heading" class="finance-section-title">Per kategori</h2>
+                        </div>
+
+                        <ul class="finance-expense-list" aria-label="Utgifter per kategori">
+                            @foreach (var cat in analytics.CategoriesBreakdown)
+                            {
+                                var catColor = string.IsNullOrWhiteSpace(cat.CategoryColorHex) ? "var(--rb-accent)" : cat.CategoryColorHex;
+                                var href = BuildFilteredExpensesUrl(categoryId: cat.CategoryId);
+                                <li class="finance-expense-item" data-analytics-category-id="@cat.CategoryId">
+                                    <a href="@href" class="finance-expense-row">
+                                        <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                            <ExpenseCategoryIcon IconKey="@cat.CategoryIconKey" />
+                                        </span>
+                                        <span class="finance-expense-details">
+                                            <span class="finance-expense-title">@cat.CategoryName</span>
+                                            <span class="finance-expense-meta">
+                                                @cat.SharePercent.ToString("0.#", SwedishCulture)% · @cat.ExpenseCount @(cat.ExpenseCount == 1 ? "utgift" : "utgifter")
+                                                @if (cat.ChangePercent.HasValue)
+                                                {
+                                                    <span> · @FormatSignedPercent(cat.ChangePercent.Value)</span>
+                                                }
+                                            </span>
+                                        </span>
+                                        <span class="finance-expense-amount">@SwedishCurrencyFormatter.FormatSek(cat.TotalAmount)</span>
+                                        <span class="finance-expense-chevron" aria-hidden="true">
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </span>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (analytics.MerchantsBreakdown.Count > 0)
+                {
+                    <section class="detail-card finance-expenses-card" aria-labelledby="analytics-merchants-heading">
+                        <div class="finance-section-header">
+                            <h2 id="analytics-merchants-heading" class="finance-section-title">Per butik &amp; mottagare</h2>
+                        </div>
+
+                        <ul class="finance-expense-list" aria-label="Utgifter per butik">
+                            @foreach (var merch in analytics.MerchantsBreakdown.Take(15))
+                            {
+                                var href = BuildFilteredExpensesUrl(merchant: merch.MerchantName);
+                                <li class="finance-expense-item" data-analytics-merchant="@merch.MerchantName">
+                                    <a href="@href" class="finance-expense-row">
+                                        <span class="finance-expense-details">
+                                            <span class="finance-expense-title">@merch.MerchantName</span>
+                                            <span class="finance-expense-meta">
+                                                @merch.ExpenseCount @(merch.ExpenseCount == 1 ? "köp" : "köp") · @merch.SharePercent.ToString("0.#", SwedishCulture)%
+                                                @if (merch.ChangePercent.HasValue)
+                                                {
+                                                    <span> · @FormatSignedPercent(merch.ChangePercent.Value)</span>
+                                                }
+                                            </span>
+                                        </span>
+                                        <span class="finance-expense-amount">@SwedishCurrencyFormatter.FormatSek(merch.TotalAmount)</span>
+                                        <span class="finance-expense-chevron" aria-hidden="true">
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                        </span>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+    private static readonly (AnalyticsPeriodPreset Preset, string Label)[] PeriodOptions =
+    [
+        (AnalyticsPeriodPreset.CurrentMonth, "Denna mån"),
+        (AnalyticsPeriodPreset.PreviousMonth, "Förra mån"),
+        (AnalyticsPeriodPreset.Last3Months, "3 mån"),
+        (AnalyticsPeriodPreset.Last6Months, "6 mån"),
+        (AnalyticsPeriodPreset.Last12Months, "12 mån"),
+        (AnalyticsPeriodPreset.Custom, "Anpassad")
+    ];
+
+    private FinanceAnalyticsDto? analytics;
+    private bool isLoading = true;
+    private string? loadError;
+
+    private AnalyticsPeriodPreset selectedPreset = AnalyticsPeriodPreset.Last6Months;
+    private DateOnly? customFromDate;
+    private DateOnly? customToDate;
+    private int? filterCategoryId;
+    private string? filterMerchant;
+    private bool isDisposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        await LoadAnalyticsAsync();
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (isDisposed || !string.Equals(module, "finance", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (!isDisposed)
+            {
+                await LoadAnalyticsAsync();
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task LoadAnalyticsAsync()
+    {
+        if (selectedPreset == AnalyticsPeriodPreset.Custom && (!customFromDate.HasValue || !customToDate.HasValue))
+        {
+            return;
+        }
+
+        isLoading = true;
+        loadError = null;
+        try
+        {
+            analytics = await FinanceClient.GetAnalyticsAsync(new FinanceAnalyticsQuery
+            {
+                Preset = selectedPreset,
+                FromDate = customFromDate,
+                ToDate = customToDate,
+                CategoryId = filterCategoryId,
+                Merchant = filterMerchant
+            });
+        }
+        catch (Exception ex)
+        {
+            loadError = string.IsNullOrWhiteSpace(ex.Message)
+                ? "Kunde inte ladda statistik just nu."
+                : ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SelectPresetAsync(AnalyticsPeriodPreset preset)
+    {
+        selectedPreset = preset;
+        if (preset == AnalyticsPeriodPreset.Custom && (!customFromDate.HasValue || !customToDate.HasValue) && analytics != null)
+        {
+            customFromDate = analytics.PeriodStart;
+            customToDate = analytics.PeriodEnd;
+        }
+        await LoadAnalyticsAsync();
+    }
+
+    private async Task HandleCustomFromChanged(ChangeEventArgs e)
+    {
+        customFromDate = DateOnly.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        await LoadAnalyticsAsync();
+    }
+
+    private async Task HandleCustomToChanged(ChangeEventArgs e)
+    {
+        customToDate = DateOnly.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        await LoadAnalyticsAsync();
+    }
+
+    private async Task HandleCategoryFilterChanged(ChangeEventArgs e)
+    {
+        filterCategoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await LoadAnalyticsAsync();
+    }
+
+    private async Task HandleMerchantFilterChanged(ChangeEventArgs e)
+    {
+        var val = e.Value?.ToString();
+        filterMerchant = string.IsNullOrWhiteSpace(val) ? null : val;
+        await LoadAnalyticsAsync();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        filterCategoryId = null;
+        filterMerchant = null;
+        await LoadAnalyticsAsync();
+    }
+
+    private string BuildFilteredExpensesUrl(int? categoryId = null, string? merchant = null)
+    {
+        if (analytics == null)
+            return "/finances";
+
+        var parts = new List<string>
+        {
+            $"from={analytics.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
+            $"to={analytics.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"
+        };
+
+        if (categoryId.HasValue)
+        {
+            parts.Add($"categoryId={categoryId.Value}");
+        }
+        else if (filterCategoryId.HasValue)
+        {
+            parts.Add($"categoryId={filterCategoryId.Value}");
+        }
+
+        var m = !string.IsNullOrWhiteSpace(merchant) ? merchant : filterMerchant;
+        if (!string.IsNullOrWhiteSpace(m))
+        {
+            parts.Add($"merchant={Uri.EscapeDataString(m)}");
+        }
+
+        return "/finances?" + string.Join("&", parts);
+    }
+
+    private static string FormatSignedPercent(decimal pct) =>
+        pct > 0m ? $"+{pct.ToString("0.#", SwedishCulture)}%" : $"{pct.ToString("0.#", SwedishCulture)}%";
+
+    private static string FormatSignedSek(decimal amount) =>
+        amount > 0m ? $"+{SwedishCurrencyFormatter.FormatSek(amount)}" : SwedishCurrencyFormatter.FormatSek(amount);
+
+    public void Dispose()
+    {
+        if (isDisposed) return;
+        isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+    }
+}

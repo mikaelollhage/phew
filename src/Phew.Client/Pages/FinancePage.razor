@@ -13,6 +13,7 @@
 @inject ILocalDateProvider LocalDateProvider
 @inject ConnectivityService Connectivity
 @inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
 
 <PageTitle>Ekonomi — PHEW!</PageTitle>
 
@@ -37,6 +38,10 @@
                 {
                     <div class="finance-overflow-backdrop" @onclick="CloseMoreMenu" aria-hidden="true"></div>
                     <div id="finance-more-menu" class="finance-overflow-menu" role="menu" aria-label="Ekonomihantering">
+                        <a href="/finances/analytics" id="finance-more-analytics-link" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.DataBarVertical())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Statistik &amp; trender</span>
+                        </a>
                         <a href="/finances/recurring" id="finance-more-recurring-link" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
                             <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
                             <span>Återkommande utgifter</span>
@@ -513,10 +518,55 @@
         selectedYear = today.Year;
         selectedMonth = today.Month;
 
+        ApplyQueryParametersFromUri();
+
         Connectivity.OnChanged += HandleConnectivityChanged;
         RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
 
         await LoadOverviewAsync();
+    }
+
+    private void ApplyQueryParametersFromUri()
+    {
+        var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
+        if (string.IsNullOrWhiteSpace(uri.Query))
+        {
+            return;
+        }
+
+        var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = pair.IndexOf('=');
+            if (idx <= 0) continue;
+            var key = Uri.UnescapeDataString(pair[..idx].Replace('+', ' '));
+            var val = Uri.UnescapeDataString(pair[(idx + 1)..].Replace('+', ' '));
+            query[key] = val;
+        }
+
+        if (query.TryGetValue("from", out var fromVal) &&
+            DateOnly.TryParseExact(fromVal, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedFrom))
+        {
+            filterFromDate = parsedFrom;
+            selectedYear = parsedFrom.Year;
+            selectedMonth = parsedFrom.Month;
+        }
+
+        if (query.TryGetValue("to", out var toVal) &&
+            DateOnly.TryParseExact(toVal, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTo))
+        {
+            filterToDate = parsedTo;
+        }
+
+        if (query.TryGetValue("categoryId", out var catVal) && int.TryParse(catVal, out var parsedCatId) && parsedCatId > 0)
+        {
+            filterCategoryId = parsedCatId;
+        }
+
+        if (query.TryGetValue("merchant", out var merchVal) && !string.IsNullOrWhiteSpace(merchVal))
+        {
+            filterMerchant = merchVal;
+        }
     }
 
     private void HandleConnectivityChanged()

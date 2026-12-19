@@ -459,6 +459,50 @@ public static class FinanceApiEndpoints
             }
         }).RequireSameOrigin();
 
+        group.MapGet("/analytics", async (
+            HttpContext httpContext,
+            int? preset,
+            string? fromDate,
+            string? toDate,
+            int? categoryId,
+            string? merchant,
+            FinanceAnalyticsService analyticsService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+
+            if (!TryParseOptionalDate(fromDate, out var parsedFrom, out var fromError))
+            {
+                return Results.BadRequest(new { error = fromError });
+            }
+
+            if (!TryParseOptionalDate(toDate, out var parsedTo, out var toError))
+            {
+                return Results.BadRequest(new { error = toError });
+            }
+
+            var resolvedPreset = preset.HasValue && Enum.IsDefined(typeof(AnalyticsPeriodPreset), preset.Value)
+                ? (AnalyticsPeriodPreset)preset.Value
+                : AnalyticsPeriodPreset.Last6Months;
+
+            try
+            {
+                var dto = await analyticsService.GetAnalyticsAsync(new FinanceAnalyticsQuery
+                {
+                    Preset = resolvedPreset,
+                    FromDate = parsedFrom,
+                    ToDate = parsedTo,
+                    CategoryId = categoryId,
+                    Merchant = merchant
+                }, ct);
+                return Results.Ok(dto);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
         // Recurring expenses (ECON-2)
         group.MapGet("/recurring", async (
             HttpContext httpContext,

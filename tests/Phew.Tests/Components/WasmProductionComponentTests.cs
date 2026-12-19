@@ -2255,6 +2255,70 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void FinancePage_OverflowMenuHasAnalyticsLink_AndFinanceAnalyticsPageRendersChartsAndLinks()
+    {
+        Services.AddScoped(sp => new FinanceClient(
+            new HttpClient(_httpHandler) { BaseAddress = new Uri("http://localhost") },
+            sp.GetRequiredService<IJSRuntime>(),
+            sp.GetRequiredService<ConnectivityService>()));
+
+        _httpHandler.MapGet("/api/v1/finance/overview", () => new FinanceOverviewDto
+        {
+            Year = 2026,
+            Month = 12,
+            Categories = new List<ExpenseCategoryDto>(),
+            Expenses = new List<ExpenseDto>()
+        });
+
+        var financeCut = RenderComponent<FinancePage>();
+        financeCut.WaitForElement("#finance-more-menu-btn").Click();
+        financeCut.Find("#finance-more-analytics-link").GetAttribute("href").Should().Be("/finances/analytics");
+
+        _httpHandler.MapGet("/api/v1/finance/analytics", () => new FinanceAnalyticsDto
+        {
+            PeriodPreset = AnalyticsPeriodPreset.Last6Months,
+            PeriodStart = new DateOnly(2026, 7, 1),
+            PeriodEnd = new DateOnly(2026, 12, 31),
+            PeriodLabel = "2026-07-01 – 2026-12-31",
+            MonthCount = 6,
+            TotalAmount = 10000m,
+            ExpenseCount = 2,
+            AverageMonthlyAmount = 1666.67m,
+            RecurringAmount = 9500m,
+            RecurringCount = 1,
+            RecurringSharePercent = 95m,
+            VariableAmount = 500m,
+            VariableCount = 1,
+            VariableSharePercent = 5m,
+            MonthlyRecurringBaseline = 9500m,
+            MonthlyTrend = new List<MonthlySpendingPointDto>
+            {
+                new() { Year = 2026, Month = 12, Label = "Dec 2026", TotalAmount = 10000m, RecurringAmount = 9500m, VariableAmount = 500m, ExpenseCount = 2 }
+            },
+            CategoriesBreakdown = new List<CategoryAnalyticsDto>
+            {
+                new() { CategoryId = 1, CategoryName = "Boende", TotalAmount = 9500m, ExpenseCount = 1, SharePercent = 95m }
+            },
+            MerchantsBreakdown = new List<MerchantAnalyticsDto>
+            {
+                new() { MerchantName = "Swedbank", TotalAmount = 9500m, ExpenseCount = 1, SharePercent = 95m }
+            },
+            Insights = new List<AnalyticsInsightDto>
+            {
+                new() { Key = "rec", Title = "Återkommande", Description = "Återkommande utgifter står för 95%.", Direction = "neutral" }
+            }
+        });
+
+        var analyticsCut = RenderComponent<FinanceAnalyticsPage>();
+        analyticsCut.WaitForElement("#analytics-total-amount");
+        analyticsCut.Find("#analytics-recurring-total").TextContent.Should().Contain("9\u00A0500");
+        analyticsCut.Find("[data-analytics-category-id='1'] a").GetAttribute("href")
+            .Should().Be("/finances?from=2026-07-01&to=2026-12-31&categoryId=1");
+        analyticsCut.Find("[data-analytics-merchant='Swedbank'] a").GetAttribute("href")
+            .Should().Be("/finances?from=2026-07-01&to=2026-12-31&merchant=Swedbank");
+    }
+
+    [Fact]
     public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
     {
         var cut = RenderComponent<BackupPage>();

@@ -276,6 +276,40 @@ public sealed class FinanceClient
         return "/api/v1/finance/overview?" + string.Join("&", queryParts);
     }
 
+    // Analytics (ECON-3)
+    public async Task<FinanceAnalyticsDto> GetAnalyticsAsync(
+        FinanceAnalyticsQuery? query = null,
+        CancellationToken ct = default)
+    {
+        query ??= new FinanceAnalyticsQuery();
+        var parts = new List<string>
+        {
+            $"preset={(int)query.Preset}"
+        };
+
+        if (query.FromDate.HasValue)
+        {
+            parts.Add($"fromDate={query.FromDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+        if (query.ToDate.HasValue)
+        {
+            parts.Add($"toDate={query.ToDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+        if (query.CategoryId.HasValue)
+        {
+            parts.Add($"categoryId={query.CategoryId.Value}");
+        }
+        if (!string.IsNullOrWhiteSpace(query.Merchant))
+        {
+            parts.Add($"merchant={Uri.EscapeDataString(query.Merchant.Trim())}");
+        }
+
+        var url = "/api/v1/finance/analytics?" + string.Join("&", parts);
+        var data = await _http.GetFromJsonAsync<FinanceAnalyticsDto>(url, ct) ?? new();
+        _connectivity?.UpdateServerReachable(true);
+        return data;
+    }
+
     // Recurring expenses (ECON-2)
     public async Task<RecurringOverviewDto> GetRecurringOverviewAsync(CancellationToken ct = default)
     {
