@@ -1,0 +1,176 @@
+.board, .agenda {
+    background: var(--rb-bg-surface);
+    border: 1px solid var(--rb-border-subtle);
+    border-radius: var(--rb-radius-lg);
+    padding: 12px;
+    margin-bottom: 16px;
+    --axis: 46px;
+    --hour: 112px;
+}
+.headers, .untimed, .timeline {
+    display: grid;
+    grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+    gap: 4px;
+    padding-left: var(--axis);
+}
+.timeline {
+    position: relative;
+    grid-template-columns: calc(var(--axis) - 4px) repeat(var(--days), minmax(0, 1fr));
+    padding: 0;
+}
+.daily .timeline { max-height: 68dvh; overflow-y: auto; }
+.daily .headers, .window-nav, .short-date, .short-title, .marker, .split-time { display: none; }
+.daily { --hour: 144px; }
+.daily .track .lesson { padding: 5px 8px; font-size: .85rem; }
+.daily .track .lesson strong { font-size: .95rem; }
+.hours span {
+    display: block;
+    font-size: .76rem;
+    height: var(--hour);
+    color: var(--rb-text-secondary);
+}
+.track {
+    position: relative;
+    background-image: linear-gradient(var(--rb-border) 1px, transparent 1px);
+    background-size: 100% var(--hour);
+    border-radius: var(--rb-radius-sm);
+    text-align: center;
+    font-size: .82rem;
+}
+.day-heading {
+    font: inherit;
+    font-weight: 600;
+    font-size: .9rem;
+    color: inherit;
+    background: transparent;
+    border: none;
+    border-radius: var(--rb-radius-md);
+    min-height: 44px;
+    cursor: pointer;
+}
+.today, .day-heading:hover { background-color: var(--rb-accent-subtle); color: var(--rb-accent); }
+.weekly .day-heading.selected { box-shadow: inset 0 -3px var(--rb-text-primary); }
+.day-heading small { display: block; font-size: .75rem; }
+.lesson {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    text-align: left;
+    width: 100%;
+    min-height: 44px;
+    font: inherit;
+    font-size: .85rem;
+    line-height: 1.25;
+    padding: 10px;
+    margin-bottom: 6px;
+    background: color-mix(in srgb, var(--subject) 23%, var(--rb-bg-card));
+    color: var(--rb-text-primary);
+    border: 0;
+    border-left: 4px solid var(--subject);
+    border-radius: var(--rb-radius-sm);
+    cursor: pointer;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.lesson:hover { box-shadow: inset 0 0 0 1px var(--subject); }
+.lesson strong { font-size: .93rem; }
+.lesson b { font-size: .77rem; }
+.lesson.cancelled { background: var(--rb-bg-elevated); border-color: var(--rb-danger); }
+.cancelled strong { text-decoration: line-through; }
+.lesson.changed { border-top: 2px dashed var(--rb-accent-gold); }
+.track .lesson {
+    container: lesson / size;
+    position: absolute;
+    top: calc(var(--start) * var(--hour) / 60);
+    height: calc(var(--length) * var(--hour) / 60 - 3px);
+    width: calc(100% / var(--lanes) - 2px);
+    left: calc(var(--lane) * 100% / var(--lanes));
+    min-height: 0;
+    padding: 3px 5px;
+    margin: 0;
+    font-size: .79rem;
+}
+.track .lesson > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.track .lesson strong { font-size: .86rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: .8rem; padding: 14px 0 0 var(--axis); }
+.legend span::before {
+    content: "";
+    display: inline-block;
+    width: .7em;
+    height: .7em;
+    border-radius: 50%;
+    background: var(--subject);
+    margin-right: 5px;
+}
+h2 { font-size: 1.05rem; margin: 4px 0 12px; }
+dialog {
+    color: var(--rb-text-primary);
+    max-width: min(540px, 100% - 24px);
+    padding: clamp(14px, 4vw, 22px);
+    max-height: 85dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin: auto;
+}
+dialog::backdrop { background: rgb(0 0 0 / 60%); }
+@container school (max-width: 680px) {
+    .board { padding: 4px; --axis: 36px; --hour: 144px; }
+    .weekly { touch-action: pan-y pinch-zoom; --hour: 114px; }
+    .weekly .outside-window, .weekly .long-date, .weekly .legend { display: none; }
+    .weekly .short-date { display: block; }
+    .window-nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        font-size: .8rem;
+        color: var(--rb-text-secondary);
+    }
+    .weekly .headers, .weekly .untimed, .weekly .timeline {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2px;
+    }
+    .weekly .headers {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--rb-bg-surface);
+        padding-block: 4px;
+    }
+    .weekly .timeline {
+        grid-template-columns: calc(var(--axis) - 2px) repeat(3, minmax(0, 1fr));
+    }
+    .hours span, .weekly .track .lesson { font-size: .73rem; }
+    .weekly .track .lesson { padding: 2px; border-left-width: 3px; width: calc(100% / var(--lanes) - 1px); }
+    .weekly .track .lesson strong { font-size: .8rem; }
+    .weekly .day-heading { padding: 0; font-size: .82rem; }
+    .daily .track .lesson { padding-inline: 4px; }
+}
+@container lesson (max-width: 215px) {
+    .long-subject .short-title { display: block; }
+    .long-subject .full-title { display: none; }
+}
+@container lesson (max-width: 90px) {
+    .medium-subject .short-title { display: block; }
+    .medium-subject .full-title { display: none; }
+}
+@container lesson (max-width: 66px) {
+    .parallel .short-title { display: block; }
+    .parallel .full-title { display: none; }
+    .parallel .time, .parallel .status, .parallel .metadata { display: none; }
+    .parallel .split-time, .parallel .marker { display: block; line-height: 1.15; }
+    .parallel .split-time { font-size: .72rem; letter-spacing: -.025em; }
+}
+@container lesson (max-height: 65px) {
+    .weekly .track .lesson > * { line-height: 1.12; }
+    .track .lesson:has(b) .metadata { display: none; }
+}
+@container lesson (max-height: 58px) and (max-width: 66px) {
+    .parallel .marker { position: absolute; right: 1px; top: 1px; }
+}
+@container lesson (max-height: 46px) {
+    .track .metadata, .track .status { display: none; }
+}
+@media (max-width: 1023.98px) {
+    .weekly .headers { top: calc(56px + env(safe-area-inset-top, 0px)); }
+}

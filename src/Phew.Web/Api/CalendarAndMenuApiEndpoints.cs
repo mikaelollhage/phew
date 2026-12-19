@@ -11,6 +11,22 @@ public static class CalendarAndMenuApiEndpoints
     {
         var cal = app.MapGroup("/api/v1/calendar");
 
+        cal.MapPost("/schedules/reminders/{action}", async (string action, long? id,
+            ScheduleReminderRequest request, ScheduleReminderService reminders,
+            Phew.Infrastructure.Push.PushSubscriptionService push, CancellationToken ct) =>
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(await push.GetPublicVapidKeyAsync(ct)))
+                    return Results.Ok(new ScheduleReminderList(false, "", []));
+                return Results.Ok(await reminders.ExecuteAsync(action, id, request, ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(ex.Message);
+            }
+        }).RequireSameOrigin();
+
         cal.MapGet("/week", async (
             DateOnly? weekDate,
             HttpContext httpContext,

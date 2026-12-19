@@ -20,8 +20,16 @@ public class CalendarReminderDelivery
 
     public long Id { get; set; }
 
-    public int CalendarEventId { get; set; }
+    public int? CalendarEventId { get; set; }
     public CalendarEvent? CalendarEvent { get; set; }
+
+    // A device-specific schedule reminder is queued directly when saved.
+    public int? ScheduleEventId { get; set; }
+    public ExternalCalendarEvent? ScheduleEvent { get; set; }
+    public int? ScheduleOwnerId { get; set; }
+    public ScheduleReminderTiming? ScheduleTiming { get; set; }
+    public string? ScheduleMessage { get; set; }
+    public const int MaxMessageLength = 240;
 
     public DateOnly OccurrenceOriginalDate { get; set; }
     public DateOnly OccurrenceDisplayDate { get; set; }

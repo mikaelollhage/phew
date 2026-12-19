@@ -184,7 +184,9 @@
             };
 
             entry.onTouchStart = function (e) {
-                if (entry.disposed || entry.inFlight) {
+                // Responsive controls can opt into swiping only while visible.
+                if (entry.disposed || entry.inFlight ||
+                    (cfg.controlsSelector && !element.querySelector(cfg.controlsSelector)?.offsetWidth)) {
                     entry.activeGesture = null;
                     return;
                 }

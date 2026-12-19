@@ -151,6 +151,7 @@ function createServiceWorkerEnv({
         sandbox,
         caches,
         wasSkipWaitingCalled: () => skipWaitingCalled,
+        listeners,
         wasClientsClaimed: () => clientsClaimed,
         async runInstall() {
             let promise;
@@ -182,6 +183,24 @@ function createServiceWorkerEnv({
         }
     };
 }
+
+test('schedule push shows the notification and opens its school day without an open client', async () => {
+    const sw = createServiceWorkerEnv({});
+    const url = '/schedule?datum=2027-03-28&member=1';
+    const payload = { title: 'Läxa · Matte', body: 'Packa', tag: 'schedule-42', url };
+    let shown, opened, pending;
+    sw.sandbox.registration = { showNotification: async (title, options) => { shown = { title, ...options }; } };
+    sw.sandbox.clients.openWindow = async value => { opened = value; };
+    const waitUntil = task => { pending = task; };
+    sw.listeners.get('push')({ data: { json: () => payload }, waitUntil });
+    await pending;
+    assert.equal(shown.title, payload.title);
+    assert.equal(shown.body, payload.body);
+    assert.equal(shown.tag, payload.tag);
+    sw.listeners.get('notificationclick')({ notification: { data: shown.data, close() {} }, waitUntil });
+    await pending;
+    assert.equal(opened, url);
+});
 
 test('install precaches Fluent UI JS isolation modules and serves versioned query-string imports offline', async () => {
     const manifest = {

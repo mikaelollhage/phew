@@ -143,6 +143,12 @@ public sealed class PushSubscriptionService
                 }
             }
 
+            if (existing.P256dh != p256dh || existing.Auth != auth)
+            {
+                await db.CalendarReminderDeliveries
+                    .Where(d => d.PushSubscriptionId == existing.Id && d.ScheduleEventId != null)
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
             existing.P256dh = p256dh;
             existing.Auth = auth;
             existing.DeviceLabel = deviceLabel ?? existing.DeviceLabel;

@@ -55,43 +55,10 @@
             </div>
         }
 
-        <nav class="calendar-week-nav weekly-week-nav" aria-label="Veckonavigering">
-            <button type="button"
-                    class="calendar-week-nav-btn week-prev-btn"
-                    disabled="@(isLoading || isSaving)"
-                    aria-label="Föregående vecka"
-                    title="Föregående vecka"
-                    @onclick="RequestPreviousWeek">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
-            </button>
-
-            <div class="calendar-week-summary">
-                <span class="calendar-week-label">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
-                <span class="calendar-week-range">@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
-            </div>
-
-            <button type="button"
-                    class="calendar-week-nav-btn week-next-btn"
-                    disabled="@(isLoading || isSaving)"
-                    aria-label="Nästa vecka"
-                    title="Nästa vecka"
-                    @onclick="RequestNextWeek">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
-            </button>
-        </nav>
-
-        @if (currentWeek.WeekStartDate != CalendarWeek.FromDate(localToday).WeekStartDate)
-        {
-            <div class="calendar-week-today-row">
-                <button type="button"
-                        class="calendar-today-week-btn week-today-btn"
-                        disabled="@(isLoading || isSaving)"
-                        @onclick="RequestCurrentWeek">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
-                    <span>Gå till aktuell vecka</span>
-                </button>
-            </div>
-        }
+        <PeriodNavigation Label="Veckonavigering" Heading="@($"Vecka {currentWeek.IsoWeek}, {currentWeek.IsoYear}")"
+                          Subheading="@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)"
+                          IsCurrent="@(currentWeek == CalendarWeek.FromDate(localToday))" Disabled="@(isLoading || isSaving)"
+                          Previous="RequestPreviousWeek" Next="RequestNextWeek" Return="RequestCurrentWeek" />
     </header>
 
     @if (feedbackPlacement == FeedbackPlacement.Top)

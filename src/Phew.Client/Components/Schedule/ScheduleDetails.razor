@@ -1,0 +1,117 @@
+@using static Phew.Client.Components.Calendar.CalendarDisplayHelper
+
+@{
+    var item = Lesson.Item;
+    var date = FormatDayHeadingSentenceCase(item.Date);
+    var assignment = Lesson.IsAssignment;
+    var sourceTime = assignment ? ScheduleAssignment.SourceTime(item.Description) : null;
+    var timestampOnly = sourceTime.HasValue && string.Equals(item.Description?.Trim(),
+        $"{item.Date.ToString("dddd d MMMM yyyy", SwedishCulture)} kl: {sourceTime:HH:mm}.", StringComparison.OrdinalIgnoreCase);
+    var duration = item.EndUtc - item.StartUtc;
+}
+<header class="@(Lesson.Subject.Length > 18 ? "long-heading" : "")" style="--subject:@(assignment ? "var(--rb-accent)" : Lesson.Color)">
+    <span class="badge" aria-hidden="true">
+        @if (assignment)
+        {
+            <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="currentColor" />
+        }
+        else
+        {
+            <FluentIcon Value="@(new Icons.Regular.Size20.HatGraduation())" Color="Color.Custom" CustomColor="currentColor" />
+        }
+    </span>
+    <div>
+        <h2 id="lesson-title">@Lesson.Subject</h2>
+        @if (assignment)
+        {
+            <span>@(string.IsNullOrWhiteSpace(item.OwnerName) ? "Läxa" : $"Läxa · {item.OwnerName}")</span>
+        }
+        else
+        {
+            <span>@date</span>
+        }
+    </div>
+    <form method="dialog">
+        <button class="calendar-week-nav-btn" aria-label="Stäng">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </form>
+</header>
+
+@if (Lesson.Status.Length > 0) { <strong class="status">@Lesson.Status</strong> }
+@if (assignment || item.IsAllDay || item.StartTime.HasValue)
+{
+    <div class="when">
+        @if (assignment)
+        {
+            <span><FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" /> Datum i schemat</span>
+            <strong>@date</strong>
+            @if (!item.IsAllDay && item.StartTime.HasValue) { <span>Schematid @Lesson.Time</span> }
+        }
+        else if (item.IsAllDay)
+        {
+            <strong>Heldag</strong>
+        }
+        else
+        {
+            <span>Lektionstid</span>
+            <strong class="time">@Lesson.Time</strong>
+            @if (item.EndTime.HasValue && item.StartUtc != default && duration.TotalMinutes >= 1)
+            {
+                <span>@duration.TotalMinutes.ToString("0") minuter</span>
+            }
+        }
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(item.Location))
+{
+    <div class="field">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Location())" Color="Color.Custom" CustomColor="currentColor" />
+        <div>Sal<strong>@item.Location</strong></div>
+    </div>
+}
+@if (Lesson.Staff != null)
+{
+    <div class="field">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Person())" Color="Color.Custom" CustomColor="currentColor" />
+        <div>Lärare<strong>@Lesson.Staff</strong></div>
+    </div>
+}
+@if (Lesson.Group != null)
+{
+    <div class="field">
+        <FluentIcon Value="@(new Icons.Regular.Size16.People())" Color="Color.Custom" CustomColor="currentColor" />
+        <div>Klass / grupp<strong>@Lesson.Group</strong></div>
+    </div>
+}
+@if (item.IsRecurring) { <p>Återkommande</p> }
+@if (sourceTime.HasValue)
+{
+    <div class="field source-time">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Clock())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Tid enligt källan · @sourceTime.Value.ToString("HH:mm")</span>
+    </div>
+}
+@if (!timestampOnly && !string.IsNullOrWhiteSpace(Lesson.Description))
+{
+    <section>
+        <h3>Beskrivning</h3>
+        <p>@Lesson.Description</p>
+    </section>
+}
+
+<ScheduleReminders @key="item" Item="item" />
+<footer>
+    @if (!string.IsNullOrWhiteSpace(item.SourceDisplayName))
+    {
+        <div class="source">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Synkroniserad från @item.SourceDisplayName</span>
+        </div>
+    }
+</footer>
+
+@code {
+    [Parameter, EditorRequired] public ScheduleLesson Lesson { get; set; } = default!;
+}

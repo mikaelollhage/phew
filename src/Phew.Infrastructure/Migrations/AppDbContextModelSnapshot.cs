@@ -228,7 +228,7 @@ namespace Phew.Infrastructure.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
-                    b.Property<int>("CalendarEventId")
+                    b.Property<int?>("CalendarEventId")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("CreatedAt")
@@ -263,6 +263,19 @@ namespace Phew.Infrastructure.Migrations
                     b.Property<int>("PushSubscriptionId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ScheduleEventId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ScheduleMessage")
+                        .HasMaxLength(240)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ScheduleOwnerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ScheduleTiming")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("ScheduledTriggerUtc")
                         .HasColumnType("INTEGER");
 
@@ -282,6 +295,8 @@ namespace Phew.Infrastructure.Migrations
 
                     b.HasIndex("PushSubscriptionId");
 
+                    b.HasIndex("ScheduleEventId", "PushSubscriptionId");
+
                     b.HasIndex("Status", "ExpiresAtUtc")
                         .HasDatabaseName("IX_CalendarReminderDeliveries_Expiry");
 
@@ -292,7 +307,10 @@ namespace Phew.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_CalendarReminderDeliveries_UniqueOccurrenceDevice");
 
-                    b.ToTable("CalendarReminderDeliveries");
+                    b.ToTable("CalendarReminderDeliveries", t =>
+                        {
+                            t.HasCheckConstraint("CK_Reminder_Target", "(CalendarEventId IS NOT NULL AND ScheduleEventId IS NULL) OR (CalendarEventId IS NULL AND ScheduleEventId IS NOT NULL AND ScheduleOwnerId IS NOT NULL AND ScheduleTiming IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Phew.Core.Models.CalendarReminderSystemState", b =>
@@ -2134,8 +2152,7 @@ namespace Phew.Infrastructure.Migrations
                     b.HasOne("Phew.Core.Models.CalendarEvent", "CalendarEvent")
                         .WithMany()
                         .HasForeignKey("CalendarEventId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("Phew.Core.Models.PushSubscriptionEntity", "PushSubscription")
                         .WithMany()
@@ -2143,9 +2160,16 @@ namespace Phew.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Phew.Core.Models.ExternalCalendarEvent", "ScheduleEvent")
+                        .WithMany()
+                        .HasForeignKey("ScheduleEventId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.Navigation("CalendarEvent");
 
                     b.Navigation("PushSubscription");
+
+                    b.Navigation("ScheduleEvent");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.CalendarSource", b =>

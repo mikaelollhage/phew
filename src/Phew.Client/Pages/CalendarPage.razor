@@ -27,43 +27,10 @@
                               Disabled="@isLoading"
                               OnViewChanged="HandleViewChangedAsync" />
 
-        <nav class="calendar-week-nav" aria-label="Kalendernavigering">
-            <button type="button"
-                    class="calendar-week-nav-btn calendar-prev-week-btn"
-                    disabled="@isLoading"
-                    aria-label="@GetPreviousNavLabel()"
-                    title="@GetPreviousNavLabel()"
-                    @onclick="LoadPreviousPeriodAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
-            </button>
-
-            <div class="calendar-week-summary">
-                <span class="calendar-week-label">@GetPeriodHeading()</span>
-                <span class="calendar-week-range">@GetPeriodSubheading()</span>
-            </div>
-
-            <button type="button"
-                    class="calendar-week-nav-btn calendar-next-week-btn"
-                    disabled="@isLoading"
-                    aria-label="@GetNextNavLabel()"
-                    title="@GetNextNavLabel()"
-                    @onclick="LoadNextPeriodAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
-            </button>
-        </nav>
-
-        @if (!IsCurrentPeriodToday())
-        {
-            <div class="calendar-week-today-row">
-                <button type="button"
-                        class="calendar-today-week-btn"
-                        disabled="@isLoading"
-                        @onclick="LoadTodayPeriodAsync">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
-                    <span>@GetReturnToTodayLabel()</span>
-                </button>
-            </div>
-        }
+        <PeriodNavigation Label="Kalendernavigering" Mode="currentView"
+                          Heading="@GetPeriodHeading()" Subheading="@GetPeriodSubheading()"
+                          IsCurrent="IsCurrentPeriodToday()" Disabled="isLoading"
+                          Previous="LoadPreviousPeriodAsync" Next="LoadNextPeriodAsync" Return="LoadTodayPeriodAsync" />
     </header>
 
     <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
@@ -657,36 +624,12 @@
         return $"{CalendarDisplayHelper.FormatShortDateSwedish(start)} – {CalendarDisplayHelper.FormatShortDateSwedish(end)}";
     }
 
-    private string GetPreviousNavLabel() => currentView switch
-    {
-        CalendarViewMode.Day => "Föregående dag",
-        CalendarViewMode.Month => "Föregående månad",
-        CalendarViewMode.Agenda => "Föregående period",
-        _ => "Föregående vecka"
-    };
-
-    private string GetNextNavLabel() => currentView switch
-    {
-        CalendarViewMode.Day => "Nästa dag",
-        CalendarViewMode.Month => "Nästa månad",
-        CalendarViewMode.Agenda => "Nästa period",
-        _ => "Nästa vecka"
-    };
-
     private bool IsCurrentPeriodToday() => currentView switch
     {
         CalendarViewMode.Day => selectedDate == localToday,
         CalendarViewMode.Month => selectedDate.Year == localToday.Year && selectedDate.Month == localToday.Month,
         CalendarViewMode.Agenda => CalendarWeek.FromDate(selectedDate).WeekStartDate == CalendarWeek.FromDate(localToday).WeekStartDate,
         _ => currentWeek.WeekStartDate == CalendarWeek.FromDate(localToday).WeekStartDate
-    };
-
-    private string GetReturnToTodayLabel() => currentView switch
-    {
-        CalendarViewMode.Day => "Gå till idag",
-        CalendarViewMode.Month => "Gå till aktuell månad",
-        CalendarViewMode.Agenda => "Gå till denna vecka",
-        _ => "Gå till aktuell vecka"
     };
 
     private async Task AttachSwipeGestureAsync()

@@ -450,6 +450,108 @@ public class CalendarReminderSchedulerTests : IDisposable
     private CalendarReminderScheduler CreateScheduler(IWebPushClient client) =>
         new(_dbFactory, client, NullLogger<CalendarReminderScheduler>.Instance, _timeProvider);
 
+    private async Task<(ScheduleReminderRequest Request, ExternalCalendarEventInput Item, ExternalCalendarEventService Import)> SchoolAsync(bool homework)
+    {
+        var sub = await AddSubscriptionAsync("https://web.push.apple.com/school", true);
+        await using var db = _dbFactory.CreateDbContext();
+        var source = new CalendarSource
+        {
+            Provider = CalendarSourceProvider.IcsSubscription, SubscriptionType = CalendarSubscriptionType.Schedule,
+            OwnershipScope = CalendarOwnershipScope.Personal, OwnerFamilyMember = new() { Name = "Elev" },
+            DisplayName = "Skola"
+        };
+        db.CalendarSources.Add(source);
+        await db.SaveChangesAsync();
+        var import = new ExternalCalendarEventService(_dbFactory, new CalendarNotifier(),
+            NullLogger<ExternalCalendarEventService>.Instance, _timeProvider);
+        var item = new ExternalCalendarEventInput
+        {
+            ExternalEventId = "stable", Title = homework ? "Matteläxa" : "Idrott",
+            TimeZoneId = "Europe/Stockholm", StartUtc = new(2027, 3, 28, 8, 0, 0, TimeSpan.Zero),
+            EndUtc = new(2027, 3, 28, 9, 0, 0, TimeSpan.Zero), IsAllDay = homework,
+            AllDayStartDate = homework ? new(2027, 3, 28) : null,
+            Description = homework ? "Söndag 28 mars 2027 kl: 10:25." : null
+        };
+        await import.ReconcileFullSnapshotAsync(source.Id, [item]);
+        return (new(source.Id, item.ExternalEventId, source.OwnerFamilyMemberId!.Value, sub.Endpoint,
+            sub.Auth, ScheduleReminderTiming.OneDay, Message: "Packa"), item, import);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScheduleCrudUsesLocalDaysAcrossDstAndSendsOnlyToOriginatingDevice(bool homework)
+    {
+        var (request, item, import) = await SchoolAsync(homework);
+        var other = await AddSubscriptionAsync("https://web.push.apple.com/other", true);
+        var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
+        var first = (await reminders.ExecuteAsync("create", null, request)).Items.Single();
+        first.Time.Should().Be(new TimeOnly(homework ? 9 : 10, 0));
+        first.Date.Should().Be(new DateOnly(2027, 3, 27));
+        await Assert.ThrowsAsync<ArgumentException>(() => reminders.ExecuteAsync("create", null, request));
+        (await reminders.ExecuteAsync("list", null, request with { Auth = "incorrect" })).Active.Should().BeFalse();
+        await Assert.ThrowsAsync<ArgumentException>(() => reminders.ExecuteAsync("delete", first.Id,
+            request with { Endpoint = other.Endpoint }));
+        var manual = request with { Timing = ScheduleReminderTiming.Custom, Date = new(2027, 3, 28), Time = new(2, 15) };
+        await Assert.ThrowsAsync<ArgumentException>(() => reminders.ExecuteAsync("create", null, manual));
+        manual = manual with { Date = new(2027, 3, 26), Time = new(17, 0) };
+        var both = await reminders.ExecuteAsync("create", null, manual);
+        both.Items.Should().HaveCount(2);
+        var id = both.Items.First().Id;
+        var edited = await reminders.ExecuteAsync("update", id, manual with { Time = new(16, 0), Message = "Ändrad" });
+        edited.Items.First().Time.Hour.Should().Be(16);
+        edited.Items.First().Message.Should().Be("Ändrad");
+        (await reminders.ExecuteAsync("delete", id, request)).Items.Should().ContainSingle();
+        item.Title = homework ? "Ny läxa" : "Ny lektion";
+        await import.ReconcileFullSnapshotAsync(request.SourceId, [item, item]);
+        var client = new RecordingWebPushClient((_, _) => new(true, 201, null, false, false));
+        var scheduler = CreateScheduler(client);
+        _timeProvider.SetUtcNow(new(2027, 3, 27, homework ? 8 : 9, 0, 0, TimeSpan.Zero));
+        await scheduler.RunOnceAsync();
+        await scheduler.RunOnceAsync();
+        var sent = client.SentPayloads.Single();
+        sent.SubscriptionId.Should().NotBe(other.Id);
+        using var payload = JsonDocument.Parse(sent.PayloadJson);
+        payload.RootElement.GetProperty("title").GetString().Should().Be((homework ? "Läxa" : "Lektion") + " · " + item.Title);
+        payload.RootElement.GetProperty("body").GetString().Should().Be("Packa");
+        payload.RootElement.GetProperty("url").GetString().Should().Be($"/schedule?datum=2027-03-28&member={request.OwnerId}");
+    }
+
+    [Fact]
+    public async Task ScheduleReimportMovesRelativeOnlyAndCancelsMissingUid()
+    {
+        var (request, item, import) = await SchoolAsync(false);
+        var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
+        await reminders.ExecuteAsync("create", null, request with { Timing = ScheduleReminderTiming.PreviousEvening });
+        await reminders.ExecuteAsync("create", null, request with
+            { Timing = ScheduleReminderTiming.Custom, Date = new(2027, 3, 26), Time = new(17, 0) });
+        item.StartUtc = item.StartUtc.AddDays(2);
+        item.EndUtc = item.EndUtc.AddDays(2);
+        await import.ReconcileFullSnapshotAsync(request.SourceId, [item]);
+        var rows = (await reminders.ExecuteAsync("list", null, request)).Items;
+        rows.Select(r => r.Date.Day).Should().Equal(26, 29);
+        rows.Select(r => r.Time.Hour).Should().Equal(17, 18);
+        item.ExternalEventId = "replacement";
+        await import.ReconcileFullSnapshotAsync(request.SourceId, [item]);
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.CalendarReminderDeliveries.ToListAsync()).Should().OnlyContain(d => d.Status == CalendarReminderDeliveryStatus.Cancelled);
+        (await reminders.ExecuteAsync("list", null, request with { ExternalEventId = "replacement" })).Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ScheduleDoesNotReplayMissedPushOrAcceptPastTimes()
+    {
+        var (request, _, _) = await SchoolAsync(false);
+        var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
+        await reminders.ExecuteAsync("create", null, request);
+        _timeProvider.SetUtcNow(new(2027, 3, 27, 9, 1, 0, TimeSpan.Zero));
+        var client = new RecordingWebPushClient((_, _) => new(true, 201, null, false, false));
+        await CreateScheduler(client).RunOnceAsync();
+        client.SentPayloads.Should().BeEmpty();
+        (await reminders.ExecuteAsync("list", null, request)).Items.Single().Status.Should().Be(CalendarReminderDeliveryStatus.Expired);
+        await Assert.ThrowsAsync<ArgumentException>(() => reminders.ExecuteAsync("create", null, request));
+    }
+
     private async Task<PushSubscriptionEntity> AddSubscriptionAsync(string endpoint, bool isActive)
     {
         using var db = _dbFactory.CreateDbContext();

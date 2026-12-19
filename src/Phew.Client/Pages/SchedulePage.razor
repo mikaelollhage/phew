@@ -1,0 +1,213 @@
+@page "/schedule"
+@using Phew.Client.Components.Schedule
+@using static Phew.Client.Components.Calendar.CalendarDisplayHelper
+@implements IDisposable
+@inject CalendarAndMenuClient Api
+@inject ActiveFamilyMemberContext Profile
+@inject LocalDateSyncService Clock
+@inject IJSRuntime JS
+
+<PageTitle>Skolschema – PHEW!</PageTitle>
+<section class="school" aria-label="Skolschema">
+    <header>
+        <div class="heading">
+            <h1 class="page-title">
+                <FluentIcon Value="@(new Icons.Regular.Size20.HatGraduation())" Color="Color.Custom" CustomColor="var(--rb-accent)" />
+                Skolschema
+            </h1>
+            <p>Lektioner, läxor och skoldagar</p>
+        </div>
+        @if (members.Count > 0)
+        {
+            <div class="profiles" role="group" aria-label="Välj familjemedlem">
+                @foreach (var member in members)
+                {
+                    <button class="profile" disabled="@(loading || failed)" aria-pressed="@(member.Id == selected ? "true" : "false")"
+                            @onclick="() => Select(member.Id)">
+                        <FamilyMemberLabel Name="@member.Name" ColorKey="@member.ColorKey" />
+                    </button>
+                }
+            </div>
+            <div class="calendar-view-switcher" role="group" aria-label="Schemavy">
+                @foreach (var (mode, label) in Views)
+                {
+                    <button class="calendar-view-tab @(view == mode ? "is-active" : "")"
+                            aria-pressed="@(view == mode ? "true" : "false")" disabled="@loading"
+                            @onclick="() => SwitchAsync(mode)">@label</button>
+                }
+            </div>
+            <div class="schedule-period">
+                <PeriodNavigation Label="Bläddra i schemat" Heading="@Heading" Disabled="loading"
+                                  Mode="@(view == CalendarViewMode.Day ? CalendarViewMode.Day : CalendarViewMode.Week)"
+                                  IsCurrent="@(view == CalendarViewMode.Day ? anchor == today : Week == CalendarWeek.FromDate(today))"
+                                  Previous="() => MoveAsync(-1)" Next="() => MoveAsync(1)"
+                                  Return="() => NavigateAsync(today, view)" />
+            </div>
+        }
+    </header>
+
+    @if (loading)
+    {
+        <p role="status">Hämtar schema…</p>
+    }
+    else if (failed)
+    {
+        <section class="detail-card" role="alert">
+            <p>Det gick inte att hämta schemat. Kontrollera anslutningen.</p>
+            <button class="btn-secondary-custom btn-md" @onclick="LoadAsync">Försök igen</button>
+        </section>
+    }
+    else if (members.Count == 0)
+    {
+        <section class="detail-card">
+            <h2>Inget skolschema anslutet</h2>
+            <p>Lägg till ett schema och koppla det till en familjemedlem.</p>
+            <a href="/calendar/sources" class="calendar-sources-link-btn">Hantera kalendrar</a>
+        </section>
+    }
+    else
+    {
+        @if (sources.All(s => !s.IsEnabled))
+        {
+            <p role="status">Schemat är inaktiverat. <a href="/calendar/sources">Hantera kalendrar</a></p>
+        }
+        else
+        {
+            @if (sources.Any(s => s.IsEnabled && s.SyncStatus == CalendarSyncStatus.Error))
+            {
+                <p role="alert">Alla scheman kunde inte uppdateras. Uppgifterna kan vara inaktuella.</p>
+            }
+            @if (lessons.Count == 0)
+            {
+                <p class="detail-card" role="status">Inga schemauppgifter för perioden.</p>
+            }
+            else
+            {
+                <ScheduleBoard Lessons="lessons" Anchor="anchor" View="view" Today="today"
+                               OnDay="date => NavigateAsync(date, CalendarViewMode.Day)" />
+            }
+        }
+        <footer>
+            <a href="/calendar/sources" class="calendar-sources-link-btn">Hantera kalendrar (@sources.Count)</a>
+            <button class="btn-secondary-custom btn-md" @onclick="RefreshAsync">Läs in igen</button>
+        </footer>
+    }
+</section>
+
+@code {
+    private static readonly (CalendarViewMode, string)[] Views =
+        [(CalendarViewMode.Week, "Vecka"), (CalendarViewMode.Day, "Dag"), (CalendarViewMode.Agenda, "Lista")];
+    private readonly CancellationTokenSource lifetime = new();
+    private CalendarViewMode view = CalendarViewMode.Week;
+    private DateOnly anchor;
+    private DateOnly today;
+    private CalendarWeek Week => CalendarWeek.FromDate(anchor);
+    private string Heading => view == CalendarViewMode.Day
+        ? $"{CalendarWeek.GetSwedishDayName(anchor)} {anchor.ToString("d MMM yyyy", SwedishCulture)}"
+        : $"v. {Week.IsoWeek} · {Week.WeekStartDate.ToString("d MMM", SwedishCulture)}–{Week.WeekEndDate.ToString("d MMM", SwedishCulture)}";
+    private ScheduleRangeResponseDto? data;
+    private List<FamilyMemberSummaryDto> members = [];
+    private List<IcsSubscriptionDto> sources = [];
+    private List<ScheduleLesson> lessons = [];
+    private int? selected;
+    private bool loading = true;
+    private bool failed;
+
+    [SupplyParameterFromQuery(Name = "datum")] public string? ScheduleDate { get; set; }
+    [SupplyParameterFromQuery(Name = "member")] public int? ScheduleMember { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        today = anchor = Clock.CurrentDate;
+        selected = ScheduleMember ?? Profile.ActiveFamilyMemberId;
+        if (DateOnly.TryParseExact(ScheduleDate, "yyyy-MM-dd", out var date) && date.Year is > 1 and < 9999)
+            anchor = date;
+        Clock.OnDateChanged += DateChanged;
+        await LoadAsync();
+    }
+
+    private void DateChanged(DateOnly date) => _ = InvokeAsync(async () =>
+    {
+        var follow = !loading && anchor == today;
+        today = date;
+        if (follow) await NavigateAsync(date, view);
+        StateHasChanged();
+    });
+
+    private Task RefreshAsync()
+    {
+        data = null;
+        return LoadAsync();
+    }
+
+    private Task SwitchAsync(CalendarViewMode mode) => NavigateAsync(anchor, mode);
+    private Task MoveAsync(int step) => NavigateAsync(anchor.AddDays(view == CalendarViewMode.Day ? step : step * 7), view);
+
+    private Task NavigateAsync(DateOnly date, CalendarViewMode mode)
+    {
+        anchor = date;
+        view = mode;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var start = Week.WeekStartDate;
+        var end = Week.WeekEndDate.AddDays(view == CalendarViewMode.Agenda ? 14 : 0);
+        failed = false;
+        if (data != null && start >= data.RangeStart && end <= data.RangeEnd)
+        {
+            Select(selected);
+            return;
+        }
+
+        loading = true;
+        try
+        {
+            var result = await Api.GetScheduleRangeAsync(start, end, ct: lifetime.Token);
+            if (result == null)
+            {
+                failed = true;
+                return;
+            }
+            data = result;
+            var owners = data.Sources.Select(s => s.OwnerFamilyMemberId).ToHashSet();
+            members = data.FamilyMembers.Where(m => owners.Contains(m.Id)).ToList();
+            if (selected == null && members.Count > 0)
+            {
+                try
+                {
+                    var stored = await JS.InvokeAsync<string?>("phew.getActiveCalendarMember");
+                    selected = ActiveFamilyMemberContext.ParsePreference(stored, members.Select(m => m.Id).ToList());
+                }
+                catch (JSException) { /* Storage may be disabled. */ }
+            }
+            Select(members.Any(m => m.Id == selected) ? selected : members.FirstOrDefault()?.Id);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            failed = true;
+        }
+        finally { loading = false; }
+    }
+
+    private void Select(int? id)
+    {
+        selected = id;
+        sources = data!.Sources.Where(s => s.OwnerFamilyMemberId == id).ToList();
+        var enabled = sources.Where(s => s.IsEnabled).Select(s => s.CalendarSourceId).ToHashSet();
+        var start = view == CalendarViewMode.Week ? Week.WeekStartDate : anchor;
+        var end = view == CalendarViewMode.Day ? anchor : Week.WeekEndDate.AddDays(view == CalendarViewMode.Agenda ? 14 : 0);
+        lessons = data.Items.Where(i => i.OwnerFamilyMemberId == id && enabled.Contains(i.CalendarSourceId)
+                && i.Date >= start && i.Date <= end)
+            .OrderBy(i => i.Date).ThenByDescending(i => i.IsAllDay).ThenBy(i => i.StartTime)
+            .Select(ScheduleLesson.From).ToList();
+    }
+
+    public void Dispose()
+    {
+        Clock.OnDateChanged -= DateChanged;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

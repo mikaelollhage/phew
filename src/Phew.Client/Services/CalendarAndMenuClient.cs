@@ -26,6 +26,16 @@ public sealed class CalendarAndMenuClient
         _connectivity = connectivity;
     }
 
+    public async Task<ScheduleReminderList> ScheduleRemindersAsync(string action, long? id, ScheduleReminderRequest request)
+    {
+        var url = $"/api/v1/calendar/schedules/reminders/{action}" + (id.HasValue ? $"?id={id}" : "");
+        using var response = await _http.PostAsJsonAsync(url, request);
+        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            throw new ArgumentException(await response.Content.ReadFromJsonAsync<string>());
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ScheduleReminderList>() ?? throw new HttpRequestException();
+    }
+
     public async Task<(CalendarWeekResponseDto? Data, bool FromCache)> GetCalendarWeekAsync(DateOnly weekDate, CancellationToken ct = default)
     {
         var week = CalendarWeek.FromDate(weekDate);

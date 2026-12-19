@@ -262,8 +262,11 @@ public sealed class IcsSubscriptionService
         var ownerId = isHousehold ? null : request.OwnerFamilyMemberId;
 
         // If a new URL was supplied, encrypt and store it first (fail closed before mutating metadata).
+        var feedChanged = false;
         if (newUrlValidation?.NormalizedUri != null)
         {
+            var previous = await _accountService.GetDecryptedTokensForBackendAsync(accountId, cancellationToken);
+            feedChanged = previous.AccessToken != newUrlValidation.NormalizedUri.AbsoluteUri;
             await _accountService.StoreAccountTokensAsync(
                 accountId,
                 new ExternalCalendarTokenInput { AccessToken = newUrlValidation.NormalizedUri.AbsoluteUri },
@@ -328,6 +331,17 @@ public sealed class IcsSubscriptionService
 
             if (cal.CalendarSource != null)
             {
+                if (cal.CalendarSource.SubscriptionType == CalendarSubscriptionType.Schedule &&
+                    (feedChanged || cal.CalendarSource.OwnerFamilyMemberId != ownerId ||
+                     request.SubscriptionType != CalendarSubscriptionType.Schedule))
+                {
+                    // A replacement feed or a different child must never inherit saved messages.
+                    var sourceId = cal.CalendarSource.Id;
+                    var reminders = await db.CalendarReminderDeliveries
+                        .Where(d => d.ScheduleEvent!.CalendarSourceId == sourceId)
+                        .ToListAsync(cancellationToken);
+                    db.CalendarReminderDeliveries.RemoveRange(reminders);
+                }
                 cal.CalendarSource.DisplayName = displayName;
                 cal.CalendarSource.SubscriptionType = request.SubscriptionType;
                 cal.CalendarSource.OwnershipScope = request.OwnershipScope;

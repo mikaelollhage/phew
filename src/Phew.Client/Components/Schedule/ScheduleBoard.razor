@@ -1,0 +1,234 @@
+@using static Phew.Client.Components.Calendar.CalendarDisplayHelper
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (View == CalendarViewMode.Agenda)
+{
+    @foreach (var week in Lessons.GroupBy(l => CalendarWeek.FromDate(l.Item.Date)))
+    {
+        <section class="agenda">
+            <h2>Vecka @week.Key.IsoWeek</h2>
+            @foreach (var day in week.GroupBy(l => l.Item.Date))
+            {
+                @DayHeading(day.Key)
+                @foreach (var lesson in day)
+                {
+                    @Card(lesson)
+                }
+            }
+        </section>
+    }
+}
+else
+{
+    var daily = View == CalendarViewMode.Day;
+    var dates = daily ? new[] { Anchor } : weekDates;
+    var timed = Lessons.Where(l => !l.Item.IsAllDay && l.End > l.Start).ToList();
+    var first = daily ? 0 : Math.Min(8, timed.Select(l => l.Start / 60).DefaultIfEmpty(8).Min());
+    var last = daily ? 24 : Math.Max(15, timed.Select(l => (l.End + 59) / 60).DefaultIfEmpty(15).Max());
+    var homework = Lessons.Where(l => l.Homework).ToList();
+
+    <AssignmentPreview Items="homework" Card="lesson => Card(lesson)" />
+    <div @ref="board" class="board @(daily ? "daily" : "weekly")" style="--days:@dates.Length">
+        @if (!daily)
+        {
+            <div class="window-nav" role="group" aria-label="Synliga skoldagar">
+                <button type="button" class="calendar-week-nav-btn" aria-label="Visa en dag tidigare"
+                        disabled="@(offset == 0)" @onclick="() => Shift(-1)">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+                <span aria-live="polite">@DateLabel(dates[offset]) – @DateLabel(dates[offset + 2])</span>
+                <button type="button" class="calendar-week-nav-btn" aria-label="Visa en dag senare"
+                        disabled="@(offset + 3 >= dates.Length)" @onclick="() => Shift(1)">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+        }
+        <div class="headers">
+            @foreach (var date in dates)
+            {
+                @DayHeading(date)
+            }
+        </div>
+        @if (Lessons.Any(l => !l.Homework && (l.Item.IsAllDay || l.End <= l.Start)))
+        {
+            <div class="untimed">
+                @foreach (var date in dates)
+                {
+                    <div class="@WindowClass(date)">
+                        @foreach (var lesson in byDate[date].Where(l => !l.Homework && (l.Item.IsAllDay || l.End <= l.Start)))
+                        {
+                            @Card(lesson)
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @if (timed.Count > 0)
+        {
+            <div class="timeline" @ref="timeline" tabindex="0" role="region" aria-label="Tidslinje">
+                <div class="hours">
+                    @for (var hour = first; hour < last; hour++)
+                    {
+                        <span>@($"{hour:00}:00")</span>
+                    }
+                </div>
+                @foreach (var date in dates)
+                {
+                    <div class="track @WindowClass(date) @(date == Today ? "today" : "")">
+                        @if (!byDate[date].Any(l => !l.Item.IsAllDay))
+                        {
+                            <p>Inga lektioner</p>
+                        }
+                        @foreach (var slot in ScheduleSlot.Arrange(byDate[date].Where(l => !l.Item.IsAllDay && l.End > l.Start)))
+                        {
+                            var lesson = slot.Lesson;
+                            var style = $"--start:{lesson.Start-first*60};--length:{lesson.End-lesson.Start};--lane:{slot.Column};--lanes:{slot.Columns}";
+                            @Card(lesson, style, slot.Columns > 1)
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @if (!daily)
+        {
+            <div class="legend">
+                @foreach (var lesson in timed.DistinctBy(l => l.Subject).Where(l => l.Code != null))
+                {
+                    <span style="--subject:@lesson.Color">@lesson.Subject</span>
+                }
+            </div>
+        }
+    </div>
+}
+
+<dialog @onclose="() => selected = null" class="modal-dialog-custom" aria-labelledby="lesson-title" @ref="dialog">
+    @if (selected is { } detail)
+    {
+        <ScheduleDetails Lesson="detail" />
+    }
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public List<ScheduleLesson> Lessons { get; set; } = [];
+    [Parameter] public DateOnly Anchor { get; set; }
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public CalendarViewMode View { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnDay { get; set; }
+    private ILookup<DateOnly, ScheduleLesson> byDate = default!;
+    private ScheduleLesson? selected;
+    private ElementReference dialog, timeline, board;
+    private DateOnly[] weekDates = [];
+    private DateOnly? windowAnchor;
+    private int offset;
+    private DotNetObjectReference<ScheduleBoard>? reference;
+    private string? swipeHandle;
+    private bool weeklyAttached;
+    private IJSObjectReference? module;
+    private bool scroll, open;
+
+    protected override void OnParametersSet()
+    {
+        byDate = Lessons.ToLookup(l => l.Item.Date);
+        if (View == CalendarViewMode.Week)
+        {
+            // Include intervening Saturday when Sunday has an event.
+            var last = Lessons.Select(l => CalendarWeek.GetDayIndex(l.Item.Date)).DefaultIfEmpty(4).Max();
+            weekDates = CalendarWeek.FromDate(Anchor).GetDates().Take(Math.Max(5, last + 1)).ToArray();
+            if (windowAnchor != Anchor)
+                offset = Math.Max(0, CalendarWeek.GetDayIndex(Anchor) - 2);
+            offset = Math.Min(offset, weekDates.Length - 3);
+            windowAnchor = Anchor;
+        }
+        else windowAnchor = null;
+        scroll = View == CalendarViewMode.Day && Lessons.Any(l => !l.Item.IsAllDay && l.End > l.Start);
+        selected = null;
+    }
+
+    private string WindowClass(DateOnly date) =>
+        View == CalendarViewMode.Week && (date < weekDates[offset] || date > weekDates[offset + 2])
+            ? "outside-window" : "";
+
+    private void Shift(int direction) => offset = Math.Clamp(offset + direction, 0, weekDates.Length - 3);
+
+    [JSInvokable]
+    public Task OnSwipeWeekAsync(int direction) => InvokeAsync(() =>
+    {
+        if (View != CalendarViewMode.Week) return;
+        Shift(direction);
+        StateHasChanged();
+    });
+
+    private static string DateLabel(DateOnly date) =>
+        $"{CalendarWeek.GetSwedishDayName(date)} {date.ToString("d MMM", SwedishCulture)}";
+
+    private RenderFragment DayHeading(DateOnly date) => @<button
+        class="day-heading @WindowClass(date) @(date == Today ? "today" : "") @(date == Anchor ? "selected" : "")"
+        aria-current="@(date == Today ? "date" : null)"
+        aria-label="@($"{DateLabel(date)}{(date == Today ? ", idag" : "")}{(date == Anchor ? ", vald" : "")}. Visa dag")"
+        @onclick="() => OnDay.InvokeAsync(date)">
+        <span class="long-date">@DateLabel(date)</span>
+        <span class="short-date">@GetShortSwedishDayName(date) @date.Day</span>
+        @if (date == Today) { <small>Idag</small> }
+    </button>;
+
+    private RenderFragment Card(ScheduleLesson lesson, string style = "", bool parallel = false) =>
+        @<button class="lesson @TitleClass(lesson) @(parallel ? "parallel" : "") @(lesson.Item.IsCancelled ? "cancelled" : lesson.Item.IsException ? "changed" : "")"
+                 style="--subject:@lesson.Color;@style" aria-haspopup="dialog"
+                 aria-label="@($"{DateLabel(lesson.Item.Date)} {lesson.Time} {lesson.Subject} {lesson.Group} {lesson.Status}")"
+                 @onclick="() => { selected = lesson; open = true; }">
+            @if (lesson.Status.Length > 0)
+            {
+                <b class="status">@lesson.Status</b>
+                <b class="marker" title="@lesson.Status" aria-hidden="true">@(lesson.Item.IsCancelled ? "×" : "↻")</b>
+            }
+            <strong class="full-title">@lesson.Subject</strong>
+            <strong class="short-title">@(lesson.Code ?? lesson.Subject)</strong>
+            @if (parallel)
+            {
+                <span class="split-time">@($"{lesson.Item.StartTime:HH:mm}")<br />@($"{lesson.Item.EndTime:HH:mm}")</span>
+            }
+            <span class="time">@(lesson.Homework ? DateLabel(lesson.Item.Date) : lesson.Time)</span>
+            <span class="metadata">@string.Join(" · ", new[] { lesson.Item.Location, lesson.Staff, lesson.Group?.Contains(':') == true ? lesson.Group : null }.Where(x => !string.IsNullOrEmpty(x)))</span>
+        </button>;
+
+    private static string TitleClass(ScheduleLesson lesson) => lesson.Code == null ? "" : lesson.Subject.Length switch
+    {
+        > 14 => "long-subject",
+        > 8 => "medium-subject",
+        _ => ""
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (weeklyAttached != (View == CalendarViewMode.Week))
+        {
+            weeklyAttached = View == CalendarViewMode.Week;
+            if (weeklyAttached)
+            {
+                reference ??= DotNetObjectReference.Create(this);
+                swipeHandle = await JS.InvokeAsync<string?>("phewSwipe.attach", board, reference,
+                    new { controlsSelector = ".window-nav", minHorizontalPx = 48, horizontalToVerticalRatio = 1.7 });
+            }
+            else await DetachAsync();
+        }
+        if (!open && !scroll) return;
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/schedule.js");
+        if (open) await module.InvokeVoidAsync("showLesson", dialog);
+        if (scroll) await module.InvokeVoidAsync("firstLesson", timeline);
+        open = scroll = false;
+    }
+
+    private async Task DetachAsync()
+    {
+        if (swipeHandle != null) await JS.InvokeVoidAsync("phewSwipe.detach", swipeHandle);
+        swipeHandle = null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await DetachAsync();
+        reference?.Dispose();
+        if (module != null) await module.DisposeAsync();
+    }
+}

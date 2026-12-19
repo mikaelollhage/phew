@@ -1,0 +1,36 @@
+.reminders {
+    border-top: 1px solid var(--rb-border);
+    margin-top: 18px;
+    padding-top: 8px;
+    color: var(--rb-text-secondary);
+    font-size: .86rem;
+    overflow-wrap: anywhere;
+}
+.heading, h3, .actions, .pair { display: flex; align-items: center; gap: 8px; }
+.heading { justify-content: space-between; flex-wrap: wrap; }
+h3, strong, label { color: var(--rb-text-primary); }
+h3 { font-size: .94rem; margin: 0; }
+button, a, h3 ::deep svg { color: var(--rb-accent); }
+button { min-height: 44px; padding: 0 5px; background: none; border: 0; cursor: pointer; font-weight: 600; }
+button:hover, a:hover { text-decoration: underline; }
+button:disabled { opacity: .6; }
+.actions { flex-wrap: wrap; justify-content: flex-end; }
+.actions span { margin-right: auto; }
+form, article { background: var(--rb-bg-base); padding: 12px; margin-top: 6px; border-radius: var(--rb-radius-md); }
+form, label { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.pair { flex-wrap: wrap; }
+.pair label { flex: 1 1 135px; min-width: 0; }
+input, select, .save {
+    border-radius: var(--rb-radius-md);
+    border: 1px solid var(--rb-border);
+    background-color: var(--rb-bg-card);
+    color: var(--rb-text-primary);
+    padding: 8px;
+    min-height: 44px;
+    font-size: 1rem;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+.save { width: auto; padding-inline: 16px; border-color: var(--rb-accent); }
+[role=alert] { color: var(--rb-text-primary); padding-block: 8px; font-weight: 600; }

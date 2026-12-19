@@ -1,0 +1,52 @@
+<nav class="calendar-week-nav" aria-label="@Label">
+    <button type="button" class="calendar-week-nav-btn calendar-prev-week-btn week-prev-btn"
+            id="@Id("prev-month-btn")" aria-label="Föregående @Unit" title="Föregående @Unit"
+            disabled="@Disabled" @onclick="Previous">
+        <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+    </button>
+    <div class="calendar-week-summary period" aria-live="polite" aria-atomic="true">
+        <span class="calendar-week-label" id="@Id("selected-month-label")">@Heading</span>
+        @if (!string.IsNullOrEmpty(Subheading))
+        {
+            <span class="calendar-week-range">@Subheading</span>
+        }
+    </div>
+    <button type="button" class="calendar-week-nav-btn calendar-next-week-btn week-next-btn"
+            id="@Id("next-month-btn")" aria-label="Nästa @Unit" title="Nästa @Unit"
+            disabled="@Disabled" @onclick="Next">
+        <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+    </button>
+    @if (!IsCurrent)
+    {
+        <div class="calendar-week-today-row">
+            <button type="button" class="calendar-today-week-btn" id="@Id("return-current-month-btn")"
+                    disabled="@Disabled" @onclick="Return">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>@ReturnLabel</span>
+            </button>
+        </div>
+    }
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Heading { get; set; } = "";
+    [Parameter] public string? Subheading { get; set; }
+    [Parameter] public string? MonthIdPrefix { get; set; }
+    [Parameter] public CalendarViewMode Mode { get; set; } = CalendarViewMode.Week;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter, EditorRequired] public bool IsCurrent { get; set; }
+    [Parameter, EditorRequired] public EventCallback Previous { get; set; }
+    [Parameter, EditorRequired] public EventCallback Next { get; set; }
+    [Parameter, EditorRequired] public EventCallback Return { get; set; }
+
+    private string? Id(string suffix) => MonthIdPrefix == null ? null : $"{MonthIdPrefix}-{suffix}";
+    private string Unit => Mode switch
+    {
+        CalendarViewMode.Day => "dag",
+        CalendarViewMode.Month => "månad",
+        CalendarViewMode.Agenda => "period",
+        _ => "vecka"
+    };
+    private string ReturnLabel => Mode == CalendarViewMode.Day ? "Gå till idag" : $"Gå till aktuell {Unit}";
+}

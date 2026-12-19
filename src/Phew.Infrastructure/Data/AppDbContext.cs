@@ -373,6 +373,13 @@ public class AppDbContext : DbContext
             entity.Property(e => e.AttemptCount).HasDefaultValue(0);
             entity.Property(e => e.LeaseToken).HasMaxLength(CalendarReminderDelivery.MaxLeaseTokenLength);
             entity.Property(e => e.LastError).HasMaxLength(CalendarReminderDelivery.MaxLastErrorLength);
+            entity.Property(e => e.ScheduleMessage).HasMaxLength(CalendarReminderDelivery.MaxMessageLength);
+            entity.HasOne(e => e.ScheduleEvent).WithMany().HasForeignKey(e => e.ScheduleEventId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.ScheduleEventId, e.PushSubscriptionId });
+            entity.ToTable(t => t.HasCheckConstraint("CK_Reminder_Target",
+                "(CalendarEventId IS NOT NULL AND ScheduleEventId IS NULL) OR " +
+                "(CalendarEventId IS NULL AND ScheduleEventId IS NOT NULL AND ScheduleOwnerId IS NOT NULL AND ScheduleTiming IS NOT NULL)"));
 
             entity.HasIndex(e => new
             {

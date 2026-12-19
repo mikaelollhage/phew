@@ -142,6 +142,24 @@ function performSwipe(el, startX, startY, endX, endY, opts = {}) {
     });
 }
 
+test('Schedule swipes follow responsive controls and ignore vertical scrolls and short drags', () => {
+    const { controller } = createFakeEnv();
+    const board = createFakeElement();
+    const nav = { offsetWidth: 0 };
+    board.querySelector = selector => selector === '.window-nav' ? nav : null;
+    const moves = [];
+    controller.attach(board, { invokeMethodAsync: (_, step) => { moves.push(step); } },
+        { controlsSelector: '.window-nav', minHorizontalPx: 48, horizontalToVerticalRatio: 1.7 });
+    performSwipe(board, 240, 100, 150, 100);
+    nav.offsetWidth = 320;
+    performSwipe(board, 240, 100, 150, 270);
+    performSwipe(board, 240, 100, 200, 105);
+    assert.deepEqual(moves, []);
+    performSwipe(board, 240, 100, 180, 110);
+    performSwipe(board, 180, 100, 240, 110);
+    assert.deepEqual(moves, [1, -1]);
+});
+
 test('Swipe left navigates one week forward (+1) once', () => {
     const { controller } = createFakeEnv();
     const el = createFakeElement(['calendar-days-list']);

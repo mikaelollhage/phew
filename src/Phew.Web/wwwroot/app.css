@@ -3098,10 +3098,11 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
     align-items: center;
     gap: 8px;
-    min-height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
     padding: 6px 12px;
-    padding-left: max(12px, env(safe-area-inset-left));
-    padding-right: max(12px, env(safe-area-inset-right));
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
     background-color: var(--rb-bg-surface);
     border-bottom: 1px solid var(--rb-border);
   }
@@ -3234,8 +3235,8 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    padding: 8px 10px 0;
-    padding-left: max(10px, env(safe-area-inset-left));
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 0;
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
     flex-shrink: 0;
   }
 
@@ -3298,8 +3299,8 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
 
 @media ((max-width: 1023.98px) and (max-height: 500px)), ((max-height: 500px) and (pointer: coarse)) {
   .app-mobile-header {
-    min-height: 48px;
-    padding-top: 4px;
+    min-height: calc(48px + env(safe-area-inset-top, 0px));
+    padding-top: calc(4px + env(safe-area-inset-top, 0px));
     padding-bottom: 4px;
   }
 
@@ -3307,14 +3308,14 @@ body.ingredient-touch-reordering .ingredient-drag-handle {
     position: absolute;
     top: 0;
     right: 0;
-    padding: 6px 10px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
   }
 
   .app-sidebar .brand-section {
     flex: none;
-    min-height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
     justify-content: flex-start;
-    padding: 6px 60px 6px max(16px, env(safe-area-inset-left));
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 60px 6px max(16px, env(safe-area-inset-left, 0px));
   }
 
   .app-sidebar .brand-link {
@@ -6342,19 +6343,8 @@ html.phew-circuit-disconnected .app-content {
 }
 
 .weekly-preview-week-nav {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
   margin-bottom: 10px;
   flex-shrink: 0;
-}
-
-.weekly-preview-prev-week-btn,
-.weekly-preview-this-week-btn,
-.weekly-preview-next-week-btn {
-  padding: 6px 12px;
-  font-size: 13px;
-  min-height: 36px;
 }
 
 .weekly-preview-feedback {
@@ -11764,10 +11754,24 @@ fluent-dialog.rating-modal-dialog::part(control) {
   line-height: 1.35;
 }
 
+.finance-month-bar {
+  background: var(--rb-bg-card);
+  border: 1px solid var(--rb-border);
+  border-radius: var(--rb-radius-md);
+  padding: 6px 10px;
+  box-shadow: var(--rb-shadow-sm);
+}
+
+.finance-month-bar .calendar-week-nav-btn {
+  background: var(--rb-btn-secondary-bg);
+  border-color: var(--rb-border);
+  color: var(--rb-btn-secondary-fg);
+}
+
 .calendar-week-today-row {
+  grid-column: 1 / -1;
   display: flex;
   justify-content: center;
-  margin-top: -2px;
 }
 
 .calendar-today-week-btn {
@@ -11779,7 +11783,7 @@ fluent-dialog.rating-modal-dialog::part(control) {
   border: 1px solid var(--rb-btn-secondary-border);
   border-radius: var(--rb-radius-sm);
   padding: 6px 12px;
-  min-height: 36px;
+  min-height: 44px;
   font-size: 13px;
   font-weight: 600;
   color: var(--rb-accent);
@@ -11795,6 +11799,11 @@ fluent-dialog.rating-modal-dialog::part(control) {
 .calendar-today-week-btn:focus-visible {
   outline: 2px solid var(--rb-focus-ring);
   outline-offset: 2px;
+}
+
+.calendar-today-week-btn:active:not(:disabled) {
+  background: var(--rb-accent-subtle);
+  border-color: var(--rb-accent);
 }
 
 .calendar-loading-state {
@@ -12401,10 +12410,6 @@ fluent-dialog.rating-modal-dialog::part(control) {
 @media (max-width: 768px), (pointer: coarse) {
   .calendar-new-event-btn {
     min-height: 44px;
-  }
-
-  .calendar-today-week-btn {
-    min-height: 40px;
   }
 
   .calendar-filter-section .calendar-filter-chip {

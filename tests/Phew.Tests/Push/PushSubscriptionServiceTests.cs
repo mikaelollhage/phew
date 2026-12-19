@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Phew.Core.Models;
 using Phew.Infrastructure.Push;
+using Phew.Infrastructure.Services;
 using Phew.Tests.Infrastructure;
 
 namespace Phew.Tests.Push;
@@ -172,6 +173,46 @@ public class PushSubscriptionServiceTests : IDisposable
         var sub = await db.PushSubscriptions.SingleAsync(s => s.Endpoint == endpoint);
         sub.IsActive.Should().BeTrue();
         sub.ConsecutiveFailures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ScheduleReminderUsesEncryptedWebPushWithShortTtl()
+    {
+        const string endpoint = "https://fcm.googleapis.com/fcm/send/school-test";
+        var sends = 0;
+        using var http = new HttpClient(new StubHttpMessageHandler(request =>
+        {
+            sends++;
+            request.RequestUri!.AbsoluteUri.Should().Be(endpoint);
+            request.Method.Should().Be(HttpMethod.Post);
+            request.Headers.GetValues("TTL").Single().Should().Be("35");
+            request.Headers.Authorization!.Scheme.Should().Be("vapid");
+            request.Content!.Headers.ContentEncoding.Should().Contain("aes128gcm");
+            return new(HttpStatusCode.Created);
+        }));
+        var client = new WebPushClient(http, _vapidKeyProvider, NullLogger<WebPushClient>.Instance, _timeProvider);
+        await SubscribeValidAsync(CreateService(client), endpoint);
+        await using var db = _dbFactory.CreateDbContext();
+        var device = await db.PushSubscriptions.SingleAsync();
+        var lesson = new ExternalCalendarEvent
+        {
+            CalendarSource = new() { Provider = CalendarSourceProvider.IcsSubscription,
+                SubscriptionType = CalendarSubscriptionType.Schedule, OwnershipScope = CalendarOwnershipScope.Personal,
+                OwnerFamilyMember = new() { Name = "Elev" }, DisplayName = "Skola" },
+            ExternalEventId = "lesson", Title = "Bild", StartUtc = _timeProvider.GetUtcNow().AddMinutes(1),
+            EndUtc = _timeProvider.GetUtcNow().AddHours(1)
+        };
+        db.ExternalCalendarEvents.Add(lesson);
+        await db.SaveChangesAsync();
+        var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
+        await reminders.ExecuteAsync("create", null, new(lesson.CalendarSourceId, "lesson",
+            lesson.CalendarSource.OwnerFamilyMemberId!.Value, endpoint, device.Auth, ScheduleReminderTiming.Start));
+        _timeProvider.Advance(TimeSpan.FromSeconds(70));
+        var scheduler = new CalendarReminderScheduler(_dbFactory, client, NullLogger<CalendarReminderScheduler>.Instance, _timeProvider);
+        await scheduler.RunOnceAsync();
+        await scheduler.RunOnceAsync();
+        sends.Should().Be(1);
+        (await db.CalendarReminderDeliveries.SingleAsync()).Status.Should().Be(CalendarReminderDeliveryStatus.Sent);
     }
 
     private PushSubscriptionService CreateService(IWebPushClient client) =>

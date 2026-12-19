@@ -79,7 +79,7 @@
         return 'Webbläsare';
     }
 
-    async function getEnvironmentState() {
+    async function getEnvironmentState(forReminder = false) {
         const isSupported = 'serviceWorker' in navigator &&
             'PushManager' in globalScope &&
             'Notification' in globalScope;
@@ -89,13 +89,15 @@
         const preference = readPushEnabledPreference();
 
         let endpoint = null;
+        let auth = null;
         if (isSupported) {
             try {
-                const reg = await navigator.serviceWorker.getRegistration('/') || await navigator.serviceWorker.ready;
+                const reg = await navigator.serviceWorker.getRegistration('/') || (!forReminder && await navigator.serviceWorker.ready);
                 if (reg && reg.pushManager) {
                     const sub = await reg.pushManager.getSubscription();
                     if (sub) {
                         endpoint = sub.endpoint;
+                        if (forReminder) auth = arrayBufferToBase64Url(sub.getKey("auth"));
                     }
                 }
             } catch {
@@ -109,6 +111,7 @@
             isStandalone: isStandalone,
             permission: permission,
             endpoint: endpoint,
+            ...(forReminder ? { auth } : {}),
             preference: preference
         };
     }

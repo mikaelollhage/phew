@@ -101,53 +101,6 @@
     white-space: nowrap;
 }
 
-.finance-month-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    background: var(--rb-bg-card);
-    border: 1px solid var(--rb-border);
-    border-radius: var(--rb-radius-md);
-    padding: 6px 10px;
-    box-shadow: var(--rb-shadow-sm);
-}
-
-.finance-month-nav-btn {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--rb-radius-sm);
-    border: 1px solid var(--rb-border);
-    background: var(--rb-btn-secondary-bg);
-    color: var(--rb-btn-secondary-fg);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.finance-month-nav-btn:hover {
-    background: var(--rb-btn-secondary-hover-bg);
-    border-color: var(--rb-btn-secondary-hover-border);
-}
-
-.finance-month-center {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    min-width: 0;
-}
-
-.finance-month-label {
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--rb-text-primary);
-}
-
 .finance-info-banner {
     display: flex;
     align-items: center;

@@ -214,6 +214,28 @@ public class WasmProductionComponentTests : TestContext
         });
     }
 
+    [Theory]
+    [InlineData("day", "Gå till idag", 2027, 3, 27)]
+    [InlineData("day", "Gå till idag", 2027, 10, 30)]
+    [InlineData("month", "Gå till aktuell månad", 2026, 12, 31)]
+    [InlineData("agenda", "Gå till aktuell period", 2027, 1, 3)]
+    public void CalendarPage_ReturnPreservesViewAndLocalPeriod(string view, string label, int year, int month, int day)
+    {
+        Services.GetRequiredService<LocalDateSyncService>()
+            .UpdateClientDate(new DateOnly(year, month, day), "Europe/Stockholm");
+        var cut = RenderComponent<CalendarPage>();
+        var tab = $"[data-view='{view}']";
+        cut.Find(tab).Click();
+        var initial = cut.Find(".calendar-week-summary").TextContent;
+        cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+        cut.Find(".calendar-next-week-btn").Click();
+        cut.Find(".calendar-today-week-btn").TextContent.Should().Contain(label);
+        cut.Find(".calendar-today-week-btn").Click();
+        cut.Find(tab).GetAttribute("aria-selected").Should().Be("true");
+        cut.Find(".calendar-week-summary").TextContent.Should().Be(initial);
+        cut.FindAll(".calendar-today-week-btn").Should().BeEmpty();
+    }
+
     [Fact]
     public void CalendarPage_ReturnToCurrentWeek_ShowsOnlyOnOtherWeeksAndNavigatesBack()
     {

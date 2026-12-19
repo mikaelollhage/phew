@@ -120,6 +120,8 @@ public class ExternalCalendarEventService
         SyncParticipants(db, entity, participantMemberIds);
 
         await db.SaveChangesAsync(cancellationToken);
+        if (source.SubscriptionType == CalendarSubscriptionType.Schedule)
+            await ScheduleReminderService.ReconcileAsync(db, source.Id, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         _notifier.NotifyChanged();
@@ -340,6 +342,8 @@ public class ExternalCalendarEventService
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        if (source.SubscriptionType == CalendarSubscriptionType.Schedule)
+            await ScheduleReminderService.ReconcileAsync(db, source.Id, now, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         _notifier.NotifyChanged();
@@ -366,12 +370,15 @@ public class ExternalCalendarEventService
             return false;
 
         var now = _timeProvider.GetUtcNow();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         entity.IsDeletedAtProvider = true;
         entity.IsCancelled = true;
         entity.LastSyncedAtUtc = now;
         entity.UpdatedAt = now;
 
         await db.SaveChangesAsync(cancellationToken);
+        await ScheduleReminderService.ReconcileAsync(db, calendarSourceId, now, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         _notifier.NotifyChanged();
         return true;
     }

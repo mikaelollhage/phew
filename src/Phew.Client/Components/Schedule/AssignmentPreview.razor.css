@@ -1,0 +1,21 @@
+.assignments {
+    background: var(--rb-bg-surface);
+    border: 1px solid var(--rb-border-subtle);
+    border-radius: var(--rb-radius-lg);
+    padding: 12px;
+    margin-bottom: 12px;
+}
+h2 { font-size: 1rem; margin: 0 0 6px; }
+small { padding: 2px 8px; background: var(--rb-accent-subtle); border-radius: var(--rb-radius-md); }
+.assignments ::deep .lesson {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin: 0;
+    background: transparent;
+    border-left: none;
+    border-bottom: 1px solid var(--rb-border-subtle);
+}
+.assignments ::deep .lesson span:empty { display: none; }

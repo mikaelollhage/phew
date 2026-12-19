@@ -1,0 +1,23 @@
+@if (Items.Count > 0)
+{
+    <section class="assignments" aria-labelledby="assignment-heading">
+        <h2 id="assignment-heading">Läxor och uppgifter <small>@Items.Count</small></h2>
+        @foreach (var lesson in Items.Take(expanded ? Items.Count : 2))
+        {
+            @Card(lesson)
+        }
+        @if (Items.Count > 2)
+        {
+            <button type="button" class="btn-secondary-custom btn-md" aria-expanded="@(expanded ? "true" : "false")"
+                    @onclick="() => expanded = !expanded">
+                @(expanded ? "Visa färre" : $"Visa alla {Items.Count}")
+            </button>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ScheduleLesson> Items { get; set; } = [];
+    [Parameter, EditorRequired] public RenderFragment<ScheduleLesson> Card { get; set; } = default!;
+    private bool expanded;
+}

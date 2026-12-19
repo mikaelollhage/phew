@@ -128,6 +128,7 @@ builder.Services.AddSingleton<ExternalCalendarSyncLock>();
 builder.Services.AddScoped<IExternalCalendarAccountService, ExternalCalendarAccountService>();
 builder.Services.AddScoped<IExternalCalendarSyncService, ExternalCalendarSyncService>();
 builder.Services.AddScoped<IcsSubscriptionService>();
+builder.Services.AddScoped<ScheduleReminderService>();
 builder.Services.AddScoped<ScheduleQueryService>();
 builder.Services.AddHostedService<IcsCalendarSyncBackgroundService>();
 builder.Services.AddScoped<TodoService>();

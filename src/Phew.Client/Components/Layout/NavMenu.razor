@@ -25,6 +25,11 @@
         <span>Kalender</span>
     </NavLink>
 
+    <NavLink class="nav-link-custom" href="schedule" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.HatGraduation())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Schema</span>
+    </NavLink>
+
     <NavLink class="nav-link-custom" href="todo" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.CheckboxChecked())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Att göra</span>

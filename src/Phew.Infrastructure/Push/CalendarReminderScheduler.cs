@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Phew.Core.Models;
 using Phew.Core.Services;
 using Phew.Infrastructure.Data;
+using Phew.Infrastructure.Services;
 
 namespace Phew.Infrastructure.Push;
 
@@ -63,7 +64,7 @@ public sealed class CalendarReminderScheduler
         var cutoff = utcNow - RetentionPeriod;
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
         var deleted = await db.CalendarReminderDeliveries
-            .Where(d => d.CreatedAt < cutoff)
+            .Where(d => d.CreatedAt < cutoff && (d.ScheduleEventId == null || d.ExpiresAtUtc < cutoff))
             .ExecuteDeleteAsync(cancellationToken);
 
         if (deleted > 0)
@@ -148,10 +149,10 @@ public sealed class CalendarReminderScheduler
         var eventIds = dueReminders.Select(r => r.Occurrence.CalendarEventId).Distinct().ToList();
         var existingKeys = (await db.CalendarReminderDeliveries
             .AsNoTracking()
-            .Where(d => eventIds.Contains(d.CalendarEventId) && d.ExpiresAtUtc > windowFloor)
+            .Where(d => d.CalendarEventId.HasValue && eventIds.Contains(d.CalendarEventId.Value) && d.ExpiresAtUtc > windowFloor)
             .Select(d => new
             {
-                d.CalendarEventId,
+                CalendarEventId = d.CalendarEventId!.Value,
                 d.OccurrenceOriginalDate,
                 d.ScheduledTriggerUtc,
                 d.PushSubscriptionId
@@ -292,7 +293,10 @@ public sealed class CalendarReminderScheduler
             if (preSend == null)
                 return;
 
-            var ttlSeconds = Math.Max(60, (int)Math.Ceiling((preSend.Delivery.ExpiresAtUtc - _timeProvider.GetUtcNow()).TotalSeconds));
+            var remaining = (preSend.Delivery.ExpiresAtUtc - _timeProvider.GetUtcNow()).TotalSeconds;
+            if (remaining <= 0) return;
+            var ttlSeconds = preSend.Delivery.ScheduleEventId.HasValue
+                ? (int)remaining : Math.Max(60, (int)Math.Ceiling(remaining));
             var result = await _webPushClient.SendAsync(
                 preSend.Subscription,
                 preSend.PayloadJson,
@@ -348,6 +352,31 @@ public sealed class CalendarReminderScheduler
         {
             await MarkStatusWithLeaseAsync(db, deliveryId, leaseToken, CalendarReminderDeliveryStatus.Cancelled, now, cancellationToken);
             return null;
+        }
+
+        if (delivery.ScheduleEventId is int eventId)
+        {
+            var item = await db.ExternalCalendarEvents.AsNoTracking()
+                .Include(e => e.CalendarSource).ThenInclude(s => s!.OwnerFamilyMember)
+                .SingleOrDefaultAsync(e => e.Id == eventId, cancellationToken);
+            if (item == null || !ScheduleReminderService.Available(item, delivery.ScheduleOwnerId) ||
+                delivery.ScheduleTiming is not {} timing ||
+                ScheduleReminderService.Trigger(item, timing, delivery.ScheduledTriggerUtc) != delivery.ScheduledTriggerUtc)
+            {
+                await MarkStatusWithLeaseAsync(db, deliveryId, leaseToken, CalendarReminderDeliveryStatus.Cancelled, now, cancellationToken);
+                return null;
+            }
+
+            var local = ScheduleReminderService.Anchor(item, IcsCalendarParser.ResolveTimeZone(item.TimeZoneId));
+            var kind = ScheduleAssignment.Matches(item.Title) ? "Läxa" : "Lektion";
+            var payload = JsonSerializer.Serialize(new
+            {
+                title = $"{kind} · {item.Title.Split('\n')[0].Trim()}",
+                body = delivery.ScheduleMessage ?? (item.IsAllDay ? $"{local:d/M}" : $"{local:d/M} kl. {local:HH:mm}"),
+                url = $"/schedule?datum={local:yyyy-MM-dd}&member={delivery.ScheduleOwnerId}",
+                tag = $"schedule-{delivery.Id}"
+            });
+            return new PreSendContext(delivery, subscription, payload);
         }
 
         var calendarEvent = await db.CalendarEvents
@@ -464,7 +493,7 @@ public sealed class CalendarReminderScheduler
                 subscription.UpdatedAt = now;
             }
         }
-        else if (result.IsTransientFailure)
+        else if (result.IsTransientFailure && (delivery.ScheduleEventId == null || result.StatusCode.HasValue))
         {
             delivery.AttemptCount += 1;
             var backoffIndex = Math.Clamp(delivery.AttemptCount - 1, 0, RetryBackoffSeconds.Length - 1);

@@ -75,42 +75,11 @@
 
     <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
 
-    <div class="finance-month-bar" role="region" aria-label="Välj månad">
-        <button type="button"
-                id="finance-prev-month-btn"
-                class="finance-month-nav-btn"
-                aria-label="Föregående månad"
-                title="Föregående månad"
-                @onclick="GoToPreviousMonthAsync">
-            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
-        </button>
-
-        <div class="finance-month-center">
-            <span id="finance-selected-month-label" class="finance-month-label">@FormattedSelectedMonth</span>
-        </div>
-
-        <button type="button"
-                id="finance-next-month-btn"
-                class="finance-month-nav-btn"
-                aria-label="Nästa månad"
-                title="Nästa månad"
-                @onclick="GoToNextMonthAsync">
-            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
-        </button>
+    <div class="finance-month-bar">
+        <PeriodNavigation Label="Välj månad" Mode="CalendarViewMode.Month" MonthIdPrefix="finance"
+                          Heading="@FormattedSelectedMonth" IsCurrent="IsCurrentMonth"
+                          Previous="GoToPreviousMonthAsync" Next="GoToNextMonthAsync" Return="GoToCurrentMonthAsync" />
     </div>
-
-    @if (!IsCurrentMonth)
-    {
-        <div class="calendar-week-today-row">
-            <button type="button"
-                    id="finance-return-current-month-btn"
-                    class="calendar-today-week-btn"
-                    @onclick="GoToCurrentMonthAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
-                <span>Gå till aktuell månad</span>
-            </button>
-        </div>
-    }
 
     @if (isFromCache)
     {

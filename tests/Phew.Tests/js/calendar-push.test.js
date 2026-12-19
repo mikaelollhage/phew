@@ -13,6 +13,14 @@ function test(name, fn) {
     tests.push({ name, fn });
 }
 
+test('only reminder requests include the device subscription auth key', async () => {
+    const { api } = loadCalendarPushHarness({ permission: 'granted' });
+    assert.equal((await api.getEnvironmentState()).auth, undefined);
+    const device = await api.getEnvironmentState(true);
+    assert.equal(device.endpoint, createFakeSubscription().endpoint);
+    assert.equal(device.auth, 'BwcHBwcHBwcHBwcHBwcHBw');
+});
+
 async function runAllTests() {
     let passed = 0;
     for (const t of tests) {

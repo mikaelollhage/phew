@@ -48,7 +48,7 @@
                             Skalat för @effectiveContext.TargetServings @effectiveContext.ServingsUnit (grundrecept: @effectiveContext.BaseServings @effectiveContext.ServingsUnit)
                         </p>
                     }
-                    else if (effectiveContext?.Origin == ShoppingProposalOrigin.WeeklyMenu && effectiveContext.CalendarWeek is { } week)
+                    else if (effectiveContext?.Origin == ShoppingProposalOrigin.WeeklyMenu && !effectiveContext.AllowWeekNavigation && effectiveContext.CalendarWeek is { } week)
                     {
                         <p class="weekly-shopping-preview-subtitle">
                             <span>Vecka @week.IsoWeek, @week.IsoYear</span>
@@ -70,28 +70,15 @@
 
             @if (effectiveContext is { Origin: ShoppingProposalOrigin.WeeklyMenu, AllowWeekNavigation: true, CalendarWeek: { } navWeek })
             {
-                <div class="weekly-preview-week-nav" role="navigation" aria-label="Välj vecka för inköpsförslag">
-                    <button type="button"
-                            class="btn-secondary-custom weekly-preview-prev-week-btn"
-                            disabled="@(IsLoading || IsSubmitting)"
-                            @onclick="@(() => OnNavigateWeek.InvokeAsync(navWeek.PreviousWeek().WeekStartDate))">
-                        ← Föregående vecka
-                    </button>
-                    @if (navWeek.WeekStartDate != CalendarWeek.FromDate(effectiveContext.ReferenceToday).WeekStartDate)
-                    {
-                        <button type="button"
-                                class="btn-secondary-custom weekly-preview-this-week-btn"
-                                disabled="@(IsLoading || IsSubmitting)"
-                                @onclick="@(() => OnNavigateWeek.InvokeAsync(CalendarWeek.FromDate(effectiveContext.ReferenceToday).WeekStartDate))">
-                            Denna vecka
-                        </button>
-                    }
-                    <button type="button"
-                            class="btn-secondary-custom weekly-preview-next-week-btn"
-                            disabled="@(IsLoading || IsSubmitting)"
-                            @onclick="@(() => OnNavigateWeek.InvokeAsync(navWeek.NextWeek().WeekStartDate))">
-                        Nästa vecka →
-                    </button>
+                var current = CalendarWeek.FromDate(effectiveContext.ReferenceToday);
+                <div class="weekly-preview-week-nav">
+                    <PeriodNavigation Label="Välj vecka för inköpsförslag"
+                                      Heading="@($"Vecka {navWeek.IsoWeek}, {navWeek.IsoYear}")"
+                                      Subheading="@CalendarDisplayHelper.FormatCompactDateRangeSwedish(navWeek)"
+                                      IsCurrent="@(navWeek == current)" Disabled="@(IsLoading || IsSubmitting)"
+                                      Previous="() => OnNavigateWeek.InvokeAsync(navWeek.PreviousWeek().WeekStartDate)"
+                                      Next="() => OnNavigateWeek.InvokeAsync(navWeek.NextWeek().WeekStartDate)"
+                                      Return="() => OnNavigateWeek.InvokeAsync(current.WeekStartDate)" />
                 </div>
             }
 

@@ -44,6 +44,41 @@ public class CalendarTimelineApiIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task ScheduleReminderApiScopesMessagesToVerifiedSubscription()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        using var scope = factory.Services.CreateScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var lesson = new ExternalCalendarEvent
+        {
+            CalendarSource = new() { Provider = CalendarSourceProvider.IcsSubscription,
+                SubscriptionType = CalendarSubscriptionType.Schedule, OwnershipScope = CalendarOwnershipScope.Personal,
+                OwnerFamilyMember = new() { Name = "Elev" }, DisplayName = "Skola" },
+            ExternalEventId = "lesson", Title = "Bild", StartUtc = DateTimeOffset.UtcNow.AddDays(2),
+            EndUtc = DateTimeOffset.UtcNow.AddDays(2).AddHours(1)
+        };
+        var sub = new PushSubscriptionEntity { Endpoint = "https://web.push.apple.com/example", Auth = "test", IsActive = true };
+        db.Add(lesson);
+        db.Add(sub);
+        await db.SaveChangesAsync();
+
+        const string url = "/api/v1/calendar/schedules/reminders/";
+        var input = new ScheduleReminderRequest(lesson.CalendarSourceId, "lesson",
+            lesson.CalendarSource.OwnerFamilyMemberId!.Value, sub.Endpoint, sub.Auth,
+            ScheduleReminderTiming.PreviousEvening, Message: "Packa");
+        using var created = await client.PostAsJsonAsync(url + "create", input);
+        created.EnsureSuccessStatusCode();
+        var row = (await created.Content.ReadFromJsonAsync<ScheduleReminderList>())!.Items.Single();
+        row.Message.Should().Be("Packa");
+        using var wrong = await client.PostAsJsonAsync(url + "list", input with { Auth = "wrong" });
+        (await wrong.Content.ReadFromJsonAsync<ScheduleReminderList>())!.Items.Should().BeEmpty();
+        using var deleted = await client.PostAsJsonAsync(url + $"delete?id={row.Id}", input);
+        deleted.EnsureSuccessStatusCode();
+        (await db.CalendarReminderDeliveries.AnyAsync(d => d.Id == row.Id)).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SharedSourceInitialization_ShouldBeAutomaticIdempotentAndPreserveExistingEvents()
     {
         int sharedSourceId;
