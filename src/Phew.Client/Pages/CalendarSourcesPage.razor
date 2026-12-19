@@ -98,7 +98,32 @@
             </section>
 
             <section class="calendar-sources-group" aria-label="Externa kalendrar">
-                <h2 class="calendar-sources-group-title">Externa kalendrar</h2>
+                <div class="calendar-sources-group-header">
+                    <h2 class="calendar-sources-group-title">Externa kalendrar &amp; ICS-prenumerationer</h2>
+                    <button type="button"
+                            class="btn-primary-custom btn-md calendar-ics-add-btn"
+                            disabled="@isSaving"
+                            @onclick="OpenCreateIcsDialog">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                        <span>Lägg till ICS</span>
+                    </button>
+                </div>
+
+                @if (icsSubscriptions.Count > 0)
+                {
+                    <div class="calendar-sources-list" data-section="ics-subscriptions">
+                        @foreach (var sub in icsSubscriptions)
+                        {
+                            @RenderIcsSubscriptionCard(sub)
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="settings-empty-state">
+                        Inga ICS-prenumerationer ännu. Lägg till en extern kalender (t.ex. SportAdmin) eller ett skolschema via https:// eller webcal://.
+                    </p>
+                }
 
                 @if (externalAccounts.Count > 0)
                 {
@@ -147,6 +172,163 @@
         </div>
     }
 </div>
+
+@if (showIcsModal)
+{
+    <div class="modal-backdrop-custom" @onclick="CloseIcsModal">
+        <div class="modal-dialog-custom calendar-ics-modal"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleIcsModalKeyDown"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="ics-modal-title">
+            <h3 id="ics-modal-title" class="calendar-delete-dialog-title">
+                @(editingIcsAccountId.HasValue ? "Redigera ICS-prenumeration" : "Lägg till ICS-prenumeration")
+            </h3>
+
+            @if (!string.IsNullOrWhiteSpace(icsFormError))
+            {
+                <div class="calendar-ics-form-error" role="alert">@icsFormError</div>
+            }
+
+            <div class="calendar-ics-form">
+                <div class="calendar-source-field">
+                    <label class="form-label-custom" for="ics-display-name">Visningsnamn</label>
+                    <input id="ics-display-name"
+                           type="text"
+                           class="form-input-custom"
+                           placeholder="T.ex. Sagas skolschema eller Fotboll P15"
+                           maxlength="@ExternalCalendarAccount.MaxDisplayNameLength"
+                           @bind="icsDisplayName"
+                           disabled="@isSaving" />
+                </div>
+
+                <div class="calendar-source-field">
+                    <label class="form-label-custom" for="ics-url">
+                        @(editingIcsAccountId.HasValue ? "Ny prenumerations-URL (valfritt)" : "Prenumerations-URL")
+                    </label>
+                    <input id="ics-url"
+                           type="url"
+                           class="form-input-custom"
+                           placeholder="https://... eller webcal://..."
+                           autocomplete="off"
+                           spellcheck="false"
+                           @bind="icsUrl"
+                           disabled="@isSaving" />
+                    <span class="calendar-ics-field-hint">
+                        @(editingIcsAccountId.HasValue
+                            ? "Lämna tomt för att behålla nuvarande krypterade adress. Sparade adresser visas aldrig igen."
+                            : "Stöder https:// och webcal://. Adressen krypteras på servern och visas aldrig i klartext.")
+                    </span>
+                </div>
+
+                <fieldset class="calendar-ics-type-fieldset">
+                    <legend class="form-label-custom">Användningsområde</legend>
+                    <div class="calendar-ics-type-grid">
+                        <label class="calendar-ics-type-option @(icsSubscriptionType == CalendarSubscriptionType.Calendar ? "is-selected" : "")">
+                            <input type="radio"
+                                   name="ics-subscription-type"
+                                   checked="@(icsSubscriptionType == CalendarSubscriptionType.Calendar)"
+                                   disabled="@isSaving"
+                                   @onchange="@(() => icsSubscriptionType = CalendarSubscriptionType.Calendar)" />
+                            <div class="calendar-ics-type-copy">
+                                <span class="calendar-ics-type-title">Kalender</span>
+                                <span class="calendar-ics-type-desc">Visas i familjekalendern tillsammans med övriga aktiviteter (t.ex. SportAdmin).</span>
+                            </div>
+                        </label>
+                        <label class="calendar-ics-type-option @(icsSubscriptionType == CalendarSubscriptionType.Schedule ? "is-selected" : "")">
+                            <input type="radio"
+                                   name="ics-subscription-type"
+                                   checked="@(icsSubscriptionType == CalendarSubscriptionType.Schedule)"
+                                   disabled="@isSaving"
+                                   @onchange="@(() => OnSelectScheduleType())" />
+                            <div class="calendar-ics-type-copy">
+                                <span class="calendar-ics-type-title">Schema</span>
+                                <span class="calendar-ics-type-desc">Hålls separat för schemavyn (t.ex. skolschema) och fyller inte familjekalendern.</span>
+                            </div>
+                        </label>
+                    </div>
+                </fieldset>
+
+                <div class="calendar-source-field">
+                    <label class="form-label-custom" for="ics-owner-select">Tillhör</label>
+                    <select id="ics-owner-select"
+                            class="form-input-custom"
+                            value="@icsOwnerSelection"
+                            disabled="@isSaving"
+                            @onchange="HandleIcsOwnerChanged">
+                        <option value="household">Gemensam (hushållet)</option>
+                        @foreach (var member in familyMembers)
+                        {
+                            <option value="@($"member:{member.Id}")">@member.Name</option>
+                        }
+                    </select>
+                    @if (icsSubscriptionType == CalendarSubscriptionType.Schedule && icsOwnerSelection == "household")
+                    {
+                        <span class="calendar-ics-field-hint">Tips: Koppla gärna skolscheman till rätt familjemedlem så de visas under rätt person i schemavyn.</span>
+                    }
+                </div>
+
+                <div class="calendar-source-field">
+                    <span class="form-label-custom">Färg</span>
+                    <ColorSwatchPicker Options="ColorOptions"
+                                       Label="Välj färg för prenumerationen"
+                                       Value="@icsColorKey"
+                                       ValueChanged="@(v => icsColorKey = v)"
+                                       AllowCustom="true"
+                                       Disabled="@isSaving" />
+                </div>
+
+                <div class="calendar-source-field">
+                    <label class="form-label-custom" for="ics-sync-interval">Synkroniseringsintervall</label>
+                    <select id="ics-sync-interval"
+                            class="form-input-custom"
+                            @bind="icsSyncIntervalMinutes"
+                            disabled="@isSaving">
+                        <option value="15">Var 15:e minut</option>
+                        <option value="30">Var 30:e minut</option>
+                        <option value="60">Varje timme (standard)</option>
+                        <option value="120">Varannan timme</option>
+                        <option value="360">Var 6:e timme</option>
+                        <option value="1440">En gång per dygn</option>
+                    </select>
+                </div>
+
+                <label class="calendar-filter-shared-label">
+                    <input type="checkbox"
+                           class="calendar-filter-shared-checkbox"
+                           @bind="icsIsEnabled"
+                           disabled="@isSaving" />
+                    <span>Synkronisering aktiverad</span>
+                </label>
+            </div>
+
+            <div class="calendar-delete-dialog-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-md"
+                        disabled="@isSaving"
+                        @onclick="CloseIcsModal">
+                    Avbryt
+                </button>
+                <button type="button"
+                        class="btn-primary-custom btn-md"
+                        disabled="@(isSaving || string.IsNullOrWhiteSpace(icsDisplayName) || (!editingIcsAccountId.HasValue && string.IsNullOrWhiteSpace(icsUrl)))"
+                        @onclick="SaveIcsSubscriptionAsync">
+                    @(isSaving ? "Sparar…" : (editingIcsAccountId.HasValue ? "Spara ändringar" : "Lägg till & synka"))
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="@(deleteIcsTarget != null)"
+               Title="@($"Ta bort {deleteIcsTarget?.DisplayName}?")"
+               Message="Prenumerationen och alla importerade händelser från detta ICS-flöde tas bort. Dina övriga kalendrar och lokalt skapade händelser påverkas inte."
+               ConfirmText="Ta bort prenumeration"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="ConfirmDeleteIcsAsync"
+               OnCancel="CancelDeleteIcs" />
 
 @if (deleteDialogPreview != null)
 {
@@ -232,8 +414,21 @@
     private List<FamilyMemberSummaryDto> familyMembers = [];
     private List<CalendarProviderSummaryDto> externalProviders = [];
     private List<ExternalCalendarAccountDto> externalAccounts = [];
+    private List<IcsSubscriptionDto> icsSubscriptions = [];
 
     private int? openMenuSourceId;
+    private int? syncingIcsAccountId;
+    private bool showIcsModal;
+    private int? editingIcsAccountId;
+    private string icsDisplayName = string.Empty;
+    private string icsUrl = string.Empty;
+    private CalendarSubscriptionType icsSubscriptionType = CalendarSubscriptionType.Calendar;
+    private string icsOwnerSelection = "household";
+    private string icsColorKey = FamilyMemberColorPalette.DefaultKey;
+    private int icsSyncIntervalMinutes = 60;
+    private bool icsIsEnabled = true;
+    private string? icsFormError;
+    private IcsSubscriptionDto? deleteIcsTarget;
     private int? editingSourceId;
     private string editDisplayName = string.Empty;
     private string editColorKey = FamilyMemberColorPalette.DefaultKey;
@@ -287,6 +482,7 @@
                 familyMembers = resp.FamilyMembers;
                 externalProviders = resp.ExternalProviders;
                 externalAccounts = resp.ExternalAccounts;
+                icsSubscriptions = resp.IcsSubscriptions;
             }
             else
             {
@@ -302,6 +498,381 @@
             isLoading = false;
         }
     }
+
+    private RenderFragment RenderIcsSubscriptionCard(IcsSubscriptionDto sub) => __builder =>
+    {
+        var color = FamilyMemberColorPalette.ResolveOrDefault(sub.EffectiveColorKey);
+        var isSyncingThis = syncingIcsAccountId == sub.AccountId;
+
+        <article class="calendar-source-card calendar-ics-card @(sub.IsEnabled ? "" : "is-disabled")" data-ics-account-id="@sub.AccountId" data-ics-type="@sub.SubscriptionType">
+            <div class="calendar-source-card-header">
+                <div class="calendar-source-identity">
+                    <span class="calendar-active-member-dot"
+                          style="@($"--member-color: {color.Hex};")"
+                          aria-hidden="true"></span>
+                    <div class="calendar-source-text">
+                        <div class="calendar-ics-title-row">
+                            <span class="calendar-source-name">@sub.DisplayName</span>
+                            <span class="calendar-ics-type-badge @(sub.SubscriptionType == CalendarSubscriptionType.Schedule ? "is-schedule" : "is-calendar")">
+                                @(sub.SubscriptionType == CalendarSubscriptionType.Schedule ? "Schema" : "Kalender")
+                            </span>
+                        </div>
+                        <span class="calendar-source-meta">@FormatIcsSubtitle(sub)</span>
+                    </div>
+                </div>
+                <span class="calendar-source-status-badge @GetSyncStatusCssClass(sub.SyncStatus)">
+                    @FormatSyncStatus(sub.SyncStatus)
+                </span>
+            </div>
+
+            <div class="calendar-ics-status-details">
+                @if (sub.LastSyncedAtUtc.HasValue)
+                {
+                    <span>Senast synkad: @FormatLocalTimestamp(sub.LastSyncedAtUtc.Value)</span>
+                }
+                else
+                {
+                    <span>Inte synkad ännu</span>
+                }
+                @if (sub.IsEnabled && sub.NextScheduledSyncAtUtc.HasValue)
+                {
+                    <span> · Nästa synk: @FormatLocalTimestamp(sub.NextScheduledSyncAtUtc.Value)</span>
+                }
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(sub.LastErrorMessage))
+            {
+                <div class="calendar-ics-error-box" role="status">
+                    @sub.LastErrorMessage
+                </div>
+            }
+
+            <div class="calendar-source-switch-row">
+                <span class="calendar-source-switch-label" id="@($"ics-switch-label-{sub.AccountId}")">
+                    @(sub.SubscriptionType == CalendarSubscriptionType.Schedule ? "Synkronisering aktiv (schemavy)" : "Synkronisering aktiv (familjekalender)")
+                </span>
+                <button type="button"
+                        role="switch"
+                        aria-checked="@(sub.IsEnabled ? "true" : "false")"
+                        aria-labelledby="@($"ics-switch-label-{sub.AccountId}")"
+                        class="calendar-toggle-switch @(sub.IsEnabled ? "is-on" : "")"
+                        disabled="@(isSaving || isSyncingThis)"
+                        @onclick="@(() => ToggleIcsEnabledAsync(sub))">
+                    <span class="calendar-toggle-switch-thumb" aria-hidden="true"></span>
+                </button>
+            </div>
+
+            <div class="calendar-ics-card-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-md calendar-ics-action-btn"
+                        disabled="@(isSaving || isSyncingThis || !sub.IsEnabled)"
+                        @onclick="@(() => SyncIcsNowAsync(sub))">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@(isSyncingThis ? "Synkar…" : "Synka nu")</span>
+                </button>
+                <button type="button"
+                        class="btn-secondary-custom btn-md calendar-ics-action-btn"
+                        disabled="@(isSaving || isSyncingThis)"
+                        @onclick="@(() => OpenEditIcsDialog(sub))">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Redigera</span>
+                </button>
+                <button type="button"
+                        class="btn-secondary-custom btn-md calendar-ics-action-btn is-danger"
+                        disabled="@(isSaving || isSyncingThis)"
+                        @onclick="@(() => RequestDeleteIcs(sub))">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>Ta bort</span>
+                </button>
+            </div>
+        </article>
+    };
+
+    private void OpenCreateIcsDialog()
+    {
+        editingIcsAccountId = null;
+        icsDisplayName = string.Empty;
+        icsUrl = string.Empty;
+        icsSubscriptionType = CalendarSubscriptionType.Calendar;
+        icsOwnerSelection = "household";
+        icsColorKey = FamilyMemberColorPalette.DefaultKey;
+        icsSyncIntervalMinutes = 60;
+        icsIsEnabled = true;
+        icsFormError = null;
+        showIcsModal = true;
+    }
+
+    private void OpenEditIcsDialog(IcsSubscriptionDto sub)
+    {
+        editingIcsAccountId = sub.AccountId;
+        icsDisplayName = sub.DisplayName;
+        icsUrl = string.Empty;
+        icsSubscriptionType = sub.SubscriptionType;
+        icsOwnerSelection = sub.OwnershipScope == CalendarOwnershipScope.Personal && sub.OwnerFamilyMemberId.HasValue
+            ? $"member:{sub.OwnerFamilyMemberId.Value}"
+            : "household";
+        icsColorKey = sub.EffectiveColorKey;
+        icsSyncIntervalMinutes = sub.SyncIntervalMinutes ?? 60;
+        icsIsEnabled = sub.IsEnabled;
+        icsFormError = null;
+        showIcsModal = true;
+    }
+
+    private void CloseIcsModal()
+    {
+        if (isSaving) return;
+        showIcsModal = false;
+        icsFormError = null;
+    }
+
+    private void HandleIcsModalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseIcsModal();
+        }
+    }
+
+    private void OnSelectScheduleType()
+    {
+        icsSubscriptionType = CalendarSubscriptionType.Schedule;
+        if (icsOwnerSelection == "household" && familyMembers.Count > 0)
+        {
+            icsOwnerSelection = $"member:{familyMembers[0].Id}";
+            icsColorKey = familyMembers[0].ColorKey;
+        }
+    }
+
+    private void HandleIcsOwnerChanged(ChangeEventArgs e)
+    {
+        icsOwnerSelection = e.Value?.ToString() ?? "household";
+        if (icsOwnerSelection.StartsWith("member:", StringComparison.Ordinal) &&
+            int.TryParse(icsOwnerSelection["member:".Length..], out var memberId))
+        {
+            var member = familyMembers.FirstOrDefault(m => m.Id == memberId);
+            if (member != null && !editingIcsAccountId.HasValue)
+            {
+                icsColorKey = member.ColorKey;
+            }
+        }
+    }
+
+    private (CalendarOwnershipScope Scope, int? OwnerId) ParseIcsOwnerSelection()
+    {
+        if (icsOwnerSelection.StartsWith("member:", StringComparison.Ordinal) &&
+            int.TryParse(icsOwnerSelection["member:".Length..], out var memberId) &&
+            memberId > 0)
+        {
+            return (CalendarOwnershipScope.Personal, memberId);
+        }
+
+        return (CalendarOwnershipScope.Household, null);
+    }
+
+    private async Task SaveIcsSubscriptionAsync()
+    {
+        isSaving = true;
+        icsFormError = null;
+        feedback.Clear();
+
+        try
+        {
+            var (scope, ownerId) = ParseIcsOwnerSelection();
+            if (editingIcsAccountId.HasValue)
+            {
+                var updated = await ApiClient.UpdateIcsSubscriptionAsync(editingIcsAccountId.Value, new UpdateIcsSubscriptionRequest
+                {
+                    DisplayName = icsDisplayName.Trim(),
+                    SubscriptionUrl = string.IsNullOrWhiteSpace(icsUrl) ? null : icsUrl.Trim(),
+                    SubscriptionType = icsSubscriptionType,
+                    OwnershipScope = scope,
+                    OwnerFamilyMemberId = ownerId,
+                    ColorKey = icsColorKey,
+                    IsEnabled = icsIsEnabled,
+                    SyncIntervalMinutes = icsSyncIntervalMinutes
+                });
+
+                ReplaceIcsInList(updated);
+                showIcsModal = false;
+                feedback.ShowSuccess($"ICS-prenumerationen \"{updated.DisplayName}\" uppdaterades.");
+            }
+            else
+            {
+                var created = await ApiClient.CreateIcsSubscriptionAsync(new CreateIcsSubscriptionRequest
+                {
+                    DisplayName = icsDisplayName.Trim(),
+                    SubscriptionUrl = icsUrl.Trim(),
+                    SubscriptionType = icsSubscriptionType,
+                    OwnershipScope = scope,
+                    OwnerFamilyMemberId = ownerId,
+                    ColorKey = icsColorKey,
+                    IsEnabled = icsIsEnabled,
+                    SyncIntervalMinutes = icsSyncIntervalMinutes
+                });
+
+                showIcsModal = false;
+                await LoadSourcesAsync();
+
+                if (created.InitialSync is { Succeeded: false })
+                {
+                    feedback.ShowError($"\"{created.Subscription.DisplayName}\" lades till, men första synkroniseringen misslyckades: {created.InitialSync.ErrorMessage}");
+                }
+                else
+                {
+                    feedback.ShowSuccess($"ICS-prenumerationen \"{created.Subscription.DisplayName}\" lades till.");
+                }
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            icsFormError = ex.Message;
+        }
+        catch
+        {
+            icsFormError = "Kunde inte spara ICS-prenumerationen. Kontrollera adressen och försök igen.";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task ToggleIcsEnabledAsync(IcsSubscriptionDto sub)
+    {
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var updated = await ApiClient.SetIcsSubscriptionEnabledAsync(sub.AccountId, !sub.IsEnabled);
+            ReplaceIcsInList(updated);
+            feedback.ShowSuccess(updated.IsEnabled
+                ? $"Synkronisering återupptogs för \"{updated.DisplayName}\"."
+                : $"Synkronisering pausades för \"{updated.DisplayName}\".");
+        }
+        catch (InvalidOperationException ex)
+        {
+            feedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte ändra synkroniseringsstatus.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task SyncIcsNowAsync(IcsSubscriptionDto sub)
+    {
+        syncingIcsAccountId = sub.AccountId;
+        feedback.Clear();
+        try
+        {
+            var result = await ApiClient.SyncIcsSubscriptionAsync(sub.AccountId);
+            await LoadSourcesAsync();
+            if (result.Succeeded)
+            {
+                feedback.ShowSuccess(result.NotModified
+                    ? $"\"{sub.DisplayName}\" är redan uppdaterad."
+                    : $"\"{sub.DisplayName}\" synkroniserades ({result.EventsUpserted} uppdaterade, {result.EventsDeleted} borttagna).");
+            }
+            else
+            {
+                feedback.ShowError(result.ErrorMessage ?? "Synkroniseringen misslyckades.");
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            feedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte synkronisera ICS-prenumerationen.");
+        }
+        finally
+        {
+            syncingIcsAccountId = null;
+        }
+    }
+
+    private void RequestDeleteIcs(IcsSubscriptionDto sub) => deleteIcsTarget = sub;
+
+    private void CancelDeleteIcs() => deleteIcsTarget = null;
+
+    private async Task ConfirmDeleteIcsAsync()
+    {
+        if (deleteIcsTarget == null) return;
+        var target = deleteIcsTarget;
+        deleteIcsTarget = null;
+        isSaving = true;
+        feedback.Clear();
+
+        try
+        {
+            await ApiClient.DeleteIcsSubscriptionAsync(target.AccountId);
+            icsSubscriptions.RemoveAll(s => s.AccountId == target.AccountId);
+            await LoadSourcesAsync();
+            feedback.ShowSuccess($"ICS-prenumerationen \"{target.DisplayName}\" togs bort.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            feedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte ta bort ICS-prenumerationen.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void ReplaceIcsInList(IcsSubscriptionDto updated)
+    {
+        var idx = icsSubscriptions.FindIndex(s => s.AccountId == updated.AccountId);
+        if (idx >= 0)
+            icsSubscriptions[idx] = updated;
+        else
+            icsSubscriptions.Add(updated);
+    }
+
+    private static string FormatIcsSubtitle(IcsSubscriptionDto sub)
+    {
+        var parts = new List<string>();
+        parts.Add(sub.OwnershipScope == CalendarOwnershipScope.Household
+            ? "Gemensam"
+            : (string.IsNullOrWhiteSpace(sub.OwnerName) ? "Personlig" : sub.OwnerName));
+
+        if (!string.IsNullOrWhiteSpace(sub.HostHint))
+            parts.Add(sub.HostHint);
+
+        if (sub.EventCount > 0)
+            parts.Add($"{sub.EventCount} {(sub.EventCount == 1 ? "post" : "poster")}");
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatSyncStatus(CalendarSyncStatus status) => status switch
+    {
+        CalendarSyncStatus.Synced => "Synkad",
+        CalendarSyncStatus.Syncing => "Synkar…",
+        CalendarSyncStatus.Error => "Fel",
+        CalendarSyncStatus.Disabled => "Pausad",
+        _ => "Väntar"
+    };
+
+    private static string GetSyncStatusCssClass(CalendarSyncStatus status) => status switch
+    {
+        CalendarSyncStatus.Error => "is-error",
+        CalendarSyncStatus.Disabled => "is-disabled",
+        CalendarSyncStatus.Pending or CalendarSyncStatus.Syncing => "is-pending",
+        _ => ""
+    };
+
+    private static string FormatLocalTimestamp(DateTimeOffset utc) =>
+        utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
     private RenderFragment RenderExternalAccountGroup(ExternalCalendarAccountDto account) => __builder =>
     {

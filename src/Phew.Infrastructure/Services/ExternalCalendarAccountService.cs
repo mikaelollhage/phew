@@ -307,6 +307,7 @@ public sealed class ExternalCalendarAccountService : IExternalCalendarAccountSer
                 var source = new CalendarSource
                 {
                     Provider = account.Provider,
+                    SubscriptionType = item.SubscriptionType,
                     OwnershipScope = account.OwnershipScope,
                     OwnerFamilyMemberId = account.OwnerFamilyMemberId,
                     ExternalCalendarAccountId = account.Id,
@@ -332,6 +333,7 @@ public sealed class ExternalCalendarAccountService : IExternalCalendarAccountSer
                     Description = TrimOrNull(item.Description, ExternalCalendar.MaxDescriptionLength, "Beskrivning"),
                     ProviderColorHex = TrimOrNull(item.ProviderColorHex, ExternalCalendar.MaxColorHexLength, "Färgkod"),
                     IsReadOnly = item.IsReadOnly,
+                    SyncIntervalMinutes = item.SyncIntervalMinutes,
                     CreatedAt = now,
                     UpdatedAt = now
                 };

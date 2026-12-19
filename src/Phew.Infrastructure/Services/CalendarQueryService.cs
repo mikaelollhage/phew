@@ -65,11 +65,14 @@ public class CalendarQueryService
 
         if (effectiveCriteria.IncludeExternalEvents)
         {
+            // Regular family calendar timeline strictly excludes Schedule-type subscriptions
+            // (e.g. school timetables), which are served via ScheduleQueryService for SCH-1.
             var externalEvents = await _externalEventService.GetInRangeAsync(
                 rangeStart,
                 rangeEnd,
                 includeDisabledSources: effectiveCriteria.IncludeDisabledSources,
                 includeCancelledOrDeleted: effectiveCriteria.IncludeCancelledEvents,
+                subscriptionType: CalendarSubscriptionType.Calendar,
                 cancellationToken: cancellationToken);
 
             foreach (var ext in externalEvents)

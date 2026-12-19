@@ -46,6 +46,13 @@ public static class CalendarProviderCatalog
             IsExternal: true,
             SupportsIncrementalSync: true,
             SupportsWriteBack: false,
+            RequiresServerSideCredentials: true),
+        new(
+            Provider: CalendarSourceProvider.IcsSubscription,
+            DisplayName: "ICS / iCalendar-prenumeration",
+            IsExternal: true,
+            SupportsIncrementalSync: true,
+            SupportsWriteBack: false,
             RequiresServerSideCredentials: true)
     ];
 

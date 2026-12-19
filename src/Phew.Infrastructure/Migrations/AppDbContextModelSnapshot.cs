@@ -376,6 +376,11 @@ namespace Phew.Infrastructure.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
+                    b.Property<int>("SubscriptionType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("SyncMetadataJson")
                         .HasMaxLength(4000)
                         .HasColumnType("TEXT");
@@ -413,6 +418,9 @@ namespace Phew.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_CalendarSources_Household_Provider_ExternalCalendarId")
                         .HasFilter("\"ExternalCalendarAccountId\" IS NULL AND \"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL");
+
+                    b.HasIndex("SubscriptionType", "IsEnabled")
+                        .HasDatabaseName("IX_CalendarSources_SubscriptionType_IsEnabled");
 
                     b.HasIndex("Provider", "OwnerFamilyMemberId", "ExternalCalendarId")
                         .IsUnique()
@@ -601,6 +609,11 @@ namespace Phew.Infrastructure.Migrations
                     b.Property<int>("CalendarSourceId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("ConsecutiveFailureCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<long>("CreatedAt")
                         .HasColumnType("INTEGER");
 
@@ -624,11 +637,21 @@ namespace Phew.Infrastructure.Migrations
                     b.Property<long?>("LastSuccessfulSyncAt")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("LastSyncAttemptAtUtc")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LastSyncError")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("LastSyncErrorCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastSyncOutcomeMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("NextScheduledSyncAtUtc")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ProviderCalendarIdentifier")
@@ -644,6 +667,9 @@ namespace Phew.Infrastructure.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("SyncIntervalMinutes")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("UpdatedAt")
                         .HasColumnType("INTEGER");
 
@@ -652,6 +678,9 @@ namespace Phew.Infrastructure.Migrations
                     b.HasIndex("CalendarSourceId")
                         .IsUnique()
                         .HasDatabaseName("IX_ExternalCalendars_CalendarSourceId");
+
+                    b.HasIndex("NextScheduledSyncAtUtc")
+                        .HasDatabaseName("IX_ExternalCalendars_NextScheduledSyncAtUtc");
 
                     b.HasIndex("ExternalCalendarAccountId", "ProviderCalendarIdentifier")
                         .IsUnique()
@@ -735,7 +764,7 @@ namespace Phew.Infrastructure.Migrations
 
                     b.ToTable("ExternalCalendarAccounts", t =>
                         {
-                            t.HasCheckConstraint("CK_ExternalCalendarAccounts_ExternalProvider", "Provider IN (1, 2, 3)");
+                            t.HasCheckConstraint("CK_ExternalCalendarAccounts_ExternalProvider", "Provider IN (1, 2, 3, 5)");
 
                             t.HasCheckConstraint("CK_ExternalCalendarAccounts_Ownership", "(IsHouseholdAccount = 1 AND OwnerFamilyMemberId IS NULL) OR (IsHouseholdAccount = 0 AND OwnerFamilyMemberId IS NOT NULL)");
                         });

@@ -9,7 +9,18 @@ public enum CalendarSourceProvider
     GoogleCalendar = 1,
     MicrosoftOutlook = 2,
     AppleICloud = 3,
-    SharedFamily = 4
+    SharedFamily = 4,
+    IcsSubscription = 5
+}
+
+/// <summary>
+/// Distinguishes ordinary calendar feeds from structured recurring schedules (such as school timetables).
+/// Schedule subscriptions share the same ICS sync engine but are excluded from the regular family calendar.
+/// </summary>
+public enum CalendarSubscriptionType
+{
+    Calendar = 0,
+    Schedule = 1
 }
 
 /// <summary>
@@ -94,6 +105,8 @@ public class CalendarSource
 
     public CalendarSourceProvider Provider { get; set; } = CalendarSourceProvider.NativePhew;
 
+    public CalendarSubscriptionType SubscriptionType { get; set; } = CalendarSubscriptionType.Calendar;
+
     public CalendarOwnershipScope OwnershipScope { get; set; } = CalendarOwnershipScope.Household;
 
     /// <summary>
@@ -167,7 +180,8 @@ public class CalendarSource
     public bool IsExternalProvider =>
         Provider is CalendarSourceProvider.GoogleCalendar
             or CalendarSourceProvider.MicrosoftOutlook
-            or CalendarSourceProvider.AppleICloud;
+            or CalendarSourceProvider.AppleICloud
+            or CalendarSourceProvider.IcsSubscription;
 }
 
 /// <summary>
@@ -285,6 +299,7 @@ public class ExternalCalendarEventParticipant
 public sealed class CalendarSourceInput
 {
     public CalendarSourceProvider Provider { get; set; } = CalendarSourceProvider.NativePhew;
+    public CalendarSubscriptionType SubscriptionType { get; set; } = CalendarSubscriptionType.Calendar;
     public CalendarOwnershipScope OwnershipScope { get; set; } = CalendarOwnershipScope.Household;
     public int? OwnerFamilyMemberId { get; set; }
     public int? ExternalCalendarAccountId { get; set; }

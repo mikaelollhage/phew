@@ -40,6 +40,7 @@ public sealed class CalendarSourceDto
 {
     public int Id { get; set; }
     public CalendarSourceProvider Provider { get; set; }
+    public CalendarSubscriptionType SubscriptionType { get; set; } = CalendarSubscriptionType.Calendar;
     public CalendarOwnershipScope OwnershipScope { get; set; }
     public int? OwnerFamilyMemberId { get; set; }
     public string? OwnerName { get; set; }
@@ -129,6 +130,7 @@ public sealed class CalendarSourcesResponseDto
     public List<FamilyMemberSummaryDto> FamilyMembers { get; set; } = new();
     public List<CalendarProviderSummaryDto> ExternalProviders { get; set; } = new();
     public List<ExternalCalendarAccountDto> ExternalAccounts { get; set; } = new();
+    public List<IcsSubscriptionDto> IcsSubscriptions { get; set; } = new();
 }
 
 public sealed class UpdateCalendarSourceRequest

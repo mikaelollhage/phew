@@ -159,6 +159,7 @@ public class ExternalCalendarEventService
         DateOnly rangeEnd,
         bool includeDisabledSources = false,
         bool includeCancelledOrDeleted = false,
+        CalendarSubscriptionType? subscriptionType = null,
         CancellationToken cancellationToken = default)
     {
         if (rangeEnd < rangeStart)
@@ -189,6 +190,12 @@ public class ExternalCalendarEventService
             query = query.Where(e => e.CalendarSource != null && e.CalendarSource.IsEnabled);
         }
 
+        if (subscriptionType.HasValue)
+        {
+            var targetType = subscriptionType.Value;
+            query = query.Where(e => e.CalendarSource != null && e.CalendarSource.SubscriptionType == targetType);
+        }
+
         if (!includeCancelledOrDeleted)
         {
             query = query.Where(e => !e.IsCancelled && !e.IsDeletedAtProvider);
@@ -198,6 +205,145 @@ public class ExternalCalendarEventService
             .OrderBy(e => e.StartUtc)
             .ThenBy(e => e.Id)
             .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Atomically reconciles a full feed snapshot (such as an ICS/iCalendar feed) for a single external
+    /// <see cref="CalendarSource"/> inside one transaction: upserts all events in the snapshot without
+    /// creating duplicates and marks any previously imported active events absent from the snapshot
+    /// as deleted at the provider.
+    /// </summary>
+    public async Task<(int Upserted, int Deleted)> ReconcileFullSnapshotAsync(
+        int calendarSourceId,
+        IReadOnlyList<ExternalCalendarEventInput> snapshotEvents,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshotEvents);
+        if (calendarSourceId <= 0)
+            throw new ArgumentException("Ogiltigt kalenderkälle-ID.", nameof(calendarSourceId));
+
+        foreach (var ev in snapshotEvents)
+        {
+            ev.CalendarSourceId = calendarSourceId;
+            ValidateInput(ev);
+        }
+
+        var now = _timeProvider.GetUtcNow();
+
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var source = await db.CalendarSources
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == calendarSourceId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Kalenderkälla med ID {calendarSourceId} hittades inte.");
+
+        if (!source.IsExternalProvider)
+        {
+            throw new ArgumentException(
+                "Externa kalenderhändelser kan endast kopplas till en extern kalenderkälla.",
+                nameof(calendarSourceId));
+        }
+
+        var existingEvents = await db.ExternalCalendarEvents
+            .Include(e => e.Participants)
+            .Where(e => e.CalendarSourceId == calendarSourceId)
+            .ToListAsync(cancellationToken);
+
+        var existingByExternalId = existingEvents.ToDictionary(e => e.ExternalEventId, StringComparer.Ordinal);
+        var seenExternalIds = new HashSet<string>(StringComparer.Ordinal);
+        var upserted = 0;
+
+        // Pre-validate all referenced family member IDs in a single query
+        var allReferencedMemberIds = snapshotEvents
+            .SelectMany(e => (e.ParticipantMemberIds ?? []).Concat(e.OwnerFamilyMemberId.HasValue ? [e.OwnerFamilyMemberId.Value] : []))
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        var validMemberIds = allReferencedMemberIds.Count > 0
+            ? (await db.FamilyMembers.AsNoTracking()
+                .Where(m => allReferencedMemberIds.Contains(m.Id))
+                .Select(m => m.Id)
+                .ToListAsync(cancellationToken)).ToHashSet()
+            : new HashSet<int>();
+
+        foreach (var input in snapshotEvents)
+        {
+            var normalizedExternalId = input.ExternalEventId.Trim();
+            if (!seenExternalIds.Add(normalizedExternalId))
+                continue;
+
+            var participantMemberIds = NormalizeParticipantIds(input.ParticipantMemberIds)
+                .Where(validMemberIds.Contains)
+                .ToList();
+
+            var ownerMemberId = input.OwnerFamilyMemberId.HasValue && validMemberIds.Contains(input.OwnerFamilyMemberId.Value)
+                ? input.OwnerFamilyMemberId
+                : null;
+
+            if (!existingByExternalId.TryGetValue(normalizedExternalId, out var entity))
+            {
+                entity = new ExternalCalendarEvent
+                {
+                    CalendarSourceId = calendarSourceId,
+                    ExternalEventId = normalizedExternalId,
+                    CreatedAt = now
+                };
+                db.ExternalCalendarEvents.Add(entity);
+                existingByExternalId[normalizedExternalId] = entity;
+            }
+
+            var syncedAt = input.LastSyncedAtUtc ?? now;
+            entity.ExternalSeriesMasterId = TrimOrNull(input.ExternalSeriesMasterId, ExternalCalendarEvent.MaxExternalSeriesMasterIdLength);
+            entity.Title = input.Title.Trim();
+            entity.Description = TrimOrNull(input.Description, ExternalCalendarEvent.MaxDescriptionLength);
+            entity.StartUtc = input.StartUtc;
+            entity.EndUtc = input.EndUtc;
+            entity.AllDayStartDate = input.IsAllDay
+                ? (input.AllDayStartDate ?? DateOnly.FromDateTime(input.StartUtc.UtcDateTime))
+                : null;
+            entity.AllDayEndDateExclusive = input.IsAllDay
+                ? input.AllDayEndDateExclusive
+                : null;
+            entity.TimeZoneId = string.IsNullOrWhiteSpace(input.TimeZoneId)
+                ? ExternalCalendarEvent.DefaultTimeZoneId
+                : input.TimeZoneId.Trim();
+            entity.IsAllDay = input.IsAllDay;
+            entity.Location = TrimOrNull(input.Location, ExternalCalendarEvent.MaxLocationLength);
+            entity.IsCancelled = input.IsCancelled;
+            entity.IsDeletedAtProvider = input.IsDeletedAtProvider;
+            entity.RecurrenceRule = TrimOrNull(input.RecurrenceRule, ExternalCalendarEvent.MaxRecurrenceRuleLength);
+            entity.ProviderRecurrenceReference = TrimOrNull(input.ProviderRecurrenceReference, ExternalCalendarEvent.MaxProviderRecurrenceReferenceLength);
+            entity.ProviderETag = TrimOrNull(input.ProviderETag, ExternalCalendarEvent.MaxProviderETagLength);
+            entity.IsProviderPrivate = input.IsProviderPrivate;
+            entity.VisibilityOverride = input.VisibilityOverride;
+            entity.OwnerFamilyMemberId = ownerMemberId;
+            entity.LastSyncedAtUtc = syncedAt;
+            entity.UpdatedAt = now;
+
+            SyncParticipants(db, entity, participantMemberIds);
+            upserted++;
+        }
+
+        var deleted = 0;
+        foreach (var existing in existingEvents)
+        {
+            if (!seenExternalIds.Contains(existing.ExternalEventId) && !existing.IsDeletedAtProvider)
+            {
+                existing.IsDeletedAtProvider = true;
+                existing.IsCancelled = true;
+                existing.LastSyncedAtUtc = now;
+                existing.UpdatedAt = now;
+                deleted++;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        _notifier.NotifyChanged();
+        return (upserted, deleted);
     }
 
     public async Task<bool> MarkDeletedAtProviderAsync(

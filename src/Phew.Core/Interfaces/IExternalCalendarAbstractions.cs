@@ -96,7 +96,9 @@ public sealed record ExternalCalendarEventsFetchResult(
     string? NextPageToken = null,
     bool RequiresFullResync = false,
     ExternalCalendarErrorCode ErrorCode = ExternalCalendarErrorCode.None,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    bool NotModified = false,
+    bool IsFullSnapshot = false);
 
 public sealed record ExternalDisconnectResult(
     bool Succeeded,
@@ -207,7 +209,8 @@ public sealed record ExternalCalendarSyncOutcome(
     int EventsUpserted,
     int EventsDeleted,
     ExternalCalendarErrorCode ErrorCode = ExternalCalendarErrorCode.None,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    bool NotModified = false);
 
 /// <summary>
 /// Prepares provider-independent synchronization orchestration for external calendar accounts and calendars.

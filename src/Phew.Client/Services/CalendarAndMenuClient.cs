@@ -918,6 +918,101 @@ public sealed class CalendarAndMenuClient
             ?? new CalendarSourceDeleteResultDto { Deleted = true, DeletedSourceId = sourceId };
     }
 
+    public async Task<CreateIcsSubscriptionResponseDto> CreateIcsSubscriptionAsync(
+        CreateIcsSubscriptionRequest request,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync("/api/v1/calendar/ics-subscriptions", request, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte lägga till ICS-prenumerationen.");
+            throw new InvalidOperationException(err);
+        }
+
+        return await resp.Content.ReadFromJsonAsync<CreateIcsSubscriptionResponseDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
+    }
+
+    public async Task<IcsSubscriptionDto> UpdateIcsSubscriptionAsync(
+        int accountId,
+        UpdateIcsSubscriptionRequest request,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync($"/api/v1/calendar/ics-subscriptions/{accountId}", request, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte uppdatera ICS-prenumerationen.");
+            throw new InvalidOperationException(err);
+        }
+
+        return await resp.Content.ReadFromJsonAsync<IcsSubscriptionDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
+    }
+
+    public async Task<IcsSubscriptionDto> SetIcsSubscriptionEnabledAsync(
+        int accountId,
+        bool isEnabled,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync(
+            $"/api/v1/calendar/ics-subscriptions/{accountId}/enabled",
+            new SetIcsSubscriptionEnabledRequest { IsEnabled = isEnabled },
+            ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte ändra synkroniseringsstatus.");
+            throw new InvalidOperationException(err);
+        }
+
+        return await resp.Content.ReadFromJsonAsync<IcsSubscriptionDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
+    }
+
+    public async Task<IcsSyncResultDto> SyncIcsSubscriptionAsync(
+        int accountId,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/calendar/ics-subscriptions/{accountId}/sync", null, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte synkronisera ICS-prenumerationen.");
+            throw new InvalidOperationException(err);
+        }
+
+        return await resp.Content.ReadFromJsonAsync<IcsSyncResultDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa synkroniseringssvaret.");
+    }
+
+    public async Task DeleteIcsSubscriptionAsync(int accountId, CancellationToken ct = default)
+    {
+        using var resp = await _http.DeleteAsync($"/api/v1/calendar/ics-subscriptions/{accountId}", ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte ta bort ICS-prenumerationen.");
+            throw new InvalidOperationException(err);
+        }
+    }
+
+    public async Task<ScheduleRangeResponseDto?> GetScheduleRangeAsync(
+        DateOnly startDate,
+        DateOnly endDate,
+        int? familyMemberId = null,
+        bool includeCancelled = true,
+        CancellationToken ct = default)
+    {
+        var query = $"/api/v1/calendar/schedules?startDate={startDate:yyyy-MM-dd}&endDate={endDate:yyyy-MM-dd}&includeCancelled={(includeCancelled ? "true" : "false")}";
+        if (familyMemberId.HasValue)
+        {
+            query += $"&familyMemberId={familyMemberId.Value}";
+        }
+
+        using var resp = await _http.GetAsync(query, ct);
+        if (!resp.IsSuccessStatusCode)
+            return null;
+
+        return await resp.Content.ReadFromJsonAsync<ScheduleRangeResponseDto>(ct);
+    }
+
     private static async Task<string> ReadApiErrorAsync(HttpResponseMessage resp, string fallback)
     {
         try

@@ -16018,3 +16018,181 @@ body:has(.finance-modal-backdrop) {
 .calendar-agenda-events-col {
   min-width: 0;
 }
+
+/* ===== CAL-2.4.1: Secure ICS/iCalendar Subscriptions ===== */
+
+.calendar-sources-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.calendar-ics-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.calendar-ics-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calendar-ics-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--rb-radius-pill, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--rb-border);
+  background: var(--rb-bg-elevated, var(--rb-bg-surface));
+  color: var(--rb-text-secondary);
+}
+
+.calendar-ics-type-badge.is-schedule {
+  border-color: var(--rb-accent-border);
+  background: var(--rb-accent-subtle);
+  color: var(--rb-accent);
+}
+
+.calendar-source-status-badge.is-error {
+  border-color: var(--rb-danger);
+  background: transparent;
+  color: var(--rb-danger);
+}
+
+.calendar-source-status-badge.is-disabled,
+.calendar-source-status-badge.is-pending {
+  border-color: var(--rb-border);
+  background: var(--rb-bg-elevated, var(--rb-bg-surface));
+  color: var(--rb-text-secondary);
+}
+
+.calendar-ics-status-details {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  line-height: 1.4;
+}
+
+.calendar-ics-error-box {
+  padding: 8px 10px;
+  border-radius: var(--rb-radius-sm, 8px);
+  border: 1px solid var(--rb-danger);
+  background: var(--rb-bg-elevated, var(--rb-bg-surface));
+  color: var(--rb-danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.calendar-ics-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calendar-ics-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.calendar-ics-action-btn.is-danger {
+  color: var(--rb-danger);
+}
+
+.calendar-ics-modal {
+  max-width: 520px;
+  width: min(100%, 520px);
+  max-height: min(90vh, 780px);
+  overflow-y: auto;
+}
+
+.calendar-ics-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.calendar-ics-form-error {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--rb-radius-sm, 8px);
+  border: 1px solid var(--rb-danger);
+  background: var(--rb-bg-elevated, var(--rb-bg-surface));
+  color: var(--rb-danger);
+  font-size: 13px;
+}
+
+.calendar-ics-field-hint {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  line-height: 1.4;
+}
+
+.calendar-ics-type-fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calendar-ics-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.calendar-ics-type-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--rb-radius-md, 10px);
+  border: 1px solid var(--rb-border);
+  background: var(--rb-bg-surface);
+  cursor: pointer;
+}
+
+.calendar-ics-type-option.is-selected {
+  border-color: var(--rb-accent);
+  background: var(--rb-accent-subtle);
+}
+
+.calendar-ics-type-option input[type="radio"] {
+  margin-top: 2px;
+  accent-color: var(--rb-accent);
+  min-width: 18px;
+  min-height: 18px;
+}
+
+.calendar-ics-type-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.calendar-ics-type-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rb-text-primary);
+}
+
+.calendar-ics-type-desc {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  line-height: 1.35;
+}

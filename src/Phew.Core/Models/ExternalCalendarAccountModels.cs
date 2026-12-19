@@ -35,7 +35,13 @@ public enum ExternalCalendarErrorCode
     NetworkError = 10,
     ProviderError = 11,
     InvalidState = 12,
-    AccountNotFound = 13
+    AccountNotFound = 13,
+    InvalidUrl = 14,
+    SsrfBlocked = 15,
+    ResponseTooLarge = 16,
+    MalformedFeed = 17,
+    SyncInProgress = 18,
+    RestoreInProgress = 19
 }
 
 /// <summary>
@@ -139,6 +145,7 @@ public class ExternalCalendar
     public const int MaxColorHexLength = 9;
     public const int MaxSyncCursorLength = 2000;
     public const int MaxLastSyncErrorLength = 1000;
+    public const int MaxLastSyncOutcomeMessageLength = 500;
 
     public int Id { get; set; }
 
@@ -173,8 +180,13 @@ public class ExternalCalendar
     public string? SyncCursor { get; set; }
 
     public DateTimeOffset? LastSuccessfulSyncAt { get; set; }
+    public DateTimeOffset? LastSyncAttemptAtUtc { get; set; }
+    public DateTimeOffset? NextScheduledSyncAtUtc { get; set; }
+    public int? SyncIntervalMinutes { get; set; }
+    public int ConsecutiveFailureCount { get; set; }
     public ExternalCalendarErrorCode? LastSyncErrorCode { get; set; }
     public string? LastSyncError { get; set; }
+    public string? LastSyncOutcomeMessage { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -218,7 +230,9 @@ public sealed class DiscoveredExternalCalendarInput
     public string? ColorKey { get; set; }
     public bool IsEnabled { get; set; } = true;
     public bool IsReadOnly { get; set; } = true;
+    public CalendarSubscriptionType SubscriptionType { get; set; } = CalendarSubscriptionType.Calendar;
     public CalendarVisibility DefaultVisibility { get; set; } = CalendarVisibility.Family;
     public bool DefaultReminderEnabled { get; set; }
     public bool AllowDuplicateReminders { get; set; }
+    public int? SyncIntervalMinutes { get; set; }
 }

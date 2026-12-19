@@ -867,6 +867,7 @@ public class AppDbContext : DbContext
 
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Provider).IsRequired();
+            entity.Property(e => e.SubscriptionType).HasDefaultValue(CalendarSubscriptionType.Calendar);
             entity.Property(e => e.OwnershipScope).IsRequired();
             entity.Property(e => e.ExternalCalendarId).HasMaxLength(CalendarSource.MaxExternalCalendarIdLength);
             entity.Property(e => e.DisplayName).IsRequired().HasMaxLength(CalendarSource.MaxDisplayNameLength);
@@ -888,6 +889,8 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_CalendarSources_Provider");
             entity.HasIndex(e => e.IsEnabled)
                 .HasDatabaseName("IX_CalendarSources_IsEnabled");
+            entity.HasIndex(e => new { e.SubscriptionType, e.IsEnabled })
+                .HasDatabaseName("IX_CalendarSources_SubscriptionType_IsEnabled");
             entity.HasIndex(e => e.ExternalCalendarAccountId)
                 .HasDatabaseName("IX_CalendarSources_ExternalCalendarAccountId");
 
@@ -932,7 +935,7 @@ public class AppDbContext : DbContext
                     "(IsHouseholdAccount = 1 AND OwnerFamilyMemberId IS NULL) OR (IsHouseholdAccount = 0 AND OwnerFamilyMemberId IS NOT NULL)");
                 t.HasCheckConstraint(
                     "CK_ExternalCalendarAccounts_ExternalProvider",
-                    "Provider IN (1, 2, 3)");
+                    "Provider IN (1, 2, 3, 5)");
             });
 
             entity.HasKey(e => e.Id);
@@ -1002,9 +1005,14 @@ public class AppDbContext : DbContext
             entity.Property(e => e.ProviderColorHex).HasMaxLength(ExternalCalendar.MaxColorHexLength);
             entity.Property(e => e.IsReadOnly).HasDefaultValue(true);
             entity.Property(e => e.SyncCursor).HasMaxLength(ExternalCalendar.MaxSyncCursorLength);
+            entity.Property(e => e.ConsecutiveFailureCount).HasDefaultValue(0);
             entity.Property(e => e.LastSyncError).HasMaxLength(ExternalCalendar.MaxLastSyncErrorLength);
+            entity.Property(e => e.LastSyncOutcomeMessage).HasMaxLength(ExternalCalendar.MaxLastSyncOutcomeMessageLength);
             entity.Property(e => e.CreatedAt).IsRequired();
             entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.NextScheduledSyncAtUtc)
+                .HasDatabaseName("IX_ExternalCalendars_NextScheduledSyncAtUtc");
 
             entity.HasIndex(e => new { e.ExternalCalendarAccountId, e.ProviderCalendarIdentifier })
                 .IsUnique()

@@ -234,7 +234,9 @@ public static class CalendarAndMenuApiEndpoints
             };
 
             var items = await queryService.GetTimelineItemsAsync(rangeStart, rangeEnd, criteria, ct);
-            var sources = await sourceService.GetAllAsync(includeDisabled: true, ct);
+            var sources = (await sourceService.GetAllAsync(includeDisabled: true, ct))
+                .Where(s => s.SubscriptionType != CalendarSubscriptionType.Schedule)
+                .ToList();
             var members = await familyService.GetAllAsync(includeInactive: false, ct);
 
             return Results.Ok(new CalendarTimelineResponseDto
@@ -252,6 +254,7 @@ public static class CalendarAndMenuApiEndpoints
             HttpContext httpContext,
             CalendarSourceService sourceService,
             IExternalCalendarAccountService externalAccountService,
+            IcsSubscriptionService icsSubscriptionService,
             FamilyMemberService familyService,
             CancellationToken ct) =>
         {
@@ -260,13 +263,14 @@ public static class CalendarAndMenuApiEndpoints
             var eventCounts = await sourceService.GetNativeEventCountsBySourceAsync(ct);
             var members = await familyService.GetAllAsync(includeInactive: false, ct);
             var externalAccounts = await externalAccountService.GetAccountsAsync(includeDisconnected: false, ct);
+            var icsSubscriptions = await icsSubscriptionService.GetAllAsync(ct);
 
             return Results.Ok(new CalendarSourcesResponseDto
             {
                 Sources = sources.Select(s => MapCalendarSource(s, eventCounts.GetValueOrDefault(s.Id))).ToList(),
                 FamilyMembers = members.Select(MapFamilyMemberSummary).ToList(),
                 ExternalProviders = CalendarProviderCatalog.All
-                    .Where(p => p.IsExternal)
+                    .Where(p => p.IsExternal && p.Provider != CalendarSourceProvider.IcsSubscription)
                     .Select(p => new CalendarProviderSummaryDto
                     {
                         Provider = p.Provider,
@@ -276,8 +280,149 @@ public static class CalendarAndMenuApiEndpoints
                         RequiresServerSideCredentials = p.RequiresServerSideCredentials
                     })
                     .ToList(),
-                ExternalAccounts = externalAccounts.Select(MapExternalAccount).ToList()
+                ExternalAccounts = externalAccounts
+                    .Where(a => a.Provider != CalendarSourceProvider.IcsSubscription)
+                    .Select(MapExternalAccount)
+                    .ToList(),
+                IcsSubscriptions = icsSubscriptions
             });
+        });
+
+        cal.MapGet("/ics-subscriptions", async (
+            HttpContext httpContext,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var subscriptions = await icsService.GetAllAsync(ct);
+            return Results.Ok(subscriptions);
+        });
+
+        cal.MapPost("/ics-subscriptions", async (
+            CreateIcsSubscriptionRequest request,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var created = await icsService.CreateAsync(request, syncImmediately: true, ct);
+                return Results.Ok(created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        cal.MapPut("/ics-subscriptions/{accountId:int}", async (
+            int accountId,
+            UpdateIcsSubscriptionRequest request,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await icsService.UpdateAsync(accountId, request, ct);
+                return Results.Ok(updated);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        cal.MapPut("/ics-subscriptions/{accountId:int}/enabled", async (
+            int accountId,
+            SetIcsSubscriptionEnabledRequest request,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await icsService.SetEnabledAsync(accountId, request.IsEnabled, ct);
+                return Results.Ok(updated);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        cal.MapPost("/ics-subscriptions/{accountId:int}/sync", async (
+            int accountId,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            var result = await icsService.SyncNowAsync(accountId, ct);
+            return result.ErrorCode == ExternalCalendarErrorCode.AccountNotFound
+                ? Results.NotFound(new { error = result.ErrorMessage ?? "ICS-prenumeration hittades inte." })
+                : Results.Ok(result);
+        }).RequireSameOrigin();
+
+        cal.MapDelete("/ics-subscriptions/{accountId:int}", async (
+            int accountId,
+            IcsSubscriptionService icsService,
+            CancellationToken ct) =>
+        {
+            var deleted = await icsService.DeleteAsync(accountId, ct);
+            return deleted
+                ? Results.Ok(new { deleted = true })
+                : Results.NotFound(new { error = $"ICS-prenumeration med ID {accountId} hittades inte." });
+        }).RequireSameOrigin();
+
+        cal.MapGet("/schedules", async (
+            DateOnly? startDate,
+            DateOnly? endDate,
+            int? familyMemberId,
+            bool? includeCancelled,
+            bool? includeDisabledSources,
+            HttpContext httpContext,
+            ScheduleQueryService scheduleQueryService,
+            ILocalDateProvider localDateProvider,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+
+            var defaultWeek = CalendarWeek.FromDate(localDateProvider.GetLocalToday());
+            var rangeStart = startDate ?? defaultWeek.WeekStartDate;
+            var rangeEnd = endDate ?? (startDate.HasValue ? startDate.Value.AddDays(6) : defaultWeek.WeekEndDate);
+
+            if (rangeEnd < rangeStart)
+            {
+                return Results.BadRequest(new { error = "Slutdatum måste vara samma som eller senare än startdatum." });
+            }
+
+            if (rangeEnd.DayNumber - rangeStart.DayNumber > 366)
+            {
+                return Results.BadRequest(new { error = "Datumintervallet får inte överstiga 366 dagar." });
+            }
+
+            if (familyMemberId is <= 0)
+            {
+                return Results.BadRequest(new { error = "Ogiltigt familjemedlems-ID." });
+            }
+
+            var response = await scheduleQueryService.GetScheduleRangeAsync(
+                rangeStart,
+                rangeEnd,
+                familyMemberId,
+                includeCancelled ?? true,
+                includeDisabledSources ?? false,
+                ct);
+
+            return Results.Ok(response);
         });
 
         cal.MapGet("/external-accounts", async (
@@ -374,6 +519,7 @@ public static class CalendarAndMenuApiEndpoints
                 var updated = await sourceService.UpdateSourceAsync(id, new CalendarSourceInput
                 {
                     Provider = existing.Provider,
+                    SubscriptionType = existing.SubscriptionType,
                     OwnershipScope = existing.OwnershipScope,
                     OwnerFamilyMemberId = existing.OwnerFamilyMemberId,
                     ExternalCalendarAccountId = existing.ExternalCalendarAccountId,
@@ -581,6 +727,7 @@ public static class CalendarAndMenuApiEndpoints
     {
         Id = s.Id,
         Provider = s.Provider,
+        SubscriptionType = s.SubscriptionType,
         OwnershipScope = s.OwnershipScope,
         OwnerFamilyMemberId = s.OwnerFamilyMemberId,
         OwnerName = s.OwnerFamilyMember?.Name,

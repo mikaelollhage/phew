@@ -144,6 +144,7 @@ public class CalendarSourceService
         var entity = new CalendarSource
         {
             Provider = normalized.Provider,
+            SubscriptionType = normalized.SubscriptionType,
             OwnershipScope = normalized.OwnershipScope,
             OwnerFamilyMemberId = normalized.OwnerFamilyMemberId,
             ExternalCalendarAccountId = normalized.ExternalCalendarAccountId,
@@ -207,6 +208,7 @@ public class CalendarSourceService
         }
 
         entity.Provider = normalized.Provider;
+        entity.SubscriptionType = normalized.SubscriptionType;
         entity.OwnershipScope = normalized.OwnershipScope;
         entity.OwnerFamilyMemberId = normalized.OwnerFamilyMemberId;
         entity.ExternalCalendarAccountId = normalized.ExternalCalendarAccountId;
@@ -634,6 +636,9 @@ public class CalendarSourceService
         if (!Enum.IsDefined(input.Provider))
             throw new ArgumentOutOfRangeException(nameof(input), "Ogiltig kalenderleverantör.");
 
+        if (!Enum.IsDefined(input.SubscriptionType))
+            throw new ArgumentOutOfRangeException(nameof(input), "Ogiltig prenumerationstyp.");
+
         if (!Enum.IsDefined(input.OwnershipScope))
             throw new ArgumentOutOfRangeException(nameof(input), "Ogiltig ägaromfattning.");
 
@@ -674,6 +679,7 @@ public class CalendarSourceService
 
         return new NormalizedSourceInput(
             input.Provider,
+            input.SubscriptionType,
             input.OwnershipScope,
             input.OwnershipScope == CalendarOwnershipScope.Personal ? input.OwnerFamilyMemberId : null,
             input.ExternalCalendarAccountId,
@@ -702,6 +708,7 @@ public class CalendarSourceService
 
     private sealed record NormalizedSourceInput(
         CalendarSourceProvider Provider,
+        CalendarSubscriptionType SubscriptionType,
         CalendarOwnershipScope OwnershipScope,
         int? OwnerFamilyMemberId,
         int? ExternalCalendarAccountId,

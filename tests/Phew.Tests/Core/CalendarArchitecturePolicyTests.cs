@@ -44,18 +44,23 @@ public class CalendarArchitecturePolicyTests
         };
 
     [Fact]
-    public void ProviderCatalog_ShouldExposeAllFiveProvidersWithExpectedCapabilities()
+    public void ProviderCatalog_ShouldExposeAllProvidersWithExpectedCapabilities()
     {
-        CalendarProviderCatalog.All.Should().HaveCount(5);
+        CalendarProviderCatalog.All.Should().HaveCount(6);
 
         CalendarProviderCatalog.IsExternal(CalendarSourceProvider.NativePhew).Should().BeFalse();
         CalendarProviderCatalog.IsExternal(CalendarSourceProvider.SharedFamily).Should().BeFalse();
         CalendarProviderCatalog.IsExternal(CalendarSourceProvider.GoogleCalendar).Should().BeTrue();
         CalendarProviderCatalog.IsExternal(CalendarSourceProvider.MicrosoftOutlook).Should().BeTrue();
         CalendarProviderCatalog.IsExternal(CalendarSourceProvider.AppleICloud).Should().BeTrue();
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.IcsSubscription).Should().BeTrue();
 
         CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.GoogleCalendar)
             .RequiresServerSideCredentials.Should().BeTrue();
+        CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.IcsSubscription)
+            .RequiresServerSideCredentials.Should().BeTrue();
+        CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.IcsSubscription)
+            .SupportsWriteBack.Should().BeFalse();
         CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.NativePhew)
             .RequiresServerSideCredentials.Should().BeFalse();
     }
