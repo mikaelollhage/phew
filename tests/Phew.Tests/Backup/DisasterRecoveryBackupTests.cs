@@ -10,6 +10,7 @@ using Phew.Core.Services;
 using Phew.Infrastructure.Backup;
 using Phew.Infrastructure.Data;
 using Phew.Infrastructure.Push;
+using Phew.Infrastructure.Services;
 using Phew.Web.Services;
 
 namespace Phew.Tests.Backup;
@@ -141,6 +142,41 @@ public sealed class DisasterRecoveryBackupTests : IDisposable
     }
 
     private string ArchivePath(string id) => Path.Combine(_localBackupDir, BackupArchiveBuilder.GetArchiveFileName(id));
+
+    [Fact]
+    public async Task Restore_PreservesDeviceRulesButExpiresAlreadyDueSchedulePush()
+    {
+        var (backup, restore, clock, _) = await SetupSafetyTestAsync();
+        var factory = new FileDbContextFactory(_dbPath);
+        var reminders = new ScheduleReminderService(factory, clock);
+        ScheduleRuleRequest input;
+        await using (var db = factory.CreateDbContext())
+        {
+            var device = new PushSubscriptionEntity { Endpoint = "https://example.test/device", Auth = "auth", P256dh = "key" };
+            var source = new CalendarSource { Provider = CalendarSourceProvider.IcsSubscription,
+                SubscriptionType = CalendarSubscriptionType.Schedule, OwnershipScope = CalendarOwnershipScope.Personal,
+                OwnerFamilyMember = new() { Name = "Elev" }, DisplayName = "Skola" };
+            db.Add(device);
+            foreach (var minutes in new[] { 60, 120 })
+                db.Add(new ExternalCalendarEvent { CalendarSource = source, ExternalEventId = minutes.ToString(),
+                    Title = "Bild (7A/BL)\nBL", StartUtc = clock.GetUtcNow().AddMinutes(minutes),
+                    EndUtc = clock.GetUtcNow().AddMinutes(minutes + 40) });
+            await db.SaveChangesAsync();
+            input = new(device.Endpoint, device.Auth, SourceId: source.Id,
+                OwnerId: source.OwnerFamilyMemberId!.Value, ExternalEventId: "60");
+        }
+        var rule = (await reminders.RulesAsync("create", input)).Rules.Single();
+        var selected = (await backup.CreateBackupAsync()).BackupId!;
+        await reminders.RulesAsync("delete", input with { RuleId = rule.Id, ExpectedUpdate = rule.UpdatedAt });
+        clock.Advance(TimeSpan.FromSeconds(3610));
+        restore.StartRestore(selected).Started.Should().BeTrue();
+        await restore.WaitForCurrentRestoreAsync();
+        restore.GetStatus()!.State.Should().Be(RestoreOperationState.Succeeded);
+        (await reminders.RulesAsync("list", input)).Rules.Single().NextUtc.Should().Be(rule.NextUtc!.Value.AddHours(1));
+        await using var restored = factory.CreateDbContext();
+        (await restored.CalendarReminderDeliveries.CountAsync(d => d.Status == CalendarReminderDeliveryStatus.Expired))
+            .Should().Be(1);
+    }
 
     [Fact]
     public async Task Restore_ProtectsSelectionAndSafetyBackup_AndRejectsConcurrentBackup()

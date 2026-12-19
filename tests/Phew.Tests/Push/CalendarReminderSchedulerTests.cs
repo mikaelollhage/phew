@@ -10,7 +10,7 @@ using Phew.Tests.Infrastructure;
 
 namespace Phew.Tests.Push;
 
-public class CalendarReminderSchedulerTests : IDisposable
+public partial class CalendarReminderSchedulerTests : IDisposable
 {
     private readonly TestDbContextFactory _dbFactory;
     private readonly FakeTimeProvider _timeProvider;

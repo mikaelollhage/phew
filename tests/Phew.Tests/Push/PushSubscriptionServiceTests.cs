@@ -175,8 +175,10 @@ public class PushSubscriptionServiceTests : IDisposable
         sub.ConsecutiveFailures.Should().Be(1);
     }
 
-    [Fact]
-    public async Task ScheduleReminderUsesEncryptedWebPushWithShortTtl()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScheduleReminderUsesEncryptedWebPushWithShortTtl(bool recurring)
     {
         const string endpoint = "https://fcm.googleapis.com/fcm/send/school-test";
         var sends = 0;
@@ -199,20 +201,37 @@ public class PushSubscriptionServiceTests : IDisposable
             CalendarSource = new() { Provider = CalendarSourceProvider.IcsSubscription,
                 SubscriptionType = CalendarSubscriptionType.Schedule, OwnershipScope = CalendarOwnershipScope.Personal,
                 OwnerFamilyMember = new() { Name = "Elev" }, DisplayName = "Skola" },
-            ExternalEventId = "lesson", Title = "Bild", StartUtc = _timeProvider.GetUtcNow().AddMinutes(1),
+            ExternalEventId = "lesson", Title = recurring ? "Bild (7C/BL)\nBL" : "Bild", StartUtc = _timeProvider.GetUtcNow().AddMinutes(1),
             EndUtc = _timeProvider.GetUtcNow().AddHours(1)
         };
         db.ExternalCalendarEvents.Add(lesson);
         await db.SaveChangesAsync();
         var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
-        await reminders.ExecuteAsync("create", null, new(lesson.CalendarSourceId, "lesson",
-            lesson.CalendarSource.OwnerFamilyMemberId!.Value, endpoint, device.Auth, ScheduleReminderTiming.Start));
+        if (recurring)
+        {
+            var input = new ScheduleRuleRequest(endpoint, device.Auth, SourceId: lesson.CalendarSourceId,
+                OwnerId: lesson.CalendarSource.OwnerFamilyMemberId!.Value, ExternalEventId: "lesson");
+            await reminders.RulesAsync("create", input);
+            var subscriptions = CreateService(client);
+            await subscriptions.UnsubscribeAsync(endpoint);
+            await Assert.ThrowsAsync<ArgumentException>(() => reminders.RulesAsync("list", input));
+            await subscriptions.SubscribeOrUpdateAsync(new(endpoint, device.P256dh, device.Auth, "Samma enhet"));
+            (await reminders.RulesAsync("list", input)).Rules.Should().ContainSingle();
+        }
+        else
+            await reminders.ExecuteAsync("create", null, new(lesson.CalendarSourceId, "lesson",
+                lesson.CalendarSource.OwnerFamilyMemberId!.Value, endpoint, device.Auth, ScheduleReminderTiming.Start));
         _timeProvider.Advance(TimeSpan.FromSeconds(70));
         var scheduler = new CalendarReminderScheduler(_dbFactory, client, NullLogger<CalendarReminderScheduler>.Instance, _timeProvider);
         await scheduler.RunOnceAsync();
         await scheduler.RunOnceAsync();
         sends.Should().Be(1);
         (await db.CalendarReminderDeliveries.SingleAsync()).Status.Should().Be(CalendarReminderDeliveryStatus.Sent);
+        if (recurring)
+        {
+            await SubscribeValidAsync(CreateService(client), endpoint);
+            (await db.ScheduleReminderRules.AnyAsync()).Should().BeFalse();
+        }
     }
 
     private PushSubscriptionService CreateService(IWebPushClient client) =>

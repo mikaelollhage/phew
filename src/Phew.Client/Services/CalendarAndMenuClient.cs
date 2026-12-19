@@ -33,6 +33,16 @@ public sealed class CalendarAndMenuClient
         return await response.Content.ReadFromJsonAsync<List<UpcomingScheduleReminder>>(ct) ?? [];
     }
 
+    public async Task<ScheduleRuleResult> ScheduleRulesAsync(string action, ScheduleRuleRequest request,
+        CancellationToken ct = default)
+    {
+        using var response = await _http.PostAsJsonAsync($"/api/v1/calendar/schedules/rules/{action}", request, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            throw new ArgumentException(await response.Content.ReadFromJsonAsync<string>(ct));
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ScheduleRuleResult>(ct) ?? throw new HttpRequestException();
+    }
+
     public async Task<ScheduleReminderList> ScheduleRemindersAsync(string action, long? id, ScheduleReminderRequest request)
     {
         var url = $"/api/v1/calendar/schedules/reminders/{action}" + (id.HasValue ? $"?id={id}" : "");

@@ -1,5 +1,6 @@
 @using static Phew.Client.Components.Calendar.CalendarDisplayHelper
 @inject IJSRuntime JS
+@inject CalendarAndMenuClient Api
 @implements IAsyncDisposable
 
 @if (View == CalendarViewMode.Agenda)
@@ -105,7 +106,7 @@ else
 <dialog @onclose="() => selected = null" class="modal-dialog-custom" aria-labelledby="lesson-title" @ref="dialog">
     @if (selected is { } detail)
     {
-        <ScheduleDetails Lesson="detail" />
+        <ScheduleDetails Lesson="detail" RemindersChanged="LoadIndicatorsAsync" />
     }
 </dialog>
 
@@ -126,6 +127,38 @@ else
     private bool weeklyAttached;
     private IJSObjectReference? module;
     private bool scroll, open;
+    private HashSet<int> activeReminders = [];
+    private List<ScheduleLesson>? loaded;
+    private int revision;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(Lessons, loaded)) return Task.CompletedTask;
+        loaded = Lessons;
+        return LoadIndicatorsAsync();
+    }
+
+    private async Task LoadIndicatorsAsync()
+    {
+        var current = ++revision;
+        activeReminders = [];
+        try
+        {
+            var env = await JS.InvokeAsync<CalendarPushSettingsCard.PushEnvironmentState?>("phewPush.getEnvironmentState", true);
+            if (env is not { IsSupported: true, Permission: "granted", Preference: not "false",
+                Endpoint: { Length: > 0 }, Auth: { Length: > 0 } }) return;
+            var result = await Api.ScheduleRemindersAsync("overview", null, new(0, "", 0, env.Endpoint, env.Auth,
+                Date: CalendarWeek.FromDate(Anchor).WeekStartDate));
+            if (revision == current) activeReminders = result.ActiveEvents.ToHashSet();
+        }
+        catch (Exception ex) when (ex is JSException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            // Schedule browsing must remain available when push state cannot be read.
+        }
+    }
+
+    private bool HasReminder(ScheduleLesson lesson) =>
+        !lesson.Item.IsCancelled && activeReminders.Contains(lesson.Item.ExternalCalendarEventId);
 
     protected override void OnParametersSet()
     {
@@ -175,8 +208,14 @@ else
     private RenderFragment Card(ScheduleLesson lesson, string style = "", bool parallel = false) =>
         @<button class="lesson @TitleClass(lesson) @(parallel ? "parallel" : "") @(lesson.Item.IsCancelled ? "cancelled" : lesson.Item.IsException ? "changed" : "")"
                  style="--subject:@lesson.Color;@style" aria-haspopup="dialog"
-                 aria-label="@($"{DateLabel(lesson.Item.Date)} {lesson.Time} {lesson.Subject} {lesson.Group} {lesson.Status}")"
+                 aria-label="@($"{DateLabel(lesson.Item.Date)} {lesson.Time} {lesson.Subject} {lesson.Group} {lesson.Status}{(HasReminder(lesson) ? ", aktiv påminnelse" : "")}")"
                  @onclick="() => { selected = lesson; open = true; }">
+            @if (HasReminder(lesson))
+            {
+                <span class="reminder-bell" aria-hidden="true" title="Aktiv påminnelse">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+            }
             @if (lesson.Status.Length > 0)
             {
                 <b class="status">@lesson.Status</b>

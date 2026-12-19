@@ -25,6 +25,8 @@ public class CalendarReminderDelivery
 
     // A device-specific schedule reminder is queued directly when saved.
     public int? ScheduleEventId { get; set; }
+    // Historical reference survives rule deletion. Null identifies an individual reminder.
+    public long? ScheduleRuleId { get; set; }
     public ExternalCalendarEvent? ScheduleEvent { get; set; }
     public int? ScheduleOwnerId { get; set; }
     public ScheduleReminderTiming? ScheduleTiming { get; set; }

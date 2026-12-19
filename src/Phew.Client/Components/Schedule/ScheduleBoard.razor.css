@@ -52,6 +52,7 @@
 .weekly .day-heading.selected { box-shadow: inset 0 -3px var(--rb-text-primary); }
 .day-heading small { display: block; font-size: .75rem; }
 .lesson {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -73,6 +74,14 @@
     overflow-wrap: anywhere;
 }
 .lesson:hover { box-shadow: inset 0 0 0 1px var(--subject); }
+.reminder-bell { position: absolute; top: 2px; right: 2px; line-height: 0; pointer-events: none; }
+.reminder-bell ::deep svg { width: 13px; height: 13px; }
+.lesson:has(.reminder-bell) strong { padding-right: 14px; }
+@container lesson (max-width: 66px) {
+    .reminder-bell ::deep svg { width: 10px; height: 10px; }
+    .lesson:has(.reminder-bell) strong { padding-right: 10px; }
+    .lesson:has(.reminder-bell) .marker { display: none; }
+}
 .lesson strong { font-size: .93rem; }
 .lesson b { font-size: .77rem; }
 .lesson.cancelled { background: var(--rb-bg-elevated); border-color: var(--rb-danger); }
@@ -107,7 +116,7 @@ dialog {
     color: var(--rb-text-primary);
     max-width: min(540px, 100% - 24px);
     padding: clamp(14px, 4vw, 22px);
-    max-height: 85dvh;
+    max-height: min(85dvh, 100dvh - 112px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     overflow: auto;
     overscroll-behavior: contain;
     margin: auto;

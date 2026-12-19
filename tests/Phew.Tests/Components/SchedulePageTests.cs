@@ -300,8 +300,39 @@ public class SchedulePageTests : TestContext
         cut.FindAll(".reminders article").Should().BeEmpty();
     }
 
+    [Fact]
+    public void SubjectDefaultsToAllAndSavingRefreshesTheWholeBoardOnce()
+    {
+        JSInterop.Setup<PushEnvironmentState>("phewPush.getEnvironmentState", true)
+            .SetResult(new() { IsSupported = true, Permission = "granted", Endpoint = "device", Auth = "auth" });
+        feed.Data.Items[0].ExternalCalendarEventId = 42;
+        var cut = RenderComponent<SchedulePage>();
+        cut.Find(".lesson.changed").Click();
+        cut.Find(".reminders button").Click();
+        cut.Find("input[value=all]").HasAttribute("checked").Should().BeTrue();
+        cut.FindAll("option[value=Custom]").Should().BeEmpty();
+        cut.Find(".preview").TextContent.Should().Contain("18:00");
+        cut.Find(".reminders input[maxlength]").Change("Bok");
+        cut.Find(".reminders form").Submit();
+        cut.WaitForElement(".lesson.changed .reminder-bell");
+        feed.OverviewReads.Should().Be(2);
+        cut.Find(".rule").TextContent.Should().Contain("Bok").And.Contain("Alla lektioner i Språk");
+        cut.FindAll(".rule button").ElementAt(1).Click();
+        cut.FindAll(".reminder-bell").Should().BeEmpty();
+        var management = RenderComponent<ScheduleRulesPage>();
+        management.Find("h2").TextContent.Should().Be("Elev");
+        management.Find(".rule").TextContent.Should().Contain("Pausad");
+        management.FindAll(".rule button").ElementAt(1).Click();
+        management.Find(".rule").TextContent.Should().Contain("Aktiv");
+        management.FindAll(".rule button").Last().Click();
+        JSInterop.VerifyInvoke("confirm");
+        management.FindAll(".rule").Should().ContainSingle();
+    }
+
     private sealed class Feed : HttpMessageHandler
     {
+        public int OverviewReads;
+        private ScheduleRuleDto? rule;
         public List<string> Requests { get; } = [];
         public bool Error { get; set; }
         public ScheduleRangeResponseDto Data { get; set; } = new()
@@ -326,10 +357,28 @@ public class SchedulePageTests : TestContext
             ]
         };
 
-        private static async Task<HttpResponseMessage> RemindersAsync(HttpRequestMessage request, CancellationToken ct)
+        private async Task<HttpResponseMessage> RulesAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var input = await request.Content!.ReadFromJsonAsync<ScheduleRuleRequest>(ct);
+            var next = new DateTimeOffset(2027, 1, 10, 17, 0, 0, TimeSpan.Zero);
+            var action = request.RequestUri!.Segments.Last();
+            if (action == "create")
+                rule = new(7, 1, "Elev", 1, "Skola", "SP", "Språk", input!.Weekday, input.Timing,
+                    input.LocalTime, input.Message, true, next, next);
+            if (action is "pause" or "resume") rule = rule! with { Active = action == "resume" };
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new ScheduleRuleResult(rule == null ? [] : [rule], next)) };
+        }
+
+        private async Task<HttpResponseMessage> RemindersAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var input = await request.Content!.ReadFromJsonAsync<ScheduleReminderRequest>(ct);
             var result = new ScheduleReminderList(true, "Europe/Stockholm", []);
+            if (request.RequestUri!.Segments.Last() == "overview")
+            {
+                OverviewReads++;
+                if (rule?.Active == true) result.ActiveEvents.Add(42);
+            }
+            if (rule != null) result.Rules.Add(rule);
             if (request.RequestUri!.Segments.Last() is "create" or "update")
                 result.Items.Add(new(1, input!.Timing!.Value, input.Date!.Value, input.Time!.Value,
                     input.Message, CalendarReminderDeliveryStatus.Pending));
@@ -338,6 +387,8 @@ public class SchedulePageTests : TestContext
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri!.AbsolutePath.StartsWith("/api/v1/calendar/schedules/rules/"))
+                return RulesAsync(request, ct);
             if (request.RequestUri!.AbsolutePath.StartsWith("/api/v1/calendar/schedules/reminders/"))
                 return RemindersAsync(request, ct);
             request.RequestUri!.AbsolutePath.Should().Be("/api/v1/calendar/schedules");

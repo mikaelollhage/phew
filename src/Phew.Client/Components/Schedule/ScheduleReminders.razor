@@ -1,54 +1,117 @@
 @using static Phew.Client.Components.Calendar.CalendarDisplayHelper
-@using static Phew.Client.Components.Calendar.CalendarPushSettingsCard
 @using static Phew.Core.Models.ScheduleReminderTiming
 @inject CalendarAndMenuClient Api
 @inject IJSRuntime JS
 
 <section class="reminders" aria-label="Påminnelser">
-    <div class="heading">
-        <h3><FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" /> Påminnelser</h3>
-        @if (list.Active && !editing)
-        {
-            <button disabled="@busy" @onclick="() => Edit(null)">+ Lägg till</button>
-        }
-    </div>
+    @if (Item != null)
+    {
+        <div class="heading">
+            <h3><FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" /> Påminnelser</h3>
+            @if (list.Active && !editing)
+            {
+                <button disabled="@busy" @onclick="() => EditAsync()">+ Lägg till</button>
+            }
+        </div>
+    }
     @if (warning != null)
     {
-        <div role="status">@warning @if (!Item.IsCancelled) { <a href="/settings#notiser">Notisinställningar</a> }</div>
+        <div role="status">@warning @if (Item?.IsCancelled != true) { <a href="/settings#notiser">Notisinställningar</a> }</div>
     }
     else if (editing)
     {
         <form @onsubmit="Save" @onsubmit:preventDefault>
+            @if (Subject != null)
+            {
+                <fieldset disabled="@busy">
+                    <legend>Gäller för</legend>
+                    @if (rule == null)
+                    {
+                        <label class="choice">
+                            <input type="radio" name="scope" value="single" checked="@(!Recurring)" @onchange="() => SetScopeAsync(Scope.Single)" />
+                            <span>Endast denna lektion<small>Påminn mig bara vid det här tillfället.</small></span>
+                        </label>
+                    }
+                    <label class="choice">
+                        <input type="radio" name="scope" value="day" checked="@(scope == Scope.Day)" @onchange="() => SetScopeAsync(Scope.Day)" />
+                        <span>@Subject på @Day(weekday)<small>Alla lektioner i ämnet den veckodagen, oavsett tid.</small></span>
+                    </label>
+                    @if (rule != null && scope == Scope.Day)
+                    {
+                        <label>Veckodag
+                            <select @bind="weekday" @bind:after="PreviewAsync">
+                                @for (int i = 0; i < 7; i++)
+                                {
+                                    <option value="@((DayOfWeek)((i + 1) % 7))">@CalendarWeek.GetSwedishDayName(i)</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                    <label class="choice">
+                        <input type="radio" name="scope" value="all" checked="@(scope == Scope.All)" @onchange="() => SetScopeAsync(Scope.All)" />
+                        <span>Alla lektioner i @Subject<small>Rekommenderas · Även kommande lektioner som synkas från samma schema.</small></span>
+                    </label>
+                </fieldset>
+                @if (rule != null)
+                {
+                    <strong>Ändringen gäller alla framtida matchande lektioner för @rule.Owner.</strong>
+                }
+                else if (Recurring && id.HasValue)
+                {
+                    <strong>Regeln ersätter den individuella påminnelsen.</strong>
+                }
+            }
             <label>Tid för påminnelse
-                <select @bind="timing" required>
+                <select @bind="timing" @bind:after="PreviewAsync" required>
                     <option value="">Välj tid</option>
-                    <option value="@Start">@(Item.IsAllDay ? "På schemadagen kl. 09:00" : ScheduleAssignment.Matches(Item.Title) ? "Vid schemats starttid" : "Vid lektionens start")</option>
+                    <option value="@Start">@(Item?.IsAllDay == true ? "På schemadagen kl. 09:00" : Item != null && ScheduleAssignment.Matches(Item.Title) ? "Vid schemats starttid" : "Vid lektionens start")</option>
+                    <option value="@FiveMinutes">5 minuter innan</option>
                     <option value="@FifteenMinutes">15 minuter innan</option>
+                    <option value="@ThirtyMinutes">30 minuter innan</option>
                     <option value="@OneHour">1 timme innan</option>
-                    <option value="@PreviousEvening">Kvällen innan kl. 18:00</option>
-                    <option value="@OneDay">1 dag innan</option>
-                    <option value="@TwoDays">2 dagar innan</option>
-                    <option value="@Custom">Anpassad tid</option>
+                    @if (Recurring)
+                    {
+                        <option value="@PreviousDayAt">Dagen innan</option>
+                        <option value="@TwoDaysAt">Två dagar innan</option>
+                    }
+                    else
+                    {
+                        <option value="@PreviousEvening">Kvällen innan kl. 18:00</option>
+                        <option value="@OneDay">1 dag innan</option>
+                        <option value="@TwoDays">2 dagar innan</option>
+                        <option value="@Custom">Anpassad tid</option>
+                    }
                 </select>
             </label>
-            @if (timing == Custom)
+            @if (timing is Custom or PreviousDayAt or TwoDaysAt)
             {
                 <div class="pair">
-                    <label>Datum<input type="date" @bind="date" max="@Item.Date.ToString("yyyy-MM-dd")" required /></label>
-                    <label>Klockslag<input type="time" @bind="time" @bind:format="HH:mm" required /></label>
+                    @if (timing == Custom && Item != null)
+                    {
+                        <label>Datum<input type="date" @bind="date" max="@Item.Date.ToString("yyyy-MM-dd")" required /></label>
+                    }
+                    <label>Klockslag<input type="time" @bind="time" @bind:format="HH:mm" @bind:after="PreviewAsync" required /></label>
                 </div>
             }
-            else if (Item.IsAllDay)
+            else if (Item?.IsAllDay == true)
             {
                 <span>Heldag · Snabbvalen utgår från kl. 09:00.</span>
             }
-            <span>Tidszon · @list.Zone</span>
+            <span>Tidszon · @(Item == null ? "Schemats lokala tid" : list.Zone)</span>
             <label>Meddelande (valfritt)
                 <input @bind="message" maxlength="@CalendarReminderDelivery.MaxMessageLength" />
             </label>
+            @if (Recurring)
+            {
+                <div role="status" class="preview">
+                    <strong>Nästa påminnelse · svensk tid</strong>
+                    <div>@(previewing ? "Beräknar…" : preview)</div>
+                    @if (rule is { Active: false }) { <div>Gäller först när du aktiverar regeln.</div> }
+                </div>
+            }
             <div class="actions">
                 <button type="button" disabled="@busy" @onclick="Cancel">Avbryt</button>
-                <button class="save" disabled="@(busy || timing == null)">Spara</button>
+                <button class="save" disabled="@(busy || timing == null || Recurring && (previewing || preview == null))">Spara</button>
             </div>
         </form>
     }
@@ -59,11 +122,12 @@
             <article @key="reminder.Id">
                 <strong>@FormatDayHeadingSentenceCase(reminder.Date) kl. @reminder.Time.ToString("HH:mm")</strong>
                 @if (reminder.Message != null) { <div>@reminder.Message</div> }
+                <div>Endast detta tillfälle</div>
                 <div class="actions">
                     <span>@Status(reminder.Status)</span>
                     @if (reminder.Status == CalendarReminderDeliveryStatus.Pending)
                     {
-                        <button disabled="@busy" @onclick="() => Edit(reminder)">Ändra</button>
+                        <button disabled="@busy" @onclick="() => EditAsync(reminder)">Ändra</button>
                     }
                     @if (reminder.Status != CalendarReminderDeliveryStatus.InProgress)
                     {
@@ -72,83 +136,34 @@
                 </div>
             </article>
         }
+        @foreach (var group in list.Rules.GroupBy(r => r.OwnerId))
+        {
+            @if (Item == null) { <h2>@group.First().Owner</h2> }
+            @foreach (var entry in group)
+            {
+                <article class="rule" @key="entry">
+                    <strong><FluentIcon Value="@(new Icons.Regular.Size16.ArrowSync())" Color="Color.Custom" CustomColor="currentColor" /> @Applies(entry)</strong>
+                    @if (Item == null) { <div>@entry.Source</div> }
+                    <div>@When(entry)</div>
+                    @if (entry.Message != null) { <strong>@entry.Message</strong> }
+                    @if (entry.Active)
+                    {
+                        <div>@(entry.NextUtc == null ? Next(null) : $"Nästa påminnelse · {Next(entry.NextUtc)}")</div>
+                    }
+                    <div class="actions">
+                        <span>@(entry.Active ? "Aktiv på den här enheten" : "Pausad")</span>
+                        <button disabled="@busy" @onclick="() => EditAsync(existing: entry)">Ändra</button>
+                        <button disabled="@busy" @onclick='() => RuleActionAsync(entry.Active ? "pause" : "resume", entry)'>@(entry.Active ? "Pausa" : "Aktivera")</button>
+                        <button disabled="@busy" @onclick='() => RuleActionAsync("delete", entry)'>Ta bort regel</button>
+                    </div>
+                </article>
+            }
+        }
         @if (busy) { <span role="status">Kontrollerar påminnelser…</span> }
+        else if (Item == null && list.Rules.Count == 0 && error == null)
+        {
+            <p>Inga återkommande påminnelser ännu.</p>
+        }
     }
     @if (error != null) { <div role="alert">@error</div> }
 </section>
-
-@code {
-    [Parameter, EditorRequired] public ScheduleItemDto Item { get; set; } = default!;
-    private ScheduleReminderList list = new(false, "", []);
-    private bool busy, editing;
-    private long? id;
-    private ScheduleReminderTiming? timing;
-    private DateOnly? date;
-    private TimeOnly? time;
-    private string? message, warning, error;
-
-    protected override Task OnInitializedAsync() => RunAsync("list");
-
-    private void Edit(ScheduleReminderDto? row)
-    {
-        editing = true;
-        error = null;
-        id = row?.Id;
-        timing = row?.Timing;
-        date = row?.Date;
-        time = row?.Time;
-        message = row?.Message;
-    }
-
-    private void Cancel()
-    {
-        editing = false;
-        error = null;
-    }
-
-    private Task Save() => RunAsync(id.HasValue ? "update" : "create", id);
-
-    private async Task RunAsync(string action, long? target = null)
-    {
-        if (busy) return;
-        busy = true;
-        error = null;
-        try
-        {
-            if (Item.IsCancelled)
-            {
-                warning = "Inställd schemapost.";
-                return;
-            }
-            var env = await JS.InvokeAsync<PushEnvironmentState?>("phewPush.getEnvironmentState", true);
-            warning = env switch
-            {
-                { IsIos: true, IsStandalone: false } => "Lägg till PHEW! på hemskärmen och öppna appen därifrån för att få notiser.",
-                null or { IsSupported: false } => "Pushnotiser är inte tillgängliga i den här webbläsaren.",
-                { Permission: "denied" } => "Notiser är blockerade. Tillåt dem i enhetens eller webbläsarens inställningar.",
-                { Permission: not "granted" } => "Tillåt notiser på den här enheten först.",
-                { Preference: "false" } => "Notiser är avstängda på den här enheten.",
-                _ when string.IsNullOrEmpty(env.Endpoint) || string.IsNullOrEmpty(env.Auth) => "Aktivera pushnotiser på den här enheten.",
-                _ => null
-            };
-            if (warning != null) return;
-            list = await Api.ScheduleRemindersAsync(action, target, new(Item.CalendarSourceId,
-                Item.ExternalEventId, Item.OwnerFamilyMemberId ?? 0, env!.Endpoint!, env.Auth!, timing, date, time, message));
-            if (!list.Active) warning = "Pushprenumerationen är inte aktiv. Aktivera notiser igen.";
-            Cancel();
-        }
-        catch (ArgumentException ex) { error = ex.Message; }
-        catch (Exception) { error = "Kunde inte bekräfta påminnelserna. Kontrollera anslutningen och öppna schemaposten igen."; }
-        finally { busy = false; }
-    }
-
-    private static string Status(CalendarReminderDeliveryStatus status) => status switch
-    {
-        CalendarReminderDeliveryStatus.Pending => "Aktiv på den här enheten",
-        CalendarReminderDeliveryStatus.InProgress => "Skickas",
-        CalendarReminderDeliveryStatus.Sent => "Skickad",
-        CalendarReminderDeliveryStatus.Cancelled => "Avbruten",
-        CalendarReminderDeliveryStatus.Expired => "Tiden passerade",
-        _ => "Leverans misslyckades"
-    };
-}

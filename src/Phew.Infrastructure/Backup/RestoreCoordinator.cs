@@ -284,6 +284,7 @@ public sealed class RestoreCoordinator
                 await using (var db = await _dbFactory.CreateDbContextAsync(cancellationToken))
                 {
                     await DbInitializer.InitializeAsync(db, _logger, _options.DataPath, cancellationToken);
+                    await ScheduleReminderService.ExpireRestoredAsync(db, _timeProvider.GetUtcNow(), cancellationToken);
                     await ShoppingListSyncStateHelper.RotateSyncEpochAsync(db, _timeProvider, cancellationToken);
                 }
 

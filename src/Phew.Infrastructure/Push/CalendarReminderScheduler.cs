@@ -359,9 +359,7 @@ public sealed class CalendarReminderScheduler
             var item = await db.ExternalCalendarEvents.AsNoTracking()
                 .Include(e => e.CalendarSource).ThenInclude(s => s!.OwnerFamilyMember)
                 .SingleOrDefaultAsync(e => e.Id == eventId, cancellationToken);
-            if (item == null || !ScheduleReminderService.Available(item, delivery.ScheduleOwnerId) ||
-                delivery.ScheduleTiming is not {} timing ||
-                ScheduleReminderService.Trigger(item, timing, delivery.ScheduledTriggerUtc) != delivery.ScheduledTriggerUtc)
+            if (item == null || !await ScheduleReminderService.CanSendAsync(db, delivery, item, cancellationToken))
             {
                 await MarkStatusWithLeaseAsync(db, deliveryId, leaseToken, CalendarReminderDeliveryStatus.Cancelled, now, cancellationToken);
                 return null;

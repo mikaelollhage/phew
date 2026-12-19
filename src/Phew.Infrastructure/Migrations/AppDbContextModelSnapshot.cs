@@ -273,6 +273,9 @@ namespace Phew.Infrastructure.Migrations
                     b.Property<int?>("ScheduleOwnerId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("ScheduleRuleId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("ScheduleTiming")
                         .HasColumnType("INTEGER");
 
@@ -296,6 +299,9 @@ namespace Phew.Infrastructure.Migrations
                     b.HasIndex("PushSubscriptionId");
 
                     b.HasIndex("ScheduleEventId", "PushSubscriptionId");
+
+                    b.HasIndex("ScheduleRuleId", "ScheduleEventId")
+                        .IsUnique();
 
                     b.HasIndex("Status", "ExpiresAtUtc")
                         .HasDatabaseName("IX_CalendarReminderDeliveries_Expiry");
@@ -1616,6 +1622,61 @@ namespace Phew.Infrastructure.Migrations
                     b.ToTable("RecurringExpenseRules");
                 });
 
+            modelBuilder.Entity("Phew.Core.Models.ScheduleReminderRule", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<TimeOnly?>("LocalTime")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Message")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("OwnerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("PushSubscriptionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SourceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Timing")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Weekday")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
+
+                    b.HasIndex("PushSubscriptionId");
+
+                    b.HasIndex("SourceId", "OwnerId", "Code");
+
+                    b.ToTable("ScheduleReminderRules");
+                });
+
             modelBuilder.Entity("Phew.Core.Models.ShoppingListItem", b =>
                 {
                     b.Property<int>("Id")
@@ -2443,6 +2504,27 @@ namespace Phew.Infrastructure.Migrations
                     b.Navigation("Category");
 
                     b.Navigation("MerchantEntity");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ScheduleReminderRule", b =>
+                {
+                    b.HasOne("Phew.Core.Models.FamilyMember", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.PushSubscriptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PushSubscriptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.CalendarSource", null)
+                        .WithMany()
+                        .HasForeignKey("SourceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Phew.Core.Models.ShoppingListItem", b =>

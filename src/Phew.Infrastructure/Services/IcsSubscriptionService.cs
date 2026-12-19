@@ -337,6 +337,8 @@ public sealed class IcsSubscriptionService
                 {
                     // A replacement feed or a different child must never inherit saved messages.
                     var sourceId = cal.CalendarSource.Id;
+                    db.ScheduleReminderRules.RemoveRange(await db.ScheduleReminderRules
+                        .Where(r => r.SourceId == sourceId).ToListAsync(cancellationToken));
                     var reminders = await db.CalendarReminderDeliveries
                         .Where(d => d.ScheduleEvent!.CalendarSourceId == sourceId)
                         .ToListAsync(cancellationToken);

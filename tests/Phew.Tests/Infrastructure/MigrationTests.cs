@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Phew.Infrastructure.Data;
+using Phew.Core.Models;
 
 namespace Phew.Tests.Infrastructure;
 
@@ -25,6 +26,39 @@ public class MigrationTests : IDisposable
             }
         }
         catch { }
+    }
+
+    [Fact]
+    public async Task ScheduleRulesMigrationKeepsPendingAndDeliveredIndividualReminders()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_dbPath}").Options);
+        var migrator = db.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261219184500_AddShoppingListItemIsUrgent");
+        var device = new PushSubscriptionEntity { Endpoint = "https://example.test/device", Auth = "auth", P256dh = "key" };
+        var lesson = new ExternalCalendarEvent
+        {
+            CalendarSource = new() { Provider = CalendarSourceProvider.IcsSubscription,
+                SubscriptionType = CalendarSubscriptionType.Schedule, OwnershipScope = CalendarOwnershipScope.Personal,
+                OwnerFamilyMember = new() { Name = "Elev" }, DisplayName = "Skola" },
+            ExternalEventId = "one", Title = "Bild", StartUtc = DateTimeOffset.UtcNow, EndUtc = DateTimeOffset.UtcNow.AddHours(1)
+        };
+        db.AddRange(device, lesson);
+        await db.SaveChangesAsync();
+        foreach (var status in new[] { 0, 2 })
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO CalendarReminderDeliveries
+                (ScheduleEventId, ScheduleOwnerId, ScheduleTiming, ScheduleMessage, OccurrenceOriginalDate,
+                 OccurrenceDisplayDate, ScheduledTriggerUtc, PushSubscriptionId, Status, NextAttemptAtUtc,
+                 ExpiresAtUtc, CreatedAt, UpdatedAt)
+                VALUES ({lesson.Id}, {lesson.CalendarSource.OwnerFamilyMemberId}, 0, 'Packa', '2027-01-11',
+                 '2027-01-11', 1, {device.Id}, {status}, 1, 2, 1, 1)
+                """);
+        await db.Database.MigrateAsync();
+        var rows = await db.CalendarReminderDeliveries.OrderBy(d => d.Id).ToListAsync();
+        rows.Select(d => d.Status).Should().Equal(CalendarReminderDeliveryStatus.Pending, CalendarReminderDeliveryStatus.Sent);
+        rows.Should().OnlyContain(d => d.ScheduleRuleId == null && d.ScheduleMessage == "Packa");
+        (await db.ScheduleReminderRules.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]

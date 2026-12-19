@@ -4,7 +4,8 @@ namespace Phew.Core.Models;
 
 public enum ScheduleReminderTiming
 {
-    Start, FifteenMinutes, OneHour, PreviousEvening, OneDay, TwoDays, Custom
+    Start, FifteenMinutes, OneHour, PreviousEvening, OneDay, TwoDays, Custom,
+    FiveMinutes, ThirtyMinutes, PreviousDayAt, TwoDaysAt
 }
 
 public sealed record ScheduleReminderRequest(
@@ -14,7 +15,11 @@ public sealed record ScheduleReminderRequest(
 public sealed record ScheduleReminderDto(long Id, ScheduleReminderTiming Timing, DateOnly Date, TimeOnly Time,
     string? Message, CalendarReminderDeliveryStatus Status);
 
-public sealed record ScheduleReminderList(bool Active, string Zone, List<ScheduleReminderDto> Items);
+public sealed record ScheduleReminderList(bool Active, string Zone, List<ScheduleReminderDto> Items)
+{
+    public List<ScheduleRuleDto> Rules { get; init; } = [];
+    public List<int> ActiveEvents { get; init; } = [];
+}
 
 public sealed record UpcomingScheduleRequest(int OwnerId, string Endpoint, string Auth);
 public sealed record UpcomingScheduleReminder(DateTimeOffset TriggerUtc, string Title, string? Message);

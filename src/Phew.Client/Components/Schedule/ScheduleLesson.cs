@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Phew.Core.Models;
 
 namespace Phew.Client.Components.Schedule;
@@ -15,18 +14,9 @@ public sealed record ScheduleLesson(ScheduleItemDto Item, string Subject, string
 
     public static ScheduleLesson From(ScheduleItemDto item)
     {
+        if (ScheduleSubject.Parse(item.Title, item.IsAllDay) is { } subject)
+            return new(item, subject.Name, subject.Code, subject.Group, subject.Staff);
         var lines = item.Title.Split('\n', StringSplitOptions.TrimEntries);
-        if (!item.IsAllDay && lines.Length is 2 or 3)
-        {
-            var match = Regex.Match(lines[0], @"^(.+?)\s+\(([^()/]+)/([\p{L}\d-]+)\)$",
-                RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
-            if (match.Success && match.Groups[3].Value == lines[1])
-            {
-                var staff = lines.Length == 3 && Regex.IsMatch(lines[2], @"^\p{Lu}{2,10}(,\s*\p{Lu}{2,10})*$")
-                    ? string.Join(", ", lines[2].Split(',', StringSplitOptions.TrimEntries)) : null;
-                return new(item, match.Groups[1].Value, lines[1], match.Groups[2].Value, staff);
-            }
-        }
         return new(item, string.IsNullOrWhiteSpace(item.Title) ? "Utan titel" : lines.First(l => l.Length > 0));
     }
 

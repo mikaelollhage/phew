@@ -33,4 +33,12 @@ input, select, .save {
     box-sizing: border-box;
 }
 .save { width: auto; padding-inline: 16px; border-color: var(--rb-accent); }
+fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+legend { font-weight: 600; color: var(--rb-text-primary); }
+.choice { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 8px 0; min-height: 44px; cursor: pointer; }
+.choice input { width: 18px; height: 18px; min-height: 0; accent-color: var(--rb-accent); }
+.choice small { display: block; color: var(--rb-text-secondary); font-size: .82rem; }
+.preview { background: var(--rb-accent-subtle); padding: 10px; border-radius: var(--rb-radius-md); }
+.rule { border: 1px solid var(--rb-border); line-height: 1.6; }
+.reminders :focus-visible { outline: 2px solid var(--rb-accent); outline-offset: 1px; }
 [role=alert] { color: var(--rb-text-primary); padding-block: 8px; font-weight: 600; }

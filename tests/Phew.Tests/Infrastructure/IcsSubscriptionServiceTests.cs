@@ -550,6 +550,61 @@ public sealed class IcsSubscriptionServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task FailedSync_PreservesActiveScheduleRulesAndPendingDeliveries()
+    {
+        var child = await _familyService.CreateAsync("Ebba");
+        var start = DateTimeOffset.UtcNow.AddDays(3);
+        var ics = $"""
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//PHEW//Test//SV
+            BEGIN:VEVENT
+            UID:idh-1
+            DTSTART:{start:yyyyMMddTHHmmssZ}
+            DTEND:{start.AddHours(1):yyyyMMddTHHmmssZ}
+            SUMMARY:Idrott och hälsa (7A/IDH)\nIDH
+            END:VEVENT
+            END:VCALENDAR
+            """;
+        _fetcher.NextHandler = _ => new IcsFetchResult(Succeeded: true, Content: ics);
+        var created = await _icsService.CreateAsync(new CreateIcsSubscriptionRequest
+        {
+            DisplayName = "Skola",
+            SubscriptionUrl = "https://example.test/schedule.ics",
+            SubscriptionType = CalendarSubscriptionType.Schedule,
+            OwnershipScope = CalendarOwnershipScope.Personal,
+            OwnerFamilyMemberId = child.Id,
+            IsEnabled = true
+        });
+        created.InitialSync!.Succeeded.Should().BeTrue();
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.PushSubscriptions.Add(new PushSubscriptionEntity
+            {
+                Endpoint = "https://example.test/device", P256dh = "key", Auth = "auth", IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+        var reminders = new ScheduleReminderService(_dbFactory, TimeProvider.System);
+        var rule = (await reminders.RulesAsync("create", new ScheduleRuleRequest(
+            "https://example.test/device", "auth", SourceId: created.Subscription.CalendarSourceId,
+            OwnerId: child.Id, ExternalEventId: "idh-1", Timing: ScheduleReminderTiming.PreviousDayAt,
+            LocalTime: new(18, 0), Message: "Packa gympakläder"))).Rules.Single();
+        rule.NextUtc.Should().NotBeNull();
+
+        _fetcher.NextHandler = _ => new IcsFetchResult(Succeeded: false, ErrorCode: ExternalCalendarErrorCode.NetworkError);
+        var failed = await _icsService.SyncNowAsync(created.Subscription.AccountId);
+        failed.Succeeded.Should().BeFalse();
+
+        var listed = (await reminders.RulesAsync("list", new ScheduleRuleRequest("https://example.test/device", "auth"))).Rules;
+        listed.Should().ContainSingle().Which.NextUtc.Should().Be(rule.NextUtc);
+        await using var checkDb = _dbFactory.CreateDbContext();
+        (await checkDb.CalendarReminderDeliveries.CountAsync(d =>
+            d.ScheduleRuleId == rule.Id && d.Status == CalendarReminderDeliveryStatus.Pending)).Should().Be(1);
+    }
+
     private sealed class TestDbContextFactory(DbContextOptions<AppDbContext> options) : IDbContextFactory<AppDbContext>
     {
         public AppDbContext CreateDbContext() => new(options);

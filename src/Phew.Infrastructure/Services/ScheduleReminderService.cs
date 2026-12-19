@@ -5,7 +5,7 @@ using Phew.Infrastructure.Data;
 
 namespace Phew.Infrastructure.Services;
 
-public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> factory, TimeProvider clock)
+public sealed partial class ScheduleReminderService(IDbContextFactory<AppDbContext> factory, TimeProvider clock)
 {
     internal static bool Available(ExternalCalendarEvent e, int? owner) =>
         owner.HasValue && !e.IsCancelled && !e.IsDeletedAtProvider &&
@@ -32,6 +32,8 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
         return timing switch
         {
             ScheduleReminderTiming.Start => start,
+            ScheduleReminderTiming.FiveMinutes => start.AddMinutes(-5),
+            ScheduleReminderTiming.ThirtyMinutes => start.AddMinutes(-30),
             ScheduleReminderTiming.FifteenMinutes => start.AddMinutes(-15),
             ScheduleReminderTiming.OneHour => start.AddHours(-1),
             ScheduleReminderTiming.PreviousEvening => ToUtc(local.Date.AddDays(-1).AddHours(18), zone),
@@ -71,6 +73,7 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
                 d.ScheduledTriggerUtc > now && d.ScheduledTriggerUtc < until)
             .OrderBy(d => d.ScheduledTriggerUtc).ToListAsync(ct);
         return rows.Where(d => d.ScheduleEvent != null && Available(d.ScheduleEvent, request.OwnerId))
+            .DistinctBy(d => (d.ScheduleEventId, d.ScheduledTriggerUtc, d.ScheduleMessage))
             .Select(d => new UpcomingScheduleReminder(d.ScheduledTriggerUtc, d.ScheduleEvent!.Title, d.ScheduleMessage))
             .ToList();
     }
@@ -78,7 +81,7 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
     public async Task<ScheduleReminderList> ExecuteAsync(string action, long? id, ScheduleReminderRequest request,
         CancellationToken ct = default)
     {
-        if (action is not ("list" or "create" or "update" or "delete") ||
+        if (action is not ("list" or "overview" or "create" or "update" or "delete") ||
             (action is "update" or "delete") != id.HasValue)
             throw new ArgumentException("Ogiltig åtgärd.");
 
@@ -89,6 +92,21 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
         if (device == null || string.IsNullOrWhiteSpace(request.Auth))
             return new(false, "", []);
 
+        if (action == "overview")
+        {
+            var instant = clock.GetUtcNow();
+            var start = request.Date;
+            var end = start?.AddDays(20);
+            var ids = await db.CalendarReminderDeliveries.AsNoTracking().Where(d =>
+                d.PushSubscriptionId == device.Id && d.ScheduleEventId != null &&
+                d.Status == CalendarReminderDeliveryStatus.Pending && d.ScheduledTriggerUtc > instant &&
+                (!start.HasValue || d.OccurrenceDisplayDate >= start && d.OccurrenceDisplayDate <= end) &&
+                !d.ScheduleEvent!.IsCancelled && !d.ScheduleEvent.IsDeletedAtProvider &&
+                d.ScheduleEvent.CalendarSource!.IsEnabled && d.ScheduleEvent.CalendarSource.OwnerFamilyMemberId == d.ScheduleOwnerId)
+                .Select(d => d.ScheduleEventId!.Value).Distinct().ToListAsync(ct);
+            return new(true, "", []) { ActiveEvents = ids };
+        }
+
         var e = await db.ExternalCalendarEvents.Include(x => x.CalendarSource).ThenInclude(s => s!.OwnerFamilyMember)
             .SingleOrDefaultAsync(x => x.CalendarSourceId == request.SourceId &&
                 x.ExternalEventId == request.ExternalEventId, ct);
@@ -98,7 +116,7 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
         var zone = IcsCalendarParser.ResolveTimeZone(e.TimeZoneId);
         var day = DateOnly.FromDateTime(Anchor(e, zone));
         var rows = await db.CalendarReminderDeliveries.Where(d => d.ScheduleEventId == e.Id &&
-            d.ScheduleOwnerId == request.OwnerId && d.PushSubscriptionId == device.Id).ToListAsync(ct);
+            d.ScheduleRuleId == null && d.ScheduleOwnerId == request.OwnerId && d.PushSubscriptionId == device.Id).ToListAsync(ct);
         var row = rows.SingleOrDefault(d => d.Id == id);
         if (id.HasValue && (row == null || row.Status == CalendarReminderDeliveryStatus.InProgress ||
             action == "update" && row.Status != CalendarReminderDeliveryStatus.Pending))
@@ -142,13 +160,14 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
             Schedule(row, trigger, day, now);
         }
         await db.SaveChangesAsync(ct);
+        var rules = await ListRulesAsync(db, device.Id, now, ct, e);
         await transaction.CommitAsync(ct);
         return new(true, zone.Id, rows.OrderBy(r => r.ScheduledTriggerUtc).Select(r =>
         {
             var local = TimeZoneInfo.ConvertTime(r.ScheduledTriggerUtc, zone).DateTime;
             return new ScheduleReminderDto(r.Id, r.ScheduleTiming!.Value, DateOnly.FromDateTime(local),
                 TimeOnly.FromDateTime(local), r.ScheduleMessage, r.Status);
-        }).ToList());
+        }).ToList()) { Rules = rules };
     }
 
     // Runs inside the import transaction. The importer preserves the row for each (source, external UID).
@@ -156,7 +175,8 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
     {
         var rows = await db.CalendarReminderDeliveries.Include(d => d.ScheduleEvent)
             .ThenInclude(e => e!.CalendarSource).ThenInclude(s => s!.OwnerFamilyMember)
-            .Where(d => d.ScheduleEvent!.CalendarSourceId == sourceId && d.Status == CalendarReminderDeliveryStatus.Pending)
+            .Where(d => d.ScheduleEvent!.CalendarSourceId == sourceId && d.ScheduleRuleId == null &&
+                d.Status == CalendarReminderDeliveryStatus.Pending)
             .OrderBy(d => d.Id).ToListAsync(ct);
         var seen = new HashSet<(int?, int, DateTimeOffset, string?)>();
         foreach (var row in rows)
@@ -179,5 +199,6 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
                 Schedule(row, trigger, day, now);
         }
         await db.SaveChangesAsync(ct);
+        await ReconcileRulesAsync(db, sourceId, now, ct);
     }
 }

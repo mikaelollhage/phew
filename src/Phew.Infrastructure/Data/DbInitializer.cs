@@ -30,6 +30,8 @@ public static class DbInitializer
         await ShoppingListSyncStateHelper.EnsureInitializedAsync(context, cancellationToken: cancellationToken);
         if (!string.IsNullOrWhiteSpace(dataPath))
         {
+            if (File.Exists(Path.Combine(dataPath, ShoppingListSyncStateHelper.RotateEpochSentinelFileName)))
+                await ScheduleReminderService.ExpireRestoredAsync(context, DateTimeOffset.UtcNow, cancellationToken);
             var rotated = await ShoppingListSyncStateHelper.RotateSyncEpochIfSentinelExistsAsync(
                 context,
                 dataPath,

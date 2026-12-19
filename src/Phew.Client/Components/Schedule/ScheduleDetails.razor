@@ -101,7 +101,7 @@
     </section>
 }
 
-<ScheduleReminders @key="item" Item="item" />
+<ScheduleReminders @key="item" Item="item" Changed="RemindersChanged" />
 <footer>
     @if (!string.IsNullOrWhiteSpace(item.SourceDisplayName))
     {
@@ -114,4 +114,5 @@
 
 @code {
     [Parameter, EditorRequired] public ScheduleLesson Lesson { get; set; } = default!;
+    [Parameter] public EventCallback RemindersChanged { get; set; }
 }

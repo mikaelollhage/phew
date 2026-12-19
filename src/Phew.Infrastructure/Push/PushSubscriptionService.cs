@@ -145,6 +145,8 @@ public sealed class PushSubscriptionService
 
             if (existing.P256dh != p256dh || existing.Auth != auth)
             {
+                await db.ScheduleReminderRules.Where(r => r.PushSubscriptionId == existing.Id)
+                    .ExecuteDeleteAsync(cancellationToken);
                 await db.CalendarReminderDeliveries
                     .Where(d => d.PushSubscriptionId == existing.Id && d.ScheduleEventId != null)
                     .ExecuteDeleteAsync(cancellationToken);
@@ -157,6 +159,13 @@ public sealed class PushSubscriptionService
             existing.UpdatedAt = now;
 
             await db.SaveChangesAsync(cancellationToken);
+            var ruleSources = await db.ScheduleReminderRules
+                .Where(r => r.PushSubscriptionId == existing.Id && r.Active)
+                .Select(r => r.SourceId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+            foreach (var sourceId in ruleSources)
+                await Phew.Infrastructure.Services.ScheduleReminderService.ReconcileRulesAsync(db, sourceId, now, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             _logger.LogInformation(

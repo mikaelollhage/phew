@@ -40,6 +40,7 @@ public class AppDbContext : DbContext
     public DbSet<ExternalCalendarEventParticipant> ExternalCalendarEventParticipants => Set<ExternalCalendarEventParticipant>();
     public DbSet<PushSubscriptionEntity> PushSubscriptions => Set<PushSubscriptionEntity>();
     public DbSet<CalendarReminderDelivery> CalendarReminderDeliveries => Set<CalendarReminderDelivery>();
+    public DbSet<ScheduleReminderRule> ScheduleReminderRules => Set<ScheduleReminderRule>();
     public DbSet<CalendarReminderSystemState> CalendarReminderSystemStates => Set<CalendarReminderSystemState>();
     public DbSet<TodoList> TodoLists => Set<TodoList>();
     public DbSet<TodoItem> TodoItems => Set<TodoItem>();
@@ -366,6 +367,14 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_PushSubscriptions_IsActive");
         });
 
+        modelBuilder.Entity<ScheduleReminderRule>(entity =>
+        {
+            entity.HasOne<PushSubscriptionEntity>().WithMany().HasForeignKey(r => r.PushSubscriptionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<CalendarSource>().WithMany().HasForeignKey(r => r.SourceId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<FamilyMember>().WithMany().HasForeignKey(r => r.OwnerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(r => new { r.SourceId, r.OwnerId, r.Code });
+        });
+
         // CalendarReminderDelivery
         modelBuilder.Entity<CalendarReminderDelivery>(entity =>
         {
@@ -378,6 +387,7 @@ public class AppDbContext : DbContext
             entity.HasOne(e => e.ScheduleEvent).WithMany().HasForeignKey(e => e.ScheduleEventId)
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(e => new { e.ScheduleEventId, e.PushSubscriptionId });
+            entity.HasIndex(e => new { e.ScheduleRuleId, e.ScheduleEventId }).IsUnique();
             entity.ToTable(t => t.HasCheckConstraint("CK_Reminder_Target",
                 "(CalendarEventId IS NOT NULL AND ScheduleEventId IS NULL) OR " +
                 "(CalendarEventId IS NULL AND ScheduleEventId IS NOT NULL AND ScheduleOwnerId IS NOT NULL AND ScheduleTiming IS NOT NULL)"));
