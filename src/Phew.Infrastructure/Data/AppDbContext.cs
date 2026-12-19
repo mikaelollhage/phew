@@ -33,6 +33,9 @@ public class AppDbContext : DbContext
     public DbSet<CalendarEventParticipant> CalendarEventParticipants => Set<CalendarEventParticipant>();
     public DbSet<CalendarEventExceptionParticipant> CalendarEventExceptionParticipants => Set<CalendarEventExceptionParticipant>();
     public DbSet<CalendarSource> CalendarSources => Set<CalendarSource>();
+    public DbSet<ExternalCalendarAccount> ExternalCalendarAccounts => Set<ExternalCalendarAccount>();
+    public DbSet<ExternalCalendarAccountToken> ExternalCalendarAccountTokens => Set<ExternalCalendarAccountToken>();
+    public DbSet<ExternalCalendar> ExternalCalendars => Set<ExternalCalendar>();
     public DbSet<ExternalCalendarEvent> ExternalCalendarEvents => Set<ExternalCalendarEvent>();
     public DbSet<ExternalCalendarEventParticipant> ExternalCalendarEventParticipants => Set<ExternalCalendarEventParticipant>();
     public DbSet<PushSubscriptionEntity> PushSubscriptions => Set<PushSubscriptionEntity>();
@@ -885,15 +888,22 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_CalendarSources_Provider");
             entity.HasIndex(e => e.IsEnabled)
                 .HasDatabaseName("IX_CalendarSources_IsEnabled");
+            entity.HasIndex(e => e.ExternalCalendarAccountId)
+                .HasDatabaseName("IX_CalendarSources_ExternalCalendarAccountId");
+
+            entity.HasIndex(e => new { e.ExternalCalendarAccountId, e.ExternalCalendarId })
+                .IsUnique()
+                .HasFilter("\"ExternalCalendarAccountId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL")
+                .HasDatabaseName("IX_CalendarSources_Account_ExternalCalendarId");
 
             entity.HasIndex(e => new { e.Provider, e.OwnerFamilyMemberId, e.ExternalCalendarId })
                 .IsUnique()
-                .HasFilter("\"OwnerFamilyMemberId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL")
+                .HasFilter("\"ExternalCalendarAccountId\" IS NULL AND \"OwnerFamilyMemberId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL")
                 .HasDatabaseName("IX_CalendarSources_Personal_Provider_ExternalCalendarId");
 
             entity.HasIndex(e => new { e.Provider, e.ExternalCalendarId })
                 .IsUnique()
-                .HasFilter("\"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL")
+                .HasFilter("\"ExternalCalendarAccountId\" IS NULL AND \"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL")
                 .HasDatabaseName("IX_CalendarSources_Household_Provider_ExternalCalendarId");
 
             entity.HasOne(e => e.OwnerFamilyMember)
@@ -901,9 +911,112 @@ public class AppDbContext : DbContext
                 .HasForeignKey(e => e.OwnerFamilyMemberId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            entity.HasOne(e => e.ExternalCalendarAccount)
+                .WithMany(a => a.CalendarSources)
+                .HasForeignKey(e => e.ExternalCalendarAccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+
             entity.HasMany(e => e.ExternalEvents)
                 .WithOne(ev => ev.CalendarSource)
                 .HasForeignKey(ev => ev.CalendarSourceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ExternalCalendarAccount (CAL-2.4.0)
+        modelBuilder.Entity<ExternalCalendarAccount>(entity =>
+        {
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint(
+                    "CK_ExternalCalendarAccounts_Ownership",
+                    "(IsHouseholdAccount = 1 AND OwnerFamilyMemberId IS NULL) OR (IsHouseholdAccount = 0 AND OwnerFamilyMemberId IS NOT NULL)");
+                t.HasCheckConstraint(
+                    "CK_ExternalCalendarAccounts_ExternalProvider",
+                    "Provider IN (1, 2, 3)");
+            });
+
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Provider).IsRequired();
+            entity.Property(e => e.DisplayName).IsRequired().HasMaxLength(ExternalCalendarAccount.MaxDisplayNameLength);
+            entity.Property(e => e.ExternalAccountIdentifier).IsRequired().HasMaxLength(ExternalCalendarAccount.MaxExternalAccountIdentifierLength);
+            entity.Property(e => e.AccountHint).HasMaxLength(ExternalCalendarAccount.MaxAccountHintLength);
+            entity.Property(e => e.IsHouseholdAccount).HasDefaultValue(false);
+            entity.Property(e => e.ConnectionStatus).HasDefaultValue(ExternalAccountConnectionStatus.PendingAuthorization);
+            entity.Property(e => e.LastErrorMessage).HasMaxLength(ExternalCalendarAccount.MaxLastErrorMessageLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.OwnerFamilyMemberId)
+                .HasDatabaseName("IX_ExternalCalendarAccounts_OwnerFamilyMemberId");
+            entity.HasIndex(e => new { e.Provider, e.ConnectionStatus })
+                .HasDatabaseName("IX_ExternalCalendarAccounts_Provider_ConnectionStatus");
+
+            entity.HasIndex(e => new { e.Provider, e.OwnerFamilyMemberId, e.ExternalAccountIdentifier })
+                .IsUnique()
+                .HasFilter("\"IsHouseholdAccount\" = 0 AND \"OwnerFamilyMemberId\" IS NOT NULL")
+                .HasDatabaseName("IX_ExternalCalendarAccounts_Personal_Unique");
+
+            entity.HasIndex(e => new { e.Provider, e.ExternalAccountIdentifier })
+                .IsUnique()
+                .HasFilter("\"IsHouseholdAccount\" = 1 AND \"OwnerFamilyMemberId\" IS NULL")
+                .HasDatabaseName("IX_ExternalCalendarAccounts_Household_Unique");
+
+            entity.HasOne(e => e.OwnerFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.OwnerFamilyMemberId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.Token)
+                .WithOne(t => t.ExternalCalendarAccount)
+                .HasForeignKey<ExternalCalendarAccountToken>(t => t.ExternalCalendarAccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasMany(e => e.Calendars)
+                .WithOne(c => c.ExternalCalendarAccount)
+                .HasForeignKey(c => c.ExternalCalendarAccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ExternalCalendarAccountToken (CAL-2.4.0)
+        modelBuilder.Entity<ExternalCalendarAccountToken>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.EncryptedAccessToken).HasMaxLength(ExternalCalendarAccountToken.MaxEncryptedTokenLength);
+            entity.Property(e => e.EncryptedRefreshToken).HasMaxLength(ExternalCalendarAccountToken.MaxEncryptedTokenLength);
+            entity.Property(e => e.GrantedScopes).HasMaxLength(ExternalCalendarAccountToken.MaxGrantedScopesLength);
+            entity.Property(e => e.EncryptionVersion).HasDefaultValue(ExternalCalendarAccountToken.CurrentEncryptionVersion);
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.ExternalCalendarAccountId)
+                .IsUnique()
+                .HasDatabaseName("IX_ExternalCalendarAccountTokens_AccountId");
+        });
+
+        // ExternalCalendar (CAL-2.4.0)
+        modelBuilder.Entity<ExternalCalendar>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ProviderCalendarIdentifier).IsRequired().HasMaxLength(ExternalCalendar.MaxProviderCalendarIdentifierLength);
+            entity.Property(e => e.DisplayName).IsRequired().HasMaxLength(ExternalCalendar.MaxDisplayNameLength);
+            entity.Property(e => e.Description).HasMaxLength(ExternalCalendar.MaxDescriptionLength);
+            entity.Property(e => e.ProviderColorHex).HasMaxLength(ExternalCalendar.MaxColorHexLength);
+            entity.Property(e => e.IsReadOnly).HasDefaultValue(true);
+            entity.Property(e => e.SyncCursor).HasMaxLength(ExternalCalendar.MaxSyncCursorLength);
+            entity.Property(e => e.LastSyncError).HasMaxLength(ExternalCalendar.MaxLastSyncErrorLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => new { e.ExternalCalendarAccountId, e.ProviderCalendarIdentifier })
+                .IsUnique()
+                .HasDatabaseName("IX_ExternalCalendars_AccountId_ProviderCalendarId");
+
+            entity.HasIndex(e => e.CalendarSourceId)
+                .IsUnique()
+                .HasDatabaseName("IX_ExternalCalendars_CalendarSourceId");
+
+            entity.HasOne(e => e.CalendarSource)
+                .WithOne(s => s.ExternalCalendar)
+                .HasForeignKey<ExternalCalendar>(e => e.CalendarSourceId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

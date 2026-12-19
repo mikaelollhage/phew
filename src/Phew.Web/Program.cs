@@ -47,10 +47,34 @@ Directory.CreateDirectory(Path.Combine(imagesPath, "recipes"));
 Directory.CreateDirectory(keysPath);
 Directory.CreateDirectory(localBackupsPath);
 
-// Persist DataProtection keys in the data volume so antiforgery tokens survive container updates
-builder.Services.AddDataProtection()
+// Persist DataProtection keys in the data volume so antiforgery tokens and external calendar token keys survive container updates.
+// When a protection certificate is configured (recommended for production Docker deployments), keys are encrypted at rest.
+var dpBuilder = builder.Services.AddDataProtection()
     .SetApplicationName("Phew")
-    .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+    .PersistKeysToFileSystem(new DirectoryInfo(keysPath))
+    .SetDefaultKeyLifetime(TimeSpan.FromDays(90));
+
+var dpCertPath = builder.Configuration["DataProtection:CertificatePath"];
+var dpCertBase64 = builder.Configuration["DataProtection:CertificateBase64"];
+var dpCertPassword = builder.Configuration["DataProtection:CertificatePassword"];
+var requireKeyProtectionAtRest = builder.Configuration.GetValue<bool>("DataProtection:RequireKeyProtectionAtRest");
+
+if (!string.IsNullOrWhiteSpace(dpCertPath) && File.Exists(dpCertPath))
+{
+    var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12FromFile(dpCertPath, dpCertPassword);
+    dpBuilder.ProtectKeysWithCertificate(cert);
+}
+else if (!string.IsNullOrWhiteSpace(dpCertBase64))
+{
+    var certBytes = Convert.FromBase64String(dpCertBase64);
+    var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(certBytes, dpCertPassword);
+    dpBuilder.ProtectKeysWithCertificate(cert);
+}
+else if (requireKeyProtectionAtRest)
+{
+    throw new InvalidOperationException(
+        "DataProtection:RequireKeyProtectionAtRest är aktiverat men inget skyddscertifikat (DataProtection:CertificatePath eller DataProtection:CertificateBase64) har konfigurerats.");
+}
 
 // Add antiforgery/services for API + WASM hosting
 builder.Services.AddAntiforgery();
@@ -94,6 +118,10 @@ builder.Services.AddScoped<CalendarService>();
 builder.Services.AddScoped<CalendarSourceService>();
 builder.Services.AddScoped<ExternalCalendarEventService>();
 builder.Services.AddScoped<CalendarQueryService>();
+builder.Services.AddSingleton<IExternalCalendarTokenProtector, DataProtectionExternalCalendarTokenProtector>();
+builder.Services.AddSingleton<IExternalCalendarProviderRegistry, ExternalCalendarProviderRegistry>();
+builder.Services.AddScoped<IExternalCalendarAccountService, ExternalCalendarAccountService>();
+builder.Services.AddScoped<IExternalCalendarSyncService, ExternalCalendarSyncService>();
 builder.Services.AddScoped<TodoService>();
 builder.Services.AddScoped<FamilyMemberService>();
 builder.Services.AddScoped<RecipeRatingService>();

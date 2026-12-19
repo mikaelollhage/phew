@@ -99,6 +99,38 @@
 
             <section class="calendar-sources-group" aria-label="Externa kalendrar">
                 <h2 class="calendar-sources-group-title">Externa kalendrar</h2>
+
+                @if (externalAccounts.Count > 0)
+                {
+                    <div class="calendar-sources-list">
+                        @if (householdExternalAccounts.Count > 0)
+                        {
+                            <div class="calendar-external-account-group" data-account-scope="household">
+                                <span class="calendar-filter-subheading">Gemensamma konton</span>
+                                @foreach (var account in householdExternalAccounts)
+                                {
+                                    @RenderExternalAccountGroup(account)
+                                }
+                            </div>
+                        }
+
+                        @foreach (var member in familyMembers)
+                        {
+                            var memberAccounts = GetMemberExternalAccounts(member.Id);
+                            if (memberAccounts.Count > 0)
+                            {
+                                <div class="calendar-external-account-group" data-account-scope="personal" data-member-id="@member.Id">
+                                    <span class="calendar-filter-subheading">@member.Name</span>
+                                    @foreach (var account in memberAccounts)
+                                    {
+                                        @RenderExternalAccountGroup(account)
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+
                 <div class="calendar-external-providers-list">
                     @foreach (var provider in externalProviders)
                     {
@@ -199,6 +231,7 @@
     private List<CalendarSourceDto> allSources = [];
     private List<FamilyMemberSummaryDto> familyMembers = [];
     private List<CalendarProviderSummaryDto> externalProviders = [];
+    private List<ExternalCalendarAccountDto> externalAccounts = [];
 
     private int? openMenuSourceId;
     private int? editingSourceId;
@@ -217,6 +250,12 @@
 
     private List<CalendarSourceDto> personalSources =>
         allSources.Where(s => s.OwnershipScope == CalendarOwnershipScope.Personal && !s.IsExternal).ToList();
+
+    private List<ExternalCalendarAccountDto> householdExternalAccounts =>
+        externalAccounts.Where(a => a.OwnershipScope == CalendarOwnershipScope.Household).ToList();
+
+    private List<ExternalCalendarAccountDto> GetMemberExternalAccounts(int memberId) =>
+        externalAccounts.Where(a => a.OwnershipScope == CalendarOwnershipScope.Personal && a.OwnerFamilyMemberId == memberId).ToList();
 
     private List<FamilyMemberSummaryDto> membersWithoutPersonalNativeSource =>
         familyMembers
@@ -247,6 +286,7 @@
                 allSources = resp.Sources;
                 familyMembers = resp.FamilyMembers;
                 externalProviders = resp.ExternalProviders;
+                externalAccounts = resp.ExternalAccounts;
             }
             else
             {
@@ -262,6 +302,46 @@
             isLoading = false;
         }
     }
+
+    private RenderFragment RenderExternalAccountGroup(ExternalCalendarAccountDto account) => __builder =>
+    {
+        var accountSources = allSources
+            .Where(s => s.ExternalCalendarAccountId == account.Id)
+            .ToList();
+
+        <div class="calendar-external-account-card" data-external-account-id="@account.Id">
+            <div class="calendar-external-provider-row">
+                <div class="calendar-external-provider-info">
+                    <span class="calendar-external-provider-name">@account.DisplayName</span>
+                    @if (!string.IsNullOrWhiteSpace(account.AccountHint))
+                    {
+                        <span class="calendar-external-provider-meta">@account.AccountHint</span>
+                    }
+                </div>
+                <span class="calendar-source-status-badge">@FormatConnectionStatus(account.ConnectionStatus)</span>
+            </div>
+            @if (accountSources.Count > 0)
+            {
+                <div class="calendar-sources-list">
+                    @foreach (var source in accountSources)
+                    {
+                        @RenderSourceCard(source)
+                    }
+                </div>
+            }
+        </div>
+    };
+
+    private static string FormatConnectionStatus(ExternalAccountConnectionStatus status) => status switch
+    {
+        ExternalAccountConnectionStatus.Connected => "Ansluten",
+        ExternalAccountConnectionStatus.NeedsAttention => "Kräver åtgärd",
+        ExternalAccountConnectionStatus.Expired => "Utgången",
+        ExternalAccountConnectionStatus.Revoked => "Återkallad",
+        ExternalAccountConnectionStatus.Error => "Fel",
+        ExternalAccountConnectionStatus.Disconnected => "Frånkopplad",
+        _ => "Väntar"
+    };
 
     private RenderFragment RenderSourceCard(CalendarSourceDto source) => __builder =>
     {

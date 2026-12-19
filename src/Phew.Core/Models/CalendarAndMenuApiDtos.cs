@@ -43,6 +43,7 @@ public sealed class CalendarSourceDto
     public CalendarOwnershipScope OwnershipScope { get; set; }
     public int? OwnerFamilyMemberId { get; set; }
     public string? OwnerName { get; set; }
+    public int? ExternalCalendarAccountId { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string? ColorKey { get; set; }
     public string EffectiveColorKey { get; set; } = FamilyMemberColorPalette.DefaultKey;
@@ -93,11 +94,41 @@ public sealed class CalendarProviderSummaryDto
     public bool RequiresServerSideCredentials { get; set; }
 }
 
+public sealed class ExternalCalendarSummaryDto
+{
+    public int Id { get; set; }
+    public int ExternalCalendarAccountId { get; set; }
+    public int CalendarSourceId { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string? ProviderColorHex { get; set; }
+    public bool IsReadOnly { get; set; } = true;
+    public DateTimeOffset? LastSuccessfulSyncAt { get; set; }
+    public ExternalCalendarErrorCode? LastSyncErrorCode { get; set; }
+}
+
+public sealed class ExternalCalendarAccountDto
+{
+    public int Id { get; set; }
+    public CalendarSourceProvider Provider { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public string? AccountHint { get; set; }
+    public CalendarOwnershipScope OwnershipScope { get; set; }
+    public int? OwnerFamilyMemberId { get; set; }
+    public string? OwnerName { get; set; }
+    public ExternalAccountConnectionStatus ConnectionStatus { get; set; }
+    public DateTimeOffset? LastSuccessfulSyncAt { get; set; }
+    public ExternalCalendarErrorCode? LastErrorCode { get; set; }
+    public string? LastErrorMessage { get; set; }
+    public List<ExternalCalendarSummaryDto> Calendars { get; set; } = new();
+}
+
 public sealed class CalendarSourcesResponseDto
 {
     public List<CalendarSourceDto> Sources { get; set; } = new();
     public List<FamilyMemberSummaryDto> FamilyMembers { get; set; } = new();
     public List<CalendarProviderSummaryDto> ExternalProviders { get; set; } = new();
+    public List<ExternalCalendarAccountDto> ExternalAccounts { get; set; } = new();
 }
 
 public sealed class UpdateCalendarSourceRequest

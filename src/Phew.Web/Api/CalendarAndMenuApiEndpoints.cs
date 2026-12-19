@@ -251,6 +251,7 @@ public static class CalendarAndMenuApiEndpoints
         cal.MapGet("/sources", async (
             HttpContext httpContext,
             CalendarSourceService sourceService,
+            IExternalCalendarAccountService externalAccountService,
             FamilyMemberService familyService,
             CancellationToken ct) =>
         {
@@ -258,6 +259,7 @@ public static class CalendarAndMenuApiEndpoints
             var sources = await sourceService.GetAllAsync(includeDisabled: true, ct);
             var eventCounts = await sourceService.GetNativeEventCountsBySourceAsync(ct);
             var members = await familyService.GetAllAsync(includeInactive: false, ct);
+            var externalAccounts = await externalAccountService.GetAccountsAsync(includeDisconnected: false, ct);
 
             return Results.Ok(new CalendarSourcesResponseDto
             {
@@ -273,9 +275,31 @@ public static class CalendarAndMenuApiEndpoints
                         SupportsIncrementalSync = p.SupportsIncrementalSync,
                         RequiresServerSideCredentials = p.RequiresServerSideCredentials
                     })
-                    .ToList()
+                    .ToList(),
+                ExternalAccounts = externalAccounts.Select(MapExternalAccount).ToList()
             });
         });
+
+        cal.MapGet("/external-accounts", async (
+            HttpContext httpContext,
+            IExternalCalendarAccountService externalAccountService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var accounts = await externalAccountService.GetAccountsAsync(includeDisconnected: false, ct);
+            return Results.Ok(accounts.Select(MapExternalAccount).ToList());
+        });
+
+        cal.MapDelete("/external-accounts/{id:int}", async (
+            int id,
+            IExternalCalendarAccountService externalAccountService,
+            CancellationToken ct) =>
+        {
+            var disconnected = await externalAccountService.DisconnectAccountAsync(id, ct);
+            return disconnected
+                ? Results.Ok(new { disconnected = true })
+                : Results.NotFound(new { error = $"Externt kalenderkonto med ID {id} hittades inte." });
+        }).RequireSameOrigin();
 
         cal.MapGet("/sources/{id:int}/delete-preview", async (
             int id,
@@ -352,6 +376,7 @@ public static class CalendarAndMenuApiEndpoints
                     Provider = existing.Provider,
                     OwnershipScope = existing.OwnershipScope,
                     OwnerFamilyMemberId = existing.OwnerFamilyMemberId,
+                    ExternalCalendarAccountId = existing.ExternalCalendarAccountId,
                     ExternalCalendarId = existing.ExternalCalendarId,
                     DisplayName = request.DisplayName,
                     ColorKey = request.ColorKey,
@@ -559,6 +584,7 @@ public static class CalendarAndMenuApiEndpoints
         OwnershipScope = s.OwnershipScope,
         OwnerFamilyMemberId = s.OwnerFamilyMemberId,
         OwnerName = s.OwnerFamilyMember?.Name,
+        ExternalCalendarAccountId = s.ExternalCalendarAccountId,
         DisplayName = s.DisplayName,
         ColorKey = s.ColorKey,
         EffectiveColorKey = s.ColorKey ?? s.OwnerFamilyMember?.ColorKey ?? FamilyMemberColorPalette.DefaultKey,
@@ -572,6 +598,37 @@ public static class CalendarAndMenuApiEndpoints
         IsExternal = s.IsExternalProvider,
         EventCount = eventCount,
         CanDelete = CalendarSourceService.CanDeletePersonalSource(s)
+    };
+
+    private static ExternalCalendarAccountDto MapExternalAccount(ExternalCalendarAccount a) => new()
+    {
+        Id = a.Id,
+        Provider = a.Provider,
+        DisplayName = a.DisplayName,
+        AccountHint = a.AccountHint,
+        OwnershipScope = a.OwnershipScope,
+        OwnerFamilyMemberId = a.OwnerFamilyMemberId,
+        OwnerName = a.OwnerFamilyMember?.Name,
+        ConnectionStatus = a.ConnectionStatus,
+        LastSuccessfulSyncAt = a.LastSuccessfulSyncAt,
+        LastErrorCode = a.LastErrorCode,
+        LastErrorMessage = a.LastErrorMessage,
+        Calendars = a.Calendars
+            .OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.Id)
+            .Select(c => new ExternalCalendarSummaryDto
+            {
+                Id = c.Id,
+                ExternalCalendarAccountId = c.ExternalCalendarAccountId,
+                CalendarSourceId = c.CalendarSourceId,
+                DisplayName = c.DisplayName,
+                Description = c.Description,
+                ProviderColorHex = c.ProviderColorHex,
+                IsReadOnly = c.IsReadOnly,
+                LastSuccessfulSyncAt = c.LastSuccessfulSyncAt,
+                LastSyncErrorCode = c.LastSyncErrorCode
+            })
+            .ToList()
     };
 
     private static bool TryParsePositiveIdSet(

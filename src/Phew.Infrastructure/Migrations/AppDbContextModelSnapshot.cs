@@ -339,6 +339,9 @@ namespace Phew.Infrastructure.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("ExternalCalendarAccountId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ExternalCalendarId")
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
@@ -387,6 +390,9 @@ namespace Phew.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ExternalCalendarAccountId")
+                        .HasDatabaseName("IX_CalendarSources_ExternalCalendarAccountId");
+
                     b.HasIndex("IsEnabled")
                         .HasDatabaseName("IX_CalendarSources_IsEnabled");
 
@@ -395,18 +401,23 @@ namespace Phew.Infrastructure.Migrations
                     b.HasIndex("Provider")
                         .HasDatabaseName("IX_CalendarSources_Provider");
 
+                    b.HasIndex("ExternalCalendarAccountId", "ExternalCalendarId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_CalendarSources_Account_ExternalCalendarId")
+                        .HasFilter("\"ExternalCalendarAccountId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL");
+
                     b.HasIndex("OwnershipScope", "OwnerFamilyMemberId")
                         .HasDatabaseName("IX_CalendarSources_OwnershipScope_OwnerFamilyMemberId");
 
                     b.HasIndex("Provider", "ExternalCalendarId")
                         .IsUnique()
                         .HasDatabaseName("IX_CalendarSources_Household_Provider_ExternalCalendarId")
-                        .HasFilter("\"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL");
+                        .HasFilter("\"ExternalCalendarAccountId\" IS NULL AND \"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL");
 
                     b.HasIndex("Provider", "OwnerFamilyMemberId", "ExternalCalendarId")
                         .IsUnique()
                         .HasDatabaseName("IX_CalendarSources_Personal_Provider_ExternalCalendarId")
-                        .HasFilter("\"OwnerFamilyMemberId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL");
+                        .HasFilter("\"ExternalCalendarAccountId\" IS NULL AND \"OwnerFamilyMemberId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL");
 
                     b.ToTable("CalendarSources", t =>
                         {
@@ -579,6 +590,196 @@ namespace Phew.Infrastructure.Migrations
                         .HasDatabaseName("IX_ExpenseCategories_IsArchived_SortOrder");
 
                     b.ToTable("ExpenseCategories");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendar", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CalendarSourceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ExternalCalendarAccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsReadOnly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<long?>("LastSuccessfulSyncAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastSyncError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("LastSyncErrorCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProviderCalendarIdentifier")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderColorHex")
+                        .HasMaxLength(9)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SyncCursor")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CalendarSourceId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExternalCalendars_CalendarSourceId");
+
+                    b.HasIndex("ExternalCalendarAccountId", "ProviderCalendarIdentifier")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExternalCalendars_AccountId_ProviderCalendarId");
+
+                    b.ToTable("ExternalCalendars");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendarAccount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AccountHint")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ConnectionStatus")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalAccountIdentifier")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsHouseholdAccount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<long?>("LastErrorAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LastErrorCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastErrorMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LastSuccessfulSyncAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("OwnerFamilyMemberId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Provider")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerFamilyMemberId")
+                        .HasDatabaseName("IX_ExternalCalendarAccounts_OwnerFamilyMemberId");
+
+                    b.HasIndex("Provider", "ConnectionStatus")
+                        .HasDatabaseName("IX_ExternalCalendarAccounts_Provider_ConnectionStatus");
+
+                    b.HasIndex("Provider", "ExternalAccountIdentifier")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExternalCalendarAccounts_Household_Unique")
+                        .HasFilter("\"IsHouseholdAccount\" = 1 AND \"OwnerFamilyMemberId\" IS NULL");
+
+                    b.HasIndex("Provider", "OwnerFamilyMemberId", "ExternalAccountIdentifier")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExternalCalendarAccounts_Personal_Unique")
+                        .HasFilter("\"IsHouseholdAccount\" = 0 AND \"OwnerFamilyMemberId\" IS NOT NULL");
+
+                    b.ToTable("ExternalCalendarAccounts", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExternalCalendarAccounts_ExternalProvider", "Provider IN (1, 2, 3)");
+
+                            t.HasCheckConstraint("CK_ExternalCalendarAccounts_Ownership", "(IsHouseholdAccount = 1 AND OwnerFamilyMemberId IS NULL) OR (IsHouseholdAccount = 0 AND OwnerFamilyMemberId IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendarAccountToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AccessTokenExpiresAtUtc")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EncryptedAccessToken")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EncryptedRefreshToken")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EncryptionVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("ExternalCalendarAccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("GrantedScopes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExternalCalendarAccountId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ExternalCalendarAccountTokens_AccountId");
+
+                    b.ToTable("ExternalCalendarAccountTokens");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.ExternalCalendarEvent", b =>
@@ -1920,10 +2121,17 @@ namespace Phew.Infrastructure.Migrations
 
             modelBuilder.Entity("Phew.Core.Models.CalendarSource", b =>
                 {
+                    b.HasOne("Phew.Core.Models.ExternalCalendarAccount", "ExternalCalendarAccount")
+                        .WithMany("CalendarSources")
+                        .HasForeignKey("ExternalCalendarAccountId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("Phew.Core.Models.FamilyMember", "OwnerFamilyMember")
                         .WithMany()
                         .HasForeignKey("OwnerFamilyMemberId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ExternalCalendarAccount");
 
                     b.Navigation("OwnerFamilyMember");
                 });
@@ -1958,6 +2166,46 @@ namespace Phew.Infrastructure.Migrations
                     b.Navigation("PaidByFamilyMember");
 
                     b.Navigation("RecurringRule");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendar", b =>
+                {
+                    b.HasOne("Phew.Core.Models.CalendarSource", "CalendarSource")
+                        .WithOne("ExternalCalendar")
+                        .HasForeignKey("Phew.Core.Models.ExternalCalendar", "CalendarSourceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.ExternalCalendarAccount", "ExternalCalendarAccount")
+                        .WithMany("Calendars")
+                        .HasForeignKey("ExternalCalendarAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CalendarSource");
+
+                    b.Navigation("ExternalCalendarAccount");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendarAccount", b =>
+                {
+                    b.HasOne("Phew.Core.Models.FamilyMember", "OwnerFamilyMember")
+                        .WithMany()
+                        .HasForeignKey("OwnerFamilyMemberId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("OwnerFamilyMember");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendarAccountToken", b =>
+                {
+                    b.HasOne("Phew.Core.Models.ExternalCalendarAccount", "ExternalCalendarAccount")
+                        .WithOne("Token")
+                        .HasForeignKey("Phew.Core.Models.ExternalCalendarAccountToken", "ExternalCalendarAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ExternalCalendarAccount");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.ExternalCalendarEvent", b =>
@@ -2240,6 +2488,8 @@ namespace Phew.Infrastructure.Migrations
 
             modelBuilder.Entity("Phew.Core.Models.CalendarSource", b =>
                 {
+                    b.Navigation("ExternalCalendar");
+
                     b.Navigation("ExternalEvents");
                 });
 
@@ -2251,6 +2501,15 @@ namespace Phew.Infrastructure.Migrations
             modelBuilder.Entity("Phew.Core.Models.ExpenseCategory", b =>
                 {
                     b.Navigation("Expenses");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.ExternalCalendarAccount", b =>
+                {
+                    b.Navigation("CalendarSources");
+
+                    b.Navigation("Calendars");
+
+                    b.Navigation("Token");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.ExternalCalendarEvent", b =>

@@ -104,6 +104,14 @@ public class CalendarSource
     public FamilyMember? OwnerFamilyMember { get; set; }
 
     /// <summary>
+    /// Optional link to the <see cref="ExternalCalendarAccount"/> that owns this external calendar source.
+    /// Null for native PHEW! / shared family sources.
+    /// </summary>
+    public int? ExternalCalendarAccountId { get; set; }
+    public ExternalCalendarAccount? ExternalCalendarAccount { get; set; }
+    public ExternalCalendar? ExternalCalendar { get; set; }
+
+    /// <summary>
     /// Stable provider-assigned calendar identifier (null for native PHEW! / shared family sources).
     /// </summary>
     public string? ExternalCalendarId { get; set; }
@@ -279,6 +287,7 @@ public sealed class CalendarSourceInput
     public CalendarSourceProvider Provider { get; set; } = CalendarSourceProvider.NativePhew;
     public CalendarOwnershipScope OwnershipScope { get; set; } = CalendarOwnershipScope.Household;
     public int? OwnerFamilyMemberId { get; set; }
+    public int? ExternalCalendarAccountId { get; set; }
     public string? ExternalCalendarId { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string? ColorKey { get; set; }

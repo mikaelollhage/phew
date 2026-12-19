@@ -146,6 +146,7 @@ public class CalendarSourceService
             Provider = normalized.Provider,
             OwnershipScope = normalized.OwnershipScope,
             OwnerFamilyMemberId = normalized.OwnerFamilyMemberId,
+            ExternalCalendarAccountId = normalized.ExternalCalendarAccountId,
             ExternalCalendarId = normalized.ExternalCalendarId,
             DisplayName = normalized.DisplayName,
             ColorKey = normalized.ColorKey,
@@ -208,6 +209,7 @@ public class CalendarSourceService
         entity.Provider = normalized.Provider;
         entity.OwnershipScope = normalized.OwnershipScope;
         entity.OwnerFamilyMemberId = normalized.OwnerFamilyMemberId;
+        entity.ExternalCalendarAccountId = normalized.ExternalCalendarAccountId;
         entity.ExternalCalendarId = normalized.ExternalCalendarId;
         entity.DisplayName = normalized.DisplayName;
         entity.ColorKey = normalized.ColorKey;
@@ -674,6 +676,7 @@ public class CalendarSourceService
             input.Provider,
             input.OwnershipScope,
             input.OwnershipScope == CalendarOwnershipScope.Personal ? input.OwnerFamilyMemberId : null,
+            input.ExternalCalendarAccountId,
             externalId,
             displayName,
             normalizedColorKey,
@@ -701,6 +704,7 @@ public class CalendarSourceService
         CalendarSourceProvider Provider,
         CalendarOwnershipScope OwnershipScope,
         int? OwnerFamilyMemberId,
+        int? ExternalCalendarAccountId,
         string? ExternalCalendarId,
         string DisplayName,
         string? ColorKey,

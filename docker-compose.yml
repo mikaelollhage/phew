@@ -21,6 +21,9 @@ services:
       - Security__EnableHttpsRedirection=false
       - TZ=Europe/Stockholm
       - Push__Vapid__Subject=${VAPID_SUBJECT:-mailto:noreply@phew.local}
+      - DataProtection__CertificateBase64=${DATA_PROTECTION_CERT_BASE64:-}
+      - DataProtection__CertificatePassword=${DATA_PROTECTION_CERT_PASSWORD:-}
+      - DataProtection__RequireKeyProtectionAtRest=${DATA_PROTECTION_REQUIRE_CERT:-false}
     volumes:
       # Persistent volume for SQLite database (phew.db), images, DataProtection keys, and local backups
       - phew-data:/app/data
