@@ -63,7 +63,8 @@
                                aria-invalid="@(HasError(ExpenseFormField.Amount) ? "true" : null)"
                                disabled="@IsBusy"
                                value="@amountText"
-                               @oninput="HandleAmountInput" />
+                               @oninput="HandleAmountInput"
+                               @onfocus="CloseAutocompleteSuggestions" />
                         <span class="finance-amount-suffix" aria-hidden="true">kr</span>
                     </div>
                     @if (GetError(ExpenseFormField.Amount) is { } amountError)
@@ -90,6 +91,7 @@
                                value="@merchantText"
                                @oninput="HandleMerchantInput"
                                @onfocus="HandleMerchantFocus"
+                               @onblur="HandleMerchantBlurAsync"
                                @onkeydown="HandleMerchantKeyDown" />
                         @if (!string.IsNullOrEmpty(merchantText) && !IsBusy)
                         {
@@ -104,37 +106,50 @@
                     </div>
                     @if (ShouldShowAutocompleteList)
                     {
-                        <div id="expense-merchant-autocomplete-list"
-                             class="finance-autocomplete-list"
-                             role="listbox"
-                             aria-label="Föreslagna butiker">
-                            @for (int i = 0; i < AutocompleteMatches.Count; i++)
-                            {
-                                var item = AutocompleteMatches[i];
-                                var isHighlighted = i == highlightedSuggestionIndex;
-                                var catColor = string.IsNullOrWhiteSpace(item.DefaultCategoryColorHex)
-                                    ? "var(--rb-accent)"
-                                    : item.DefaultCategoryColorHex;
-                                <button type="button"
-                                        role="option"
-                                        aria-selected="@(isHighlighted ? "true" : "false")"
-                                        class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
-                                        @onclick="() => SelectMerchantSuggestion(item)">
-                                    <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
-                                        <ExpenseCategoryIcon IconKey="@item.DefaultCategoryIconKey" />
-                                    </span>
-                                    <span class="finance-autocomplete-text">
-                                        <span class="finance-autocomplete-name">@item.Name</span>
-                                        @if (!string.IsNullOrWhiteSpace(item.DefaultCategoryName))
-                                        {
-                                            <span class="finance-autocomplete-cat">@item.DefaultCategoryName</span>
-                                        }
-                                    </span>
-                                    <span class="finance-expense-chevron" aria-hidden="true">
-                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
-                                    </span>
-                                </button>
-                            }
+                        <div class="finance-autocomplete-panel"
+                             @onpointerdown="SuppressNextBlurClose"
+                             @onmousedown="SuppressNextBlurClose">
+                            <div class="finance-autocomplete-header">Matchande butiker</div>
+                            <div id="expense-merchant-autocomplete-list"
+                                 class="finance-autocomplete-list"
+                                 role="listbox"
+                                 aria-label="Matchande butiker">
+                                @for (int i = 0; i < AutocompleteMatches.Count; i++)
+                                {
+                                    var item = AutocompleteMatches[i];
+                                    var isHighlighted = i == highlightedSuggestionIndex;
+                                    var catColor = string.IsNullOrWhiteSpace(item.DefaultCategoryColorHex)
+                                        ? "var(--rb-accent)"
+                                        : item.DefaultCategoryColorHex;
+                                    <button type="button"
+                                            role="option"
+                                            aria-selected="@(isHighlighted ? "true" : "false")"
+                                            class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
+                                            @onclick="() => SelectMerchantSuggestion(item)">
+                                        <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                            <ExpenseCategoryIcon IconKey="@item.DefaultCategoryIconKey" />
+                                        </span>
+                                        <span class="finance-autocomplete-text">
+                                            <span class="finance-autocomplete-name">@item.Name</span>
+                                            @if (!string.IsNullOrWhiteSpace(item.DefaultCategoryName))
+                                            {
+                                                <span class="finance-autocomplete-cat">@item.DefaultCategoryName</span>
+                                            }
+                                        </span>
+                                        <span class="finance-autocomplete-select-tag">Välj</span>
+                                    </button>
+                                }
+                            </div>
+                            <div id="expense-merchant-guidance" class="finance-autocomplete-guidance">
+                                Välj en befintlig butik eller fortsätt skriva.
+                            </div>
+                        </div>
+                    }
+                    else if (hasConfirmedMerchantSelection)
+                    {
+                        <div id="expense-merchant-confirmed-hint" class="finance-merchant-confirmed" role="status">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Befintlig butik vald</span>
                         </div>
                     }
                     @if (IsUnknownMerchant)
@@ -157,7 +172,8 @@
                                 aria-invalid="@(HasError(ExpenseFormField.CategoryId) ? "true" : null)"
                                 disabled="@IsBusy"
                                 value="@selectedCategoryIdString"
-                                @onchange="HandleCategoryChanged">
+                                @onchange="HandleCategoryChanged"
+                                @onfocus="CloseAutocompleteSuggestions">
                             <option value="">Välj kategori...</option>
                             @if (selectedCategoryId.HasValue && !Categories.Any(c => c.Id == selectedCategoryId.Value))
                             {
@@ -182,7 +198,8 @@
                                aria-invalid="@(HasError(ExpenseFormField.Date) ? "true" : null)"
                                disabled="@IsBusy"
                                value="@dateString"
-                               @onchange="HandleDateChanged" />
+                               @onchange="HandleDateChanged"
+                               @onfocus="CloseAutocompleteSuggestions" />
                         @if (GetError(ExpenseFormField.Date) is { } dateError)
                         {
                             <div id="expense-date-error" class="finance-field-error" role="alert">@dateError</div>
@@ -200,7 +217,8 @@
                               aria-invalid="@(HasError(ExpenseFormField.Notes) ? "true" : null)"
                               disabled="@IsBusy"
                               value="@notesText"
-                              @oninput="HandleNotesInput"></textarea>
+                              @oninput="HandleNotesInput"
+                              @onfocus="CloseAutocompleteSuggestions"></textarea>
                     @if (GetError(ExpenseFormField.Notes) is { } notesError)
                     {
                         <div id="expense-notes-error" class="finance-field-error" role="alert">@notesError</div>
@@ -250,6 +268,15 @@
                OnConfirm="ConfirmDeleteAsync"
                OnCancel="CancelDelete" />
 
+<ConfirmDialog IsVisible="@isNewMerchantConfirmVisible"
+               Title="Skapa ny butik?"
+               Message="@NewMerchantConfirmMessage"
+               ConfirmText="Skapa ny butik"
+               CancelText="Avbryt"
+               Variant="ConfirmDialogVariant.Primary"
+               OnConfirm="ConfirmCreateNewMerchantAndSaveAsync"
+               OnCancel="CancelNewMerchantConfirm" />
+
 @code {
     private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
 
@@ -270,9 +297,13 @@
     private bool isSaving;
     private bool isDeleting;
     private bool isDeleteConfirmVisible;
+    private bool isNewMerchantConfirmVisible;
+    private ExpenseDraft? pendingCreateMerchantDraft;
     private bool hasAttemptedSubmit;
     private bool userOverrodeCategory;
     private bool showMerchantSuggestions;
+    private bool hasConfirmedMerchantSelection;
+    private bool _suppressNextBlurClose;
     private int highlightedSuggestionIndex = -1;
     private string initialEditMerchantNormalized = string.Empty;
     private string? submitError;
@@ -300,6 +331,15 @@
         {
             var label = !string.IsNullOrWhiteSpace(merchantText) ? merchantText.Trim() : "den här utgiften";
             return $"Vill du ta bort {label}? Åtgärden går inte att ångra.";
+        }
+    }
+
+    private string NewMerchantConfirmMessage
+    {
+        get
+        {
+            var display = MerchantNameNormalizer.NormalizeDisplayName(merchantText);
+            return $"Det finns liknande butiker. Vill du skapa en ny butik med namnet {display}?";
         }
     }
 
@@ -392,6 +432,8 @@
         if (!IsVisible)
         {
             isDeleteConfirmVisible = false;
+            isNewMerchantConfirmVisible = false;
+            pendingCreateMerchantDraft = null;
             isDeleting = false;
         }
 
@@ -428,11 +470,13 @@
             return;
         }
 
-        if (isDeleteConfirmVisible)
+        if (isDeleteConfirmVisible || isNewMerchantConfirmVisible)
         {
-            if (!isDeleting)
+            if (!isDeleting && !isSaving)
             {
                 isDeleteConfirmVisible = false;
+                isNewMerchantConfirmVisible = false;
+                pendingCreateMerchantDraft = null;
                 StateHasChanged();
                 try
                 {
@@ -495,12 +539,16 @@
         hasAttemptedSubmit = false;
         userOverrodeCategory = false;
         showMerchantSuggestions = false;
+        hasConfirmedMerchantSelection = false;
+        _suppressNextBlurClose = false;
         highlightedSuggestionIndex = -1;
         initialEditMerchantNormalized = string.Empty;
         submitError = null;
         isSaving = false;
         isDeleting = false;
         isDeleteConfirmVisible = false;
+        isNewMerchantConfirmVisible = false;
+        pendingCreateMerchantDraft = null;
 
         if (draft == null)
         {
@@ -535,6 +583,7 @@
     private void HandleMerchantInput(ChangeEventArgs e)
     {
         merchantText = e.Value?.ToString() ?? string.Empty;
+        hasConfirmedMerchantSelection = false;
         showMerchantSuggestions = !string.IsNullOrWhiteSpace(merchantText);
         highlightedSuggestionIndex = -1;
         ApplyMatchedMerchantDefaultCategoryIfAppropriate();
@@ -543,10 +592,42 @@
 
     private void HandleMerchantFocus()
     {
+        _suppressNextBlurClose = false;
         if (!string.IsNullOrWhiteSpace(merchantText) && MatchedActiveMerchant == null)
         {
             showMerchantSuggestions = true;
         }
+    }
+
+    private void SuppressNextBlurClose()
+    {
+        _suppressNextBlurClose = true;
+    }
+
+    private void CloseAutocompleteSuggestions()
+    {
+        _suppressNextBlurClose = false;
+        showMerchantSuggestions = false;
+        highlightedSuggestionIndex = -1;
+    }
+
+    private async Task HandleMerchantBlurAsync()
+    {
+        if (_suppressNextBlurClose)
+        {
+            _suppressNextBlurClose = false;
+            return;
+        }
+
+        await Task.Delay(150);
+        if (_suppressNextBlurClose)
+        {
+            _suppressNextBlurClose = false;
+            return;
+        }
+
+        showMerchantSuggestions = false;
+        highlightedSuggestionIndex = -1;
     }
 
     private void HandleMerchantKeyDown(KeyboardEventArgs e)
@@ -580,6 +661,7 @@
     private void ClearMerchant()
     {
         merchantText = string.Empty;
+        hasConfirmedMerchantSelection = false;
         showMerchantSuggestions = false;
         highlightedSuggestionIndex = -1;
         RevalidateFieldIfActive(ExpenseFormField.Merchant);
@@ -612,7 +694,9 @@
 
     private void SelectMerchantSuggestion(MerchantSuggestionDto suggestion)
     {
+        _suppressNextBlurClose = false;
         merchantText = suggestion.Name;
+        hasConfirmedMerchantSelection = true;
         showMerchantSuggestions = false;
         highlightedSuggestionIndex = -1;
         if (suggestion.DefaultCategoryId > 0)
@@ -706,7 +790,7 @@
 
     private Task HandleBackdropClickAsync()
     {
-        return isDeleteConfirmVisible ? Task.CompletedTask : HandleCancelAsync();
+        return (isDeleteConfirmVisible || isNewMerchantConfirmVisible) ? Task.CompletedTask : HandleCancelAsync();
     }
 
     private async Task HandleCancelAsync()
@@ -784,6 +868,44 @@
             return;
         }
 
+        // If user entered an unresolved merchant name that has similar existing suggestions, require confirmation
+        if (!string.IsNullOrWhiteSpace(merchantText) &&
+            !hasConfirmedMerchantSelection &&
+            MatchedActiveMerchant == null &&
+            AutocompleteMatches.Count > 0)
+        {
+            pendingCreateMerchantDraft = draft;
+            isNewMerchantConfirmVisible = true;
+            return;
+        }
+
+        await SaveDraftAsync(draft);
+    }
+
+    private void CancelNewMerchantConfirm()
+    {
+        if (!isSaving)
+        {
+            isNewMerchantConfirmVisible = false;
+            pendingCreateMerchantDraft = null;
+        }
+    }
+
+    private async Task ConfirmCreateNewMerchantAndSaveAsync()
+    {
+        if (isSaving || pendingCreateMerchantDraft == null)
+        {
+            return;
+        }
+
+        var draft = pendingCreateMerchantDraft;
+        isNewMerchantConfirmVisible = false;
+        pendingCreateMerchantDraft = null;
+        await SaveDraftAsync(draft);
+    }
+
+    private async Task SaveDraftAsync(ExpenseDraft draft)
+    {
         if (OnSubmit == null)
         {
             return;

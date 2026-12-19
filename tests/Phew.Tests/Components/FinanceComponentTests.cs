@@ -377,11 +377,18 @@ public class FinanceComponentTests : TestContext
         cut.Find("#expense-merchant-input").Input("Ny Gårdsbutik");
         cut.Find("#expense-new-merchant-hint").TextContent.Should().Contain("Ny butik. Sparas med vald standardkategori.");
 
-        // Typing partial "ik" shows IKEA suggestion and hides the new merchant hint
+        // Typing partial "ik" shows IKEA suggestion with explicit "Matchande butiker" + "Välj" + guidance, and hides confirmed & new-merchant hints
         cut.Find("#expense-merchant-input").Input("ik");
+        cut.Find(".finance-autocomplete-header").TextContent.Should().Contain("Matchande butiker");
+        cut.Find("#expense-merchant-guidance").TextContent.Should().Contain("Välj en befintlig butik eller fortsätt skriva.");
+        cut.FindAll("#expense-merchant-confirmed-hint").Should().BeEmpty();
         cut.FindAll("#expense-merchant-autocomplete-list button.finance-autocomplete-item")
-            .Should().ContainSingle(b => b.TextContent.Contains("IKEA"));
+            .Should().ContainSingle(b => b.TextContent.Contains("IKEA") && b.TextContent.Contains("Välj"));
         cut.FindAll("#expense-new-merchant-hint").Should().BeEmpty();
+
+        // Moving focus outside autocomplete dismisses suggestions
+        cut.Find("#expense-notes-input").Focus();
+        cut.FindAll("#expense-merchant-autocomplete-list").Should().BeEmpty();
 
         // Typing fuzzy "Willis" suggests "Willys" without silently selecting it, and hides the new merchant hint
         cut.Find("#expense-merchant-input").Input("Willis");
@@ -390,11 +397,16 @@ public class FinanceComponentTests : TestContext
         cut.FindAll("#expense-new-merchant-hint").Should().BeEmpty();
         cut.Find("#expense-category-select").GetAttribute("value").Should().BeEmpty();
 
-        // Clicking suggestion populates canonical name and default category and closes dropdown
+        // Clicking suggestion populates canonical name, default category, closes dropdown, and shows "Befintlig butik vald"
         cut.Find("#expense-merchant-autocomplete-list button.finance-autocomplete-item").Click();
         cut.FindAll("#expense-merchant-autocomplete-list").Should().BeEmpty();
         cut.Find("#expense-merchant-input").GetAttribute("value").Should().Be("Willys");
         cut.Find("#expense-category-select").GetAttribute("value").Should().Be("2");
+        cut.Find("#expense-merchant-confirmed-hint").TextContent.Should().Contain("Befintlig butik vald");
+
+        // Editing merchant manually clears "Befintlig butik vald"
+        cut.Find("#expense-merchant-input").Input("Willys X");
+        cut.FindAll("#expense-merchant-confirmed-hint").Should().BeEmpty();
 
         // Typing a registered alias auto-populates the merchant's default category and hides the hint
         cut.Find("#expense-merchant-input").Input("ikea malmö");
@@ -504,11 +516,67 @@ public class FinanceComponentTests : TestContext
         cut.Find("#finance-category-show-archived").Change(true);
         cut.FindAll("button.finance-expense-row").Should().HaveCount(2);
 
-        // Open create modal -> 32 icons available, selecting a new icon updates live preview
+        // Open create modal -> 32 icons available, custom color picker enabled and updates live preview
         cut.Find("#finance-category-new-btn").Click();
         cut.FindAll(".finance-icon-picker button.finance-icon-option").Should().HaveCount(32);
         cut.FindAll(".finance-icon-picker button.finance-icon-option").Skip(12).First().Click();
         cut.Find(".finance-icon-picker button.finance-icon-option.is-selected").Should().NotBeNull();
+
+        var customColorInput = cut.Find("input.category-color-custom-input");
+        customColorInput.Change("#12ab34");
+        cut.Find(".finance-category-preview .finance-cat-icon-badge")
+            .GetAttribute("style").Should().Contain("#12ab34");
+    }
+
+    [Fact]
+    public void ExpenseFormModal_UnresolvedSimilarMerchant_ShouldRequireConfirmAndPreserveFormOnCancel()
+    {
+        ExpenseDraft? submitted = null;
+        var categories = new List<ExpenseCategoryDto>
+        {
+            new() { Id = 2, Key = "groceries", Name = "Mat & livsmedel", IconKey = "cart" }
+        };
+        var activeMerchants = new List<MerchantSuggestionDto>
+        {
+            new() { Id = 11, Name = "Coop", DefaultCategoryId = 2, DefaultCategoryName = "Mat & livsmedel" }
+        };
+
+        var cut = RenderComponent<ExpenseFormModal>(parameters => parameters
+            .Add(p => p.IsVisible, true)
+            .Add(p => p.IsEditMode, false)
+            .Add(p => p.InitialDraft, ExpenseDraft.CreateDefault(new DateOnly(2026, 12, 18), defaultCategoryId: null))
+            .Add(p => p.Categories, categories)
+            .Add(p => p.ActiveMerchants, activeMerchants)
+            .Add(p => p.OnSubmit, draft =>
+            {
+                submitted = draft;
+                return Task.CompletedTask;
+            }));
+
+        cut.Find("#expense-amount-input").Input("125");
+        cut.Find("#expense-merchant-input").Input("Co");
+        cut.Find("#expense-category-select").Change("2");
+        cut.Find("#expense-notes-input").Input("Fika");
+
+        // Submit with unresolved "Co" when "Coop" is suggested -> requires confirmation
+        cut.Find("#expense-form-body").Submit();
+        submitted.Should().BeNull();
+        cut.Markup.Should().Contain("Skapa ny butik?");
+        cut.Markup.Should().Contain("Det finns liknande butiker. Vill du skapa en ny butik med namnet Co?");
+
+        // Cancel confirmation -> preserves all entered values
+        cut.FindAll("button.btn-secondary-custom").Last(b => b.TextContent.Contains("Avbryt")).Click();
+        cut.Markup.Should().NotContain("Skapa ny butik?");
+        cut.Find("#expense-amount-input").GetAttribute("value").Should().Be("125");
+        cut.Find("#expense-merchant-input").GetAttribute("value").Should().Be("Co");
+        cut.Find("#expense-category-select").GetAttribute("value").Should().Be("2");
+        cut.Find("#expense-notes-input").GetAttribute("value").Should().Be("Fika");
+
+        // Submit again and confirm -> saves expense
+        cut.Find("#expense-form-body").Submit();
+        cut.FindAll("button.btn-primary-custom").First(b => b.TextContent.Contains("Skapa ny butik")).Click();
+        submitted.Should().NotBeNull();
+        submitted!.Merchant.Should().Be("Co");
     }
 
     [Theory]

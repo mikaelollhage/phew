@@ -853,12 +853,15 @@ public sealed partial class ExpenseService
     private static string NormalizeColorHex(string? colorHex)
     {
         var trimmed = colorHex?.Trim();
-        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > ExpenseCategory.MaxColorHexLength || !trimmed.StartsWith('#'))
+        if (string.IsNullOrEmpty(trimmed) ||
+            trimmed.Length != 7 ||
+            trimmed[0] != '#' ||
+            !int.TryParse(trimmed.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _))
         {
             return "#7f8c8d";
         }
 
-        return trimmed;
+        return trimmed.ToLowerInvariant();
     }
 
     private static MerchantDto MapMerchant(Merchant m, int expenseCount) => new()

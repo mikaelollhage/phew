@@ -234,34 +234,45 @@
                             </div>
                             @if (ShouldShowMergeSuggestions)
                             {
-                                <div id="merchant-merge-autocomplete-list"
-                                     class="finance-autocomplete-list"
-                                     role="listbox"
-                                     aria-label="Föreslagna målbutiker">
-                                    @for (int i = 0; i < MergeAutocompleteMatches.Count; i++)
-                                    {
-                                        var target = MergeAutocompleteMatches[i];
-                                        var isHighlighted = i == highlightedMergeIndex;
-                                        var catColor = string.IsNullOrWhiteSpace(target.DefaultCategoryColorHex)
-                                            ? "var(--rb-accent)"
-                                            : target.DefaultCategoryColorHex;
-                                        <button type="button"
-                                                role="option"
-                                                aria-selected="@(isHighlighted ? "true" : "false")"
-                                                class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
-                                                @onclick="() => SelectMergeTarget(target)">
-                                            <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
-                                                <ExpenseCategoryIcon IconKey="@target.DefaultCategoryIconKey" />
-                                            </span>
-                                            <span class="finance-autocomplete-text">
-                                                <span class="finance-autocomplete-name">@target.Name</span>
-                                                <span class="finance-autocomplete-cat">@target.DefaultCategoryName</span>
-                                            </span>
-                                            <span class="finance-expense-chevron" aria-hidden="true">
-                                                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
-                                            </span>
-                                        </button>
-                                    }
+                                <div class="finance-autocomplete-panel">
+                                    <div class="finance-autocomplete-header">Matchande butiker</div>
+                                    <div id="merchant-merge-autocomplete-list"
+                                         class="finance-autocomplete-list"
+                                         role="listbox"
+                                         aria-label="Matchande målbutiker">
+                                        @for (int i = 0; i < MergeAutocompleteMatches.Count; i++)
+                                        {
+                                            var target = MergeAutocompleteMatches[i];
+                                            var isHighlighted = i == highlightedMergeIndex;
+                                            var catColor = string.IsNullOrWhiteSpace(target.DefaultCategoryColorHex)
+                                                ? "var(--rb-accent)"
+                                                : target.DefaultCategoryColorHex;
+                                            <button type="button"
+                                                    role="option"
+                                                    aria-selected="@(isHighlighted ? "true" : "false")"
+                                                    class="finance-autocomplete-item @(isHighlighted ? "is-highlighted" : "")"
+                                                    @onclick="() => SelectMergeTarget(target)">
+                                                <span class="finance-cat-icon-badge finance-autocomplete-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                                    <ExpenseCategoryIcon IconKey="@target.DefaultCategoryIconKey" />
+                                                </span>
+                                                <span class="finance-autocomplete-text">
+                                                    <span class="finance-autocomplete-name">@target.Name</span>
+                                                    <span class="finance-autocomplete-cat">@target.DefaultCategoryName</span>
+                                                </span>
+                                                <span class="finance-autocomplete-select-tag">Välj</span>
+                                            </button>
+                                        }
+                                    </div>
+                                    <div class="finance-autocomplete-guidance">
+                                        Välj en målbutik att slå ihop med.
+                                    </div>
+                                </div>
+                            }
+                            else if (mergeTargetId.HasValue)
+                            {
+                                <div id="merchant-merge-confirmed-hint" class="finance-merchant-confirmed" role="status">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Checkmark())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Målbutik vald</span>
                                 </div>
                             }
                         </div>

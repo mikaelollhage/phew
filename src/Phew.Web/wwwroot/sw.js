@@ -36,6 +36,7 @@ const OFFLINE_SHELL_ASSETS = [
     '/js/offline/tier2-snapshot-store.js',
     '/favicon.svg',
     '/icons/icon-192.png',
+    '/icons/notification-badge.png',
     '/manifest.webmanifest',
     '/_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js'
 ];
@@ -270,7 +271,7 @@ self.addEventListener('push', (event) => {
         self.registration.showNotification(title, {
             body: body,
             icon: '/icons/icon-192.png',
-            badge: '/icons/icon-192.png',
+            badge: '/icons/notification-badge.png',
             tag: tag,
             renotify: false,
             data: { url: url }

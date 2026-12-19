@@ -282,7 +282,10 @@ public class MerchantAndJarvisServiceTests : IDisposable
         concurrentResults.Select(r => r.Response!.ExpenseId).Distinct().Should().ContainSingle();
 
         // Idempotency survives restart
-        var freshService = new ExpenseService(new TestDbContextFactory(_dbPath));
+        var freshService = new ExpenseService(
+            new TestDbContextFactory(_dbPath),
+            TimeProvider.System,
+            localDateProvider: new FixedLocalDateProvider(new DateOnly(2026, 12, 18)));
         var afterRestart = await freshService.QuickRegisterExpenseAsync(req);
         afterRestart.StatusCode.Should().Be(201);
         afterRestart.Response!.ExpenseId.Should().Be(ok1.Response.ExpenseId);
