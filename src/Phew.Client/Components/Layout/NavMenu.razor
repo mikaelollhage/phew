@@ -30,6 +30,11 @@
         <span>Att göra</span>
     </NavLink>
 
+    <NavLink class="@($"nav-link-custom {(IsFinanceSectionActive ? "active" : "")}")" href="finances" aria-current="@(IsFinanceSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Ekonomi</span>
+    </NavLink>
+
     <div class="sidebar-divider"></div>
 
     <NavLink class="nav-link-custom" href="weekly-menu" @onclick="NotifyNavigateAsync">
@@ -45,11 +50,6 @@
     <NavLink class="nav-link-custom" href="shopping-list" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Inköpslista</span>
-    </NavLink>
-
-    <NavLink class="@($"nav-link-custom {(IsFinanceSectionActive ? "active" : "")}")" href="finances" aria-current="@(IsFinanceSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
-        <span>Ekonomi</span>
     </NavLink>
 
     <div class="sidebar-divider"></div>

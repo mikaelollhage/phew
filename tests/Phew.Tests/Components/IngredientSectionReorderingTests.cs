@@ -914,8 +914,11 @@ public class IngredientSectionReorderingTests : TestContext
 
         // Adding a new ingredient auto-expands it and collapses any previous one
         cut.Find(".ingredient-add-btn").Click();
-        ingredients.Should().HaveCount(3);
-        cut.FindAll(".ingredient-editor-inputs").Should().ContainSingle();
-        cut.FindAll(".ingredient-editor-row.is-expanded").Should().ContainSingle();
+        cut.WaitForAssertion(() =>
+        {
+            ingredients.ToList().Should().HaveCount(3);
+            cut.FindAll(".ingredient-editor-inputs").Should().ContainSingle();
+            cut.FindAll(".ingredient-editor-row.is-expanded").Should().ContainSingle();
+        });
     }
 }
