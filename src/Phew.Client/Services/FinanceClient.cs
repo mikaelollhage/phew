@@ -310,6 +310,49 @@ public sealed class FinanceClient
         return data;
     }
 
+    // Budgets (ECON-4)
+    public async Task<BudgetOverviewDto> GetBudgetOverviewAsync(int year, int month, CancellationToken ct = default)
+    {
+        var data = await _http.GetFromJsonAsync<BudgetOverviewDto>($"/api/v1/finance/budgets?year={year}&month={month}", ct) ?? new();
+        _connectivity?.UpdateServerReachable(true);
+        return data;
+    }
+
+    public async Task<BudgetProgressDto> SaveBudgetAsync(SaveBudgetRequest request, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync("/api/v1/finance/budgets", request, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<BudgetProgressDto>(ct))!;
+    }
+
+    public async Task PauseBudgetAsync(int? categoryId, int year, int month, CancellationToken ct = default)
+    {
+        var url = $"/api/v1/finance/budgets/pause?year={year}&month={month}" +
+                  (categoryId.HasValue ? $"&categoryId={categoryId.Value}" : string.Empty);
+        using var resp = await _http.PostAsync(url, null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+    }
+
+    public async Task ResumeBudgetAsync(int? categoryId, int year, int month, CancellationToken ct = default)
+    {
+        var url = $"/api/v1/finance/budgets/resume?year={year}&month={month}" +
+                  (categoryId.HasValue ? $"&categoryId={categoryId.Value}" : string.Empty);
+        using var resp = await _http.PostAsync(url, null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+    }
+
+    public async Task DeleteBudgetAsync(int? categoryId, CancellationToken ct = default)
+    {
+        var url = "/api/v1/finance/budgets" +
+                  (categoryId.HasValue ? $"?categoryId={categoryId.Value}" : string.Empty);
+        using var resp = await _http.DeleteAsync(url, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+    }
+
     // Recurring expenses (ECON-2)
     public async Task<RecurringOverviewDto> GetRecurringOverviewAsync(CancellationToken ct = default)
     {

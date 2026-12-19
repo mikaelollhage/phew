@@ -2319,6 +2319,83 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void FinancePage_ShowsBudgetProgressBar_AndFinanceBudgetsPageRendersBudgetsAndModal()
+    {
+        Services.AddScoped(sp => new FinanceClient(
+            new HttpClient(_httpHandler) { BaseAddress = new Uri("http://localhost") },
+            sp.GetRequiredService<IJSRuntime>(),
+            sp.GetRequiredService<ConnectivityService>()));
+
+        _httpHandler.MapGet("/api/v1/finance/overview", () => new FinanceOverviewDto
+        {
+            Year = 2026,
+            Month = 12,
+            MonthTotalAmount = 6000m,
+            MonthExpenseCount = 2,
+            OverallBudget = new BudgetProgressDto
+            {
+                BudgetId = 1,
+                BudgetAmount = 15000m,
+                ActualAmount = 6000m,
+                RemainingAmount = 9000m,
+                UsedPercent = 40m,
+                HealthState = BudgetHealthState.WithinBudget
+            },
+            Categories = new List<ExpenseCategoryDto>(),
+            Expenses = new List<ExpenseDto>()
+        });
+
+        var financeCut = RenderComponent<FinancePage>();
+        financeCut.WaitForElement("#finance-dashboard-budget-bar").TextContent.Should().Contain("40%");
+        financeCut.Find("#finance-more-menu-btn").Click();
+        financeCut.Find("#finance-more-budgets-link").GetAttribute("href").Should().Be("/finances/budgets");
+
+        _httpHandler.MapGet("/api/v1/finance/budgets", () => new BudgetOverviewDto
+        {
+            Year = 2026,
+            Month = 12,
+            PeriodLabel = "December 2026",
+            TotalRegisteredSpending = 6000m,
+            OverallBudget = new BudgetProgressDto
+            {
+                BudgetId = 1,
+                BudgetAmount = 15000m,
+                ActualAmount = 6000m,
+                RemainingAmount = 9000m,
+                UsedPercent = 40m,
+                HealthState = BudgetHealthState.WithinBudget,
+                IsActive = true
+            },
+            CategoryBudgets = new List<BudgetProgressDto>
+            {
+                new()
+                {
+                    BudgetId = 2,
+                    CategoryId = 1,
+                    CategoryName = "Mat & livsmedel",
+                    BudgetAmount = 7000m,
+                    ActualAmount = 6000m,
+                    RemainingAmount = 1000m,
+                    UsedPercent = 85.7m,
+                    HealthState = BudgetHealthState.ApproachingLimit,
+                    IsActive = true
+                }
+            },
+            AvailableCategories = new List<ExpenseCategoryDto>
+            {
+                new() { Id = 2, Key = "transport", Name = "Transport" }
+            }
+        });
+
+        var budgetCut = RenderComponent<FinanceBudgetsPage>();
+        budgetCut.WaitForElement("#budget-overall-state").TextContent.Should().Contain("Inom budget");
+        budgetCut.Find("[data-budget-category-id='1']").TextContent.Should().Contain("Nära gränsen");
+
+        budgetCut.Find("#finance-budget-new-btn").Click();
+        budgetCut.WaitForElement("#finance-budget-dialog").TextContent.Should().Contain("Ny kategoribudget");
+    }
+
+    [Fact]
     public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
     {
         var cut = RenderComponent<BackupPage>();

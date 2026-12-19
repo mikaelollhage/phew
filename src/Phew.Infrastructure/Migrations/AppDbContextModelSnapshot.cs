@@ -1929,6 +1929,75 @@ namespace Phew.Infrastructure.Migrations
 
                     b.Navigation("Occurrences");
                 });
+
+            modelBuilder.Entity("Phew.Core.Models.HouseholdBudget", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("SEK");
+
+                    b.Property<int>("EffectiveFromKey")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EffectiveFromMonth")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EffectiveFromYear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EffectiveFromKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HouseholdBudgets_Overall_EffectiveFromKey")
+                        .HasFilter("\"CategoryId\" IS NULL");
+
+                    b.HasIndex("CategoryId", "EffectiveFromKey")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HouseholdBudgets_CategoryId_EffectiveFromKey")
+                        .HasFilter("\"CategoryId\" IS NOT NULL");
+
+                    b.ToTable("HouseholdBudgets");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.HouseholdBudget", b =>
+                {
+                    b.HasOne("Phew.Core.Models.ExpenseCategory", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Category");
+                });
 #pragma warning restore 612, 618
         }
     }

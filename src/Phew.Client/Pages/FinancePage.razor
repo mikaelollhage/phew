@@ -42,6 +42,10 @@
                             <FluentIcon Value="@(new Icons.Regular.Size16.DataBarVertical())" Color="Color.Custom" CustomColor="currentColor" />
                             <span>Statistik &amp; trender</span>
                         </a>
+                        <a href="/finances/budgets" id="finance-more-budgets-link" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Target())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Budgetar</span>
+                        </a>
                         <a href="/finances/recurring" id="finance-more-recurring-link" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
                             <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
                             <span>Återkommande utgifter</span>
@@ -146,6 +150,25 @@
                         <span>@(overview.MonthExpenseCount == 1 ? "utgift" : "utgifter")</span>
                     </div>
                 </div>
+                @if (overview.OverallBudget is { } overallBudget)
+                {
+                    var pct = Math.Clamp(overallBudget.UsedPercent, 0m, 100m).ToString("0.#", CultureInfo.InvariantCulture);
+                    var healthClass = overallBudget.HealthState switch
+                    {
+                        BudgetHealthState.Exceeded => "is-exceeded",
+                        BudgetHealthState.ApproachingLimit => "is-approaching",
+                        _ => "is-ok"
+                    };
+                    <a href="/finances/budgets" id="finance-dashboard-budget-bar" class="finance-dashboard-budget-link">
+                        <div class="finance-dashboard-budget-top">
+                            <span>Månadsbudget: @SwedishCurrencyFormatter.FormatSek(overallBudget.ActualAmount) / @SwedishCurrencyFormatter.FormatSek(overallBudget.BudgetAmount)</span>
+                            <span>@overallBudget.UsedPercent.ToString("0.#", SwedishCulture)%</span>
+                        </div>
+                        <div class="finance-budget-track">
+                            <div class="finance-budget-fill @healthClass" style="width: @pct%;"></div>
+                        </div>
+                    </a>
+                }
             </section>
 
             @if (overview.PendingRecurringCount > 0)

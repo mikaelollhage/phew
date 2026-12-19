@@ -503,6 +503,102 @@ public static class FinanceApiEndpoints
             }
         });
 
+        // Budgets (ECON-4)
+        group.MapGet("/budgets", async (
+            HttpContext httpContext,
+            int? year,
+            int? month,
+            ILocalDateProvider localDateProvider,
+            BudgetService budgetService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var today = localDateProvider.GetLocalToday();
+            try
+            {
+                var overview = await budgetService.GetOverviewAsync(year ?? today.Year, month ?? today.Month, ct);
+                return Results.Ok(overview);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        group.MapPost("/budgets", async (
+            SaveBudgetRequest? request,
+            BudgetService budgetService,
+            CancellationToken ct) =>
+        {
+            if (request == null)
+            {
+                return Results.BadRequest(new { error = "Budgetdata saknas." });
+            }
+
+            try
+            {
+                var saved = await budgetService.SaveBudgetAsync(request, ct);
+                return Results.Ok(saved);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/budgets/pause", async (
+            int? categoryId,
+            int year,
+            int month,
+            BudgetService budgetService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                await budgetService.SetBudgetActiveAsync(categoryId, year, month, isActive: false, ct);
+                return Results.Ok(new { paused = true });
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/budgets/resume", async (
+            int? categoryId,
+            int year,
+            int month,
+            BudgetService budgetService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                await budgetService.SetBudgetActiveAsync(categoryId, year, month, isActive: true, ct);
+                return Results.Ok(new { resumed = true });
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapDelete("/budgets", async (
+            int? categoryId,
+            BudgetService budgetService,
+            CancellationToken ct) =>
+        {
+            var deleted = await budgetService.DeleteBudgetAsync(categoryId, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        }).RequireSameOrigin();
+
         // Recurring expenses (ECON-2)
         group.MapGet("/recurring", async (
             HttpContext httpContext,

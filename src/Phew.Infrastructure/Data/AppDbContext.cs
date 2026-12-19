@@ -51,6 +51,7 @@ public class AppDbContext : DbContext
     public DbSet<FinanceQuickRegistrationReceipt> FinanceQuickRegistrationReceipts => Set<FinanceQuickRegistrationReceipt>();
     public DbSet<RecurringExpenseRule> RecurringExpenseRules => Set<RecurringExpenseRule>();
     public DbSet<RecurringExpenseOccurrence> RecurringExpenseOccurrences => Set<RecurringExpenseOccurrence>();
+    public DbSet<HouseholdBudget> HouseholdBudgets => Set<HouseholdBudget>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -792,6 +793,41 @@ public class AppDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.ExpenseId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // HouseholdBudget (ECON-4)
+        modelBuilder.Entity<HouseholdBudget>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Amount)
+                .IsRequired()
+                .HasPrecision(18, 2);
+            entity.Property(e => e.CurrencyCode)
+                .IsRequired()
+                .HasMaxLength(Expense.MaxCurrencyCodeLength)
+                .HasDefaultValue(Expense.DefaultCurrencyCode);
+            entity.Property(e => e.EffectiveFromYear).IsRequired();
+            entity.Property(e => e.EffectiveFromMonth).IsRequired();
+            entity.Property(e => e.EffectiveFromKey).IsRequired();
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.Notes).HasMaxLength(HouseholdBudget.MaxNotesLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => e.EffectiveFromKey)
+                .IsUnique()
+                .HasFilter("\"CategoryId\" IS NULL")
+                .HasDatabaseName("IX_HouseholdBudgets_Overall_EffectiveFromKey");
+
+            entity.HasIndex(e => new { e.CategoryId, e.EffectiveFromKey })
+                .IsUnique()
+                .HasFilter("\"CategoryId\" IS NOT NULL")
+                .HasDatabaseName("IX_HouseholdBudgets_CategoryId_EffectiveFromKey");
+
+            entity.HasOne(e => e.Category)
+                .WithMany()
+                .HasForeignKey(e => e.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

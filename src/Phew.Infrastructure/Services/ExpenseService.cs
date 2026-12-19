@@ -248,6 +248,17 @@ public sealed partial class ExpenseService
         var pendingRecurringCount = await db.RecurringExpenseOccurrences
             .CountAsync(o => o.Status == RecurringOccurrenceStatus.Pending, ct);
 
+        var targetKey = (year * 100) + month;
+        var overallBudgetRow = await db.HouseholdBudgets
+            .AsNoTracking()
+            .Where(b => b.CategoryId == null && b.EffectiveFromKey <= targetKey)
+            .OrderByDescending(b => b.EffectiveFromKey)
+            .FirstOrDefaultAsync(ct);
+
+        BudgetProgressDto? overallBudgetDto = overallBudgetRow != null && overallBudgetRow.IsActive
+            ? BudgetService.BuildProgressDto(overallBudgetRow, monthTotal, 0m, null)
+            : null;
+
         var filteredTotal = filteredEntities.Sum(e => e.Amount);
 
         return new FinanceOverviewDto
@@ -264,7 +275,8 @@ public sealed partial class ExpenseService
             Categories = categories,
             RecentMerchants = recentMerchants,
             ActiveMerchants = activeMerchants,
-            PendingRecurringCount = pendingRecurringCount
+            PendingRecurringCount = pendingRecurringCount,
+            OverallBudget = overallBudgetDto
         };
     }
 

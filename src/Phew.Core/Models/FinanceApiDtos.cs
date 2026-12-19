@@ -97,6 +97,7 @@ public sealed class FinanceOverviewDto
     public List<string> RecentMerchants { get; set; } = new();
     public List<MerchantSuggestionDto> ActiveMerchants { get; set; } = new();
     public int PendingRecurringCount { get; set; }
+    public BudgetProgressDto? OverallBudget { get; set; }
 }
 
 public sealed class MerchantAliasDto

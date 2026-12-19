@@ -97,6 +97,7 @@ builder.Services.AddScoped<RecipeRatingService>();
 builder.Services.AddScoped<ExpenseService>();
 builder.Services.AddScoped<RecurringExpenseService>();
 builder.Services.AddScoped<FinanceAnalyticsService>();
+builder.Services.AddScoped<BudgetService>();
 builder.Services.AddHostedService<RecurringExpenseBackgroundService>();
 builder.Services.AddScoped<IBackupService, ZipBackupService>();
 

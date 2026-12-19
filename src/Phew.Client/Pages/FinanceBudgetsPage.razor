@@ -1,0 +1,790 @@
+@page "/finances/budgets"
+@page "/ekonomi/budgetar"
+@implements IAsyncDisposable
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Phew.Client.Components.Common
+@using Phew.Client.Components.Finance
+@using Phew.Core.Interfaces
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject FinanceClient FinanceClient
+@inject ILocalDateProvider LocalDateProvider
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Budgetar — Ekonomi — PHEW!</PageTitle>
+
+<div class="finance-manage-page" data-phew-pending="@(isLoading ? "true" : null)">
+    <div class="todo-detail-nav">
+        <a href="/finances" id="finance-budgets-back-link" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Tillbaka till Ekonomi</span>
+        </a>
+    </div>
+
+    <div class="finance-page-header">
+        <div>
+            <h1 class="page-title">Budgetar</h1>
+        </div>
+        <button type="button"
+                id="finance-budget-new-btn"
+                class="btn-primary-custom finance-add-btn"
+                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                @onclick="OpenCreateCategoryBudgetModalAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Ny kategoribudget</span>
+        </button>
+    </div>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    <div class="finance-month-bar" role="region" aria-label="Välj budgetmånad">
+        <button type="button"
+                id="budget-prev-month-btn"
+                class="finance-month-nav-btn"
+                aria-label="Föregående månad"
+                @onclick="GoToPreviousMonthAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+
+        <div class="finance-month-center">
+            <span id="budget-selected-month-label" class="finance-month-label">@FormattedSelectedMonth</span>
+        </div>
+
+        <button type="button"
+                id="budget-next-month-btn"
+                class="finance-month-nav-btn"
+                aria-label="Nästa månad"
+                @onclick="GoToNextMonthAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </div>
+
+    @if (!IsCurrentMonth)
+    {
+        <div class="calendar-week-today-row">
+            <button type="button"
+                    id="budget-return-current-month-btn"
+                    class="calendar-today-week-btn"
+                    @onclick="GoToCurrentMonthAsync">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Gå till aktuell månad</span>
+            </button>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="detail-card finance-error-card" role="alert">
+            <p>@loadError</p>
+            <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadOverviewAsync">Försök igen</button>
+        </div>
+    }
+    else if (isLoading && overview == null)
+    {
+        <div class="detail-card finance-loading-card" role="status">
+            <FluentProgressRing Style="width: 24px; height: 24px;" />
+            <span>Laddar budgetar...</span>
+        </div>
+    }
+    else if (overview != null)
+    {
+        <div class="finance-dashboard-grid">
+            <section class="detail-card finance-summary-card" aria-labelledby="budget-overall-heading">
+                <div class="finance-section-header" style="margin-bottom: 8px;">
+                    <h2 id="budget-overall-heading" class="finance-section-title">Hushållets månadsbudget</h2>
+                    <button type="button"
+                            id="budget-edit-overall-btn"
+                            class="btn-secondary-custom btn-sm"
+                            disabled="@(!Connectivity.IsEffectivelyOnline)"
+                            @onclick="OpenOverallBudgetModalAsync">
+                        @(overview.OverallBudget == null ? "Sätt månadsbudget" : "Ändra")
+                    </button>
+                </div>
+
+                @if (overview.OverallBudget is { } overall)
+                {
+                    var pct = Math.Clamp(overall.UsedPercent, 0m, 100m).ToString("0.#", CultureInfo.InvariantCulture);
+                    <div class="finance-budget-hero">
+                        <div>
+                            <div id="budget-overall-actual" class="finance-summary-amount">
+                                @SwedishCurrencyFormatter.FormatSek(overall.ActualAmount)
+                            </div>
+                            <div class="finance-analytics-substats">
+                                av @SwedishCurrencyFormatter.FormatSek(overall.BudgetAmount) ·
+                                @if (overall.RemainingAmount >= 0m)
+                                {
+                                    <span>@SwedishCurrencyFormatter.FormatSek(overall.RemainingAmount) kvar</span>
+                                }
+                                else
+                                {
+                                    <span>@SwedishCurrencyFormatter.FormatSek(Math.Abs(overall.RemainingAmount)) över budget</span>
+                                }
+                            </div>
+                        </div>
+                        <span id="budget-overall-state" class="finance-status-pill finance-budget-pill @GetHealthClass(overall.HealthState)">
+                            @GetHealthLabel(overall.HealthState) (@overall.UsedPercent.ToString("0.#", SwedishCulture)%)
+                        </span>
+                    </div>
+
+                    <div class="finance-budget-track" style="margin-top: 10px;">
+                        <div class="finance-budget-fill @GetHealthClass(overall.HealthState)" style="width: @pct%;"></div>
+                    </div>
+
+                    <div class="finance-analytics-substats" style="margin-top: 8px;">
+                        Förra månaden: @SwedishCurrencyFormatter.FormatSek(overall.PreviousMonthActualAmount)
+                        (@FormatSignedSek(overall.DifferenceFromPreviousMonth))
+                        @if (overview.TotalAllocatedCategoryBudgets > 0m)
+                        {
+                            <span> · Summa kategoribudgetar: @SwedishCurrencyFormatter.FormatSek(overview.TotalAllocatedCategoryBudgets)</span>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="finance-empty-text" style="margin: 0;">
+                        Ingen total månadsbudget angiven för @overview.PeriodLabel. Registrerade utgifter hittills:
+                        <strong>@SwedishCurrencyFormatter.FormatSek(overview.TotalRegisteredSpending)</strong>.
+                    </p>
+                }
+
+                @if (overview.PendingRecurringCount > 0)
+                {
+                    <p class="finance-analytics-disclaimer" style="margin-top: 8px;">
+                        Baserat på registrerade utgifter. @overview.PendingRecurringCount väntande återkommande påminnelser ingår inte förrän de bekräftas.
+                    </p>
+                }
+            </section>
+
+            <section class="detail-card finance-expenses-card" aria-labelledby="budget-categories-heading">
+                <div class="finance-section-header">
+                    <h2 id="budget-categories-heading" class="finance-section-title">Kategoribudgetar</h2>
+                </div>
+
+                @if (overview.CategoryBudgets.Count == 0)
+                {
+                    <div class="finance-empty-state">
+                        <h3 class="finance-empty-title">Inga kategoribudgetar ännu</h3>
+                        <p class="finance-empty-text">Lägg till en budget för t.ex. Mat &amp; livsmedel, Transport eller Restaurang &amp; nöje.</p>
+                    </div>
+                }
+                else
+                {
+                    <ul class="finance-expense-list" aria-label="Kategoribudgetar">
+                        @foreach (var item in overview.CategoryBudgets)
+                        {
+                            var catColor = string.IsNullOrWhiteSpace(item.CategoryColorHex) ? "var(--rb-accent)" : item.CategoryColorHex;
+                            var barPct = Math.Clamp(item.UsedPercent, 0m, 100m).ToString("0.#", CultureInfo.InvariantCulture);
+                            <li class="finance-expense-item" data-budget-category-id="@item.CategoryId">
+                                <button type="button"
+                                        class="finance-expense-row finance-budget-row"
+                                        @onclick="() => OpenEditBudgetModalAsync(item)">
+                                    <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                        <ExpenseCategoryIcon IconKey="@item.CategoryIconKey" />
+                                    </span>
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">
+                                            @item.CategoryName
+                                            <span class="finance-status-pill finance-budget-pill @GetHealthClass(item.HealthState)">
+                                                @GetHealthLabel(item.HealthState)
+                                            </span>
+                                        </span>
+                                        <span class="finance-expense-meta">
+                                            @SwedishCurrencyFormatter.FormatSek(item.ActualAmount) av @SwedishCurrencyFormatter.FormatSek(item.BudgetAmount) (@item.UsedPercent.ToString("0.#", SwedishCulture)%)
+                                        </span>
+                                        <span class="finance-budget-track finance-budget-track-sm">
+                                            <span class="finance-budget-fill @GetHealthClass(item.HealthState)" style="width: @barPct%;"></span>
+                                        </span>
+                                    </span>
+                                    <span class="finance-expense-amount">
+                                        @(item.RemainingAmount >= 0m
+                                            ? $"{SwedishCurrencyFormatter.FormatSek(item.RemainingAmount)} kvar"
+                                            : $"-{SwedishCurrencyFormatter.FormatSek(Math.Abs(item.RemainingAmount))}")
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            @if (overview.PausedBudgets.Count > 0)
+            {
+                <section class="detail-card finance-expenses-card" aria-labelledby="budget-paused-heading">
+                    <div class="finance-section-header">
+                        <h2 id="budget-paused-heading" class="finance-section-title">Pausade budgetar</h2>
+                    </div>
+                    <ul class="finance-expense-list" aria-label="Pausade budgetar">
+                        @foreach (var item in overview.PausedBudgets)
+                        {
+                            <li class="finance-expense-item">
+                                <button type="button"
+                                        class="finance-expense-row"
+                                        @onclick="() => OpenEditBudgetModalAsync(item)">
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">
+                                            @item.CategoryName
+                                            <span class="finance-status-pill">Pausad</span>
+                                        </span>
+                                        <span class="finance-expense-meta">Tidigare gräns: @SwedishCurrencyFormatter.FormatSek(item.BudgetAmount)</span>
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            @if (overview.MonthlyHistory.Count > 0)
+            {
+                <section class="detail-card finance-analytics-card" aria-labelledby="budget-history-heading">
+                    <div class="finance-section-header">
+                        <h2 id="budget-history-heading" class="finance-section-title">Historik (senaste 6 månaderna)</h2>
+                    </div>
+
+                    <ul class="finance-expense-list" aria-label="Historisk budgetuppföljning">
+                        @foreach (var h in overview.MonthlyHistory)
+                        {
+                            <li class="finance-expense-item">
+                                <div class="finance-expense-row">
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">@h.Label</span>
+                                        <span class="finance-expense-meta">
+                                            @if (h.OverallBudgetAmount.HasValue)
+                                            {
+                                                <span>Budget: @SwedishCurrencyFormatter.FormatSek(h.OverallBudgetAmount.Value) (@(h.UsedPercent?.ToString("0.#", SwedishCulture) ?? "0")%)</span>
+                                            }
+                                            else
+                                            {
+                                                <span>Ingen totalbudget satt</span>
+                                            }
+                                        </span>
+                                    </span>
+                                    <span class="finance-expense-amount">@SwedishCurrencyFormatter.FormatSek(h.ActualTotalAmount)</span>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+        </div>
+    }
+</div>
+
+@if (isModalVisible)
+{
+    <div class="modal-backdrop-custom finance-modal-backdrop" @onclick="HandleBackdropClickAsync">
+        <div id="finance-budget-dialog"
+             class="modal-dialog-custom finance-modal-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleModalKeyDownAsync"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="finance-budget-dialog-title">
+            <div class="finance-modal-header">
+                <h2 id="finance-budget-dialog-title" class="finance-modal-title">@modalTitle</h2>
+                <button type="button"
+                        class="finance-modal-close-btn"
+                        aria-label="Stäng"
+                        disabled="@isSaving"
+                        @onclick="CloseModalAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+
+            <form id="finance-budget-form"
+                  class="finance-form-body"
+                  novalidate
+                  @onsubmit="SaveBudgetAsync"
+                  @onsubmit:preventDefault="true">
+                @if (!string.IsNullOrWhiteSpace(modalError))
+                {
+                    <div class="finance-form-error-banner" role="alert">@modalError</div>
+                }
+
+                <div class="finance-form-info-banner" role="status">
+                    <span>Gäller från <strong>@FormattedSelectedMonth</strong> och framåt (tidigare månaders budgetar bevaras).</span>
+                </div>
+
+                @if (isCreatingCategoryBudget)
+                {
+                    <div class="finance-form-field">
+                        <label for="budget-category-select" class="finance-form-label">Kategori *</label>
+                        <select id="budget-category-select"
+                                class="form-input-custom"
+                                disabled="@isSaving"
+                                value="@(editingCategoryId?.ToString(CultureInfo.InvariantCulture) ?? "")"
+                                @onchange="e => { editingCategoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null; modalError = null; }">
+                            <option value="">Välj kategori...</option>
+                            @if (overview != null)
+                            {
+                                @foreach (var cat in overview.AvailableCategories)
+                                {
+                                    <option value="@cat.Id">@cat.Name</option>
+                                }
+                            }
+                        </select>
+                    </div>
+                }
+
+                <div class="finance-form-field">
+                    <label for="budget-amount-input" class="finance-form-label">Månadsbudget *</label>
+                    <div class="finance-amount-input-wrap">
+                        <input id="budget-amount-input"
+                               type="text"
+                               inputmode="decimal"
+                               autocomplete="off"
+                               class="form-input-custom finance-amount-input"
+                               placeholder="0,00"
+                               disabled="@isSaving"
+                               value="@amountText"
+                               @oninput="e => { amountText = e.Value?.ToString() ?? string.Empty; modalError = null; }" />
+                        <span class="finance-amount-suffix" aria-hidden="true">kr</span>
+                    </div>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="budget-notes-input" class="finance-form-label">Anteckningar (valfritt)</label>
+                    <textarea id="budget-notes-input"
+                              rows="2"
+                              maxlength="@HouseholdBudget.MaxNotesLength"
+                              class="form-input-custom"
+                              placeholder="Valfri anteckning..."
+                              disabled="@isSaving"
+                              value="@notesText"
+                              @oninput="e => notesText = e.Value?.ToString()"></textarea>
+                </div>
+
+                @if (editingExistingBudget != null)
+                {
+                    <div class="finance-manage-secondary-actions">
+                        @if (editingExistingBudget.IsActive)
+                        {
+                            <button type="button"
+                                    id="budget-pause-btn"
+                                    class="btn-secondary-custom"
+                                    disabled="@isSaving"
+                                    @onclick="ToggleActiveAsync">
+                                Pausa budget
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button"
+                                    id="budget-resume-btn"
+                                    class="btn-secondary-custom"
+                                    disabled="@isSaving"
+                                    @onclick="ToggleActiveAsync">
+                                Återuppta budget
+                            </button>
+                        }
+
+                        <button type="button"
+                                id="budget-delete-btn"
+                                class="btn-danger-custom"
+                                disabled="@isSaving"
+                                @onclick="() => showDeleteConfirm = true">
+                            Ta bort budget
+                        </button>
+                    </div>
+                }
+            </form>
+
+            <div class="finance-form-actions">
+                <button type="button"
+                        class="btn-secondary-custom finance-action-btn"
+                        disabled="@isSaving"
+                        @onclick="CloseModalAsync">
+                    Avbryt
+                </button>
+                <button type="submit"
+                        id="budget-save-btn"
+                        form="finance-budget-form"
+                        class="btn-primary-custom finance-action-btn"
+                        disabled="@(isSaving || !Connectivity.IsEffectivelyOnline)">
+                    @(isSaving ? "Sparar..." : "Spara")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="@showDeleteConfirm"
+               Title="Ta bort budget?"
+               Message="Budgeten tas bort, men dina registrerade utgifter påverkas inte."
+               ConfirmText="Ta bort"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="DeleteBudgetConfirmedAsync"
+               OnCancel="() => showDeleteConfirm = false" />
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+    private int selectedYear;
+    private int selectedMonth;
+    private BudgetOverviewDto? overview;
+    private bool isLoading = true;
+    private string? loadError;
+    private readonly FeedbackState feedback = new();
+
+    private bool isModalVisible;
+    private bool isCreatingCategoryBudget;
+    private BudgetProgressDto? editingExistingBudget;
+    private int? editingCategoryId;
+    private string modalTitle = string.Empty;
+    private string amountText = string.Empty;
+    private string? notesText;
+    private string? modalError;
+    private bool isSaving;
+    private bool showDeleteConfirm;
+
+    private bool isDisposed;
+    private DotNetObjectReference<FinanceBudgetsPage>? dotNetRef;
+    private bool backHandlerRegistered;
+
+    private bool IsCurrentMonth
+    {
+        get
+        {
+            var today = LocalDateProvider.GetLocalToday();
+            return selectedYear == today.Year && selectedMonth == today.Month;
+        }
+    }
+
+    private string FormattedSelectedMonth
+    {
+        get
+        {
+            var dt = new DateOnly(selectedYear, selectedMonth, 1);
+            var raw = dt.ToString("MMMM yyyy", SwedishCulture);
+            return string.IsNullOrEmpty(raw) ? raw : char.ToUpper(raw[0], SwedishCulture) + raw[1..];
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        selectedYear = today.Year;
+        selectedMonth = today.Month;
+
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        Navigation.LocationChanged += HandleLocationChanged;
+        await LoadOverviewAsync();
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (isDisposed || !string.Equals(module, "finance", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            if (!isDisposed)
+            {
+                await LoadOverviewAsync();
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task LoadOverviewAsync()
+    {
+        isLoading = true;
+        loadError = null;
+        try
+        {
+            overview = await FinanceClient.GetBudgetOverviewAsync(selectedYear, selectedMonth);
+        }
+        catch (Exception)
+        {
+            loadError = "Kunde inte ladda budgetar just nu.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task GoToPreviousMonthAsync()
+    {
+        var dt = new DateOnly(selectedYear, selectedMonth, 1).AddMonths(-1);
+        selectedYear = dt.Year;
+        selectedMonth = dt.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task GoToNextMonthAsync()
+    {
+        var dt = new DateOnly(selectedYear, selectedMonth, 1).AddMonths(1);
+        selectedYear = dt.Year;
+        selectedMonth = dt.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task GoToCurrentMonthAsync()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        selectedYear = today.Year;
+        selectedMonth = today.Month;
+        await LoadOverviewAsync();
+    }
+
+    private async Task OpenOverallBudgetModalAsync()
+    {
+        editingExistingBudget = overview?.OverallBudget;
+        isCreatingCategoryBudget = false;
+        editingCategoryId = null;
+        modalTitle = editingExistingBudget == null ? "Sätt månadsbudget" : "Ändra månadsbudget";
+        amountText = editingExistingBudget != null
+            ? editingExistingBudget.BudgetAmount.ToString("0.##", SwedishCulture)
+            : string.Empty;
+        notesText = editingExistingBudget?.Notes;
+        modalError = null;
+        isModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+    }
+
+    private async Task OpenCreateCategoryBudgetModalAsync()
+    {
+        editingExistingBudget = null;
+        isCreatingCategoryBudget = true;
+        editingCategoryId = null;
+        modalTitle = "Ny kategoribudget";
+        amountText = string.Empty;
+        notesText = null;
+        modalError = null;
+        isModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+    }
+
+    private async Task OpenEditBudgetModalAsync(BudgetProgressDto item)
+    {
+        editingExistingBudget = item;
+        isCreatingCategoryBudget = false;
+        editingCategoryId = item.CategoryId;
+        modalTitle = item.CategoryId.HasValue ? $"Budget: {item.CategoryName}" : "Ändra månadsbudget";
+        amountText = item.BudgetAmount.ToString("0.##", SwedishCulture);
+        notesText = item.Notes;
+        modalError = null;
+        isModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+    }
+
+    private async Task CloseModalAsync()
+    {
+        if (isSaving) return;
+        isModalVisible = false;
+        showDeleteConfirm = false;
+        await UnregisterModalBackHandlerAsync();
+    }
+
+    private async Task HandleBackdropClickAsync()
+    {
+        if (!isSaving) await CloseModalAsync();
+    }
+
+    private async Task HandleModalKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && !isSaving && !showDeleteConfirm)
+        {
+            await CloseModalAsync();
+        }
+    }
+
+    private async Task SaveBudgetAsync()
+    {
+        if (isSaving) return;
+
+        if (isCreatingCategoryBudget && (!editingCategoryId.HasValue || editingCategoryId.Value <= 0))
+        {
+            modalError = "Välj en kategori.";
+            return;
+        }
+
+        if (!SwedishCurrencyFormatter.TryParseAmount(amountText, out var amount) || amount <= 0m)
+        {
+            modalError = "Ange ett giltigt belopp större än 0 kr.";
+            return;
+        }
+
+        isSaving = true;
+        modalError = null;
+        try
+        {
+            await FinanceClient.SaveBudgetAsync(new SaveBudgetRequest
+            {
+                CategoryId = editingCategoryId,
+                Amount = amount,
+                Year = selectedYear,
+                Month = selectedMonth,
+                Notes = notesText
+            });
+
+            isModalVisible = false;
+            await UnregisterModalBackHandlerAsync();
+            feedback.ShowSuccess("Budget sparad.");
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = string.IsNullOrWhiteSpace(ex.Message) ? "Kunde inte spara budgeten." : ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task ToggleActiveAsync()
+    {
+        if (editingExistingBudget == null || isSaving) return;
+
+        isSaving = true;
+        modalError = null;
+        try
+        {
+            if (editingExistingBudget.IsActive)
+            {
+                await FinanceClient.PauseBudgetAsync(editingExistingBudget.CategoryId, selectedYear, selectedMonth);
+                feedback.ShowSuccess("Budget pausad.");
+            }
+            else
+            {
+                await FinanceClient.ResumeBudgetAsync(editingExistingBudget.CategoryId, selectedYear, selectedMonth);
+                feedback.ShowSuccess("Budget återupptagen.");
+            }
+
+            isModalVisible = false;
+            await UnregisterModalBackHandlerAsync();
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteBudgetConfirmedAsync()
+    {
+        if (editingExistingBudget == null || isSaving) return;
+
+        isSaving = true;
+        try
+        {
+            await FinanceClient.DeleteBudgetAsync(editingExistingBudget.CategoryId);
+            showDeleteConfirm = false;
+            isModalVisible = false;
+            await UnregisterModalBackHandlerAsync();
+            feedback.ShowSuccess("Budget borttagen.");
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            showDeleteConfirm = false;
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private static string GetHealthClass(BudgetHealthState state) => state switch
+    {
+        BudgetHealthState.Exceeded => "is-exceeded",
+        BudgetHealthState.ApproachingLimit => "is-approaching",
+        _ => "is-ok"
+    };
+
+    private static string GetHealthLabel(BudgetHealthState state) => state switch
+    {
+        BudgetHealthState.Exceeded => "Överskriden",
+        BudgetHealthState.ApproachingLimit => "Nära gränsen",
+        _ => "Inom budget"
+    };
+
+    private static string FormatSignedSek(decimal amount) =>
+        amount > 0m ? $"+{SwedishCurrencyFormatter.FormatSek(amount)}" : SwedishCurrencyFormatter.FormatSek(amount);
+
+    [JSInvokable]
+    public async Task OnBrowserBackDismiss()
+    {
+        if (isDisposed || isSaving) return;
+
+        if (showDeleteConfirm)
+        {
+            showDeleteConfirm = false;
+            StateHasChanged();
+            return;
+        }
+
+        if (isModalVisible)
+        {
+            isModalVisible = false;
+            await UnregisterModalBackHandlerAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task RegisterModalBackHandlerAsync()
+    {
+        if (backHandlerRegistered) return;
+        try
+        {
+            dotNetRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("phewModalScroll.registerBackHandler", dotNetRef);
+            backHandlerRegistered = true;
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task UnregisterModalBackHandlerAsync()
+    {
+        if (!backHandlerRegistered) return;
+        backHandlerRegistered = false;
+        try
+        {
+            await JS.InvokeVoidAsync("phewModalScroll.unregisterBackHandler");
+        }
+        catch
+        {
+        }
+    }
+
+    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        if (isModalVisible)
+        {
+            isModalVisible = false;
+            showDeleteConfirm = false;
+            backHandlerRegistered = false;
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (isDisposed) return;
+        isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        Navigation.LocationChanged -= HandleLocationChanged;
+        await UnregisterModalBackHandlerAsync();
+        dotNetRef?.Dispose();
+        dotNetRef = null;
+    }
+}
