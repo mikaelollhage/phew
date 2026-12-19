@@ -458,6 +458,161 @@ public static class FinanceApiEndpoints
                 return Results.Conflict(new { error = ex.Message });
             }
         }).RequireSameOrigin();
+
+        // Recurring expenses (ECON-2)
+        group.MapGet("/recurring", async (
+            HttpContext httpContext,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var overview = await recurringService.GetOverviewAsync(ct);
+            return Results.Ok(overview);
+        });
+
+        group.MapGet("/recurring/rules/{id:int}/occurrences", async (
+            int id,
+            HttpContext httpContext,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var occurrences = await recurringService.GetRuleOccurrencesAsync(id, ct);
+            return Results.Ok(occurrences);
+        });
+
+        group.MapPost("/recurring/rules", async (
+            SaveRecurringExpenseRuleRequest? request,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            if (request == null)
+            {
+                return Results.BadRequest(new { error = "Regeldata saknas." });
+            }
+
+            try
+            {
+                var created = await recurringService.CreateRuleAsync(request, ct);
+                return Results.Created($"/api/v1/finance/recurring/rules/{created.Id}", created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapPut("/recurring/rules/{id:int}", async (
+            int id,
+            SaveRecurringExpenseRuleRequest? request,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            if (request == null)
+            {
+                return Results.BadRequest(new { error = "Regeldata saknas." });
+            }
+
+            try
+            {
+                var updated = await recurringService.UpdateRuleAsync(id, request, ct);
+                return Results.Ok(updated);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/recurring/rules/{id:int}/pause", async (
+            int id,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await recurringService.SetRuleStatusAsync(id, RecurringExpenseStatus.Paused, ct);
+                return Results.Ok(updated);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/recurring/rules/{id:int}/resume", async (
+            int id,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await recurringService.SetRuleStatusAsync(id, RecurringExpenseStatus.Active, ct);
+                return Results.Ok(updated);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+        }).RequireSameOrigin();
+
+        group.MapDelete("/recurring/rules/{id:int}", async (
+            int id,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            var deleted = await recurringService.DeleteRuleAsync(id, ct);
+            return deleted ? Results.NoContent() : Results.NotFound();
+        }).RequireSameOrigin();
+
+        group.MapPost("/recurring/occurrences/{id:int}/confirm", async (
+            int id,
+            ConfirmRecurringOccurrenceRequest? request,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var expense = await recurringService.ConfirmOccurrenceAsync(id, request ?? new ConfirmRecurringOccurrenceRequest(), ct);
+                return Results.Ok(expense);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        group.MapPost("/recurring/occurrences/{id:int}/skip", async (
+            int id,
+            RecurringExpenseService recurringService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var occ = await recurringService.SkipOccurrenceAsync(id, ct);
+                return Results.Ok(occ);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
     }
 
     private static async Task<IResult> HandleMerchantDiscoveryAsync(

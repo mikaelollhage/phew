@@ -49,6 +49,8 @@ public class AppDbContext : DbContext
     public DbSet<Merchant> Merchants => Set<Merchant>();
     public DbSet<MerchantAlias> MerchantAliases => Set<MerchantAlias>();
     public DbSet<FinanceQuickRegistrationReceipt> FinanceQuickRegistrationReceipts => Set<FinanceQuickRegistrationReceipt>();
+    public DbSet<RecurringExpenseRule> RecurringExpenseRules => Set<RecurringExpenseRule>();
+    public DbSet<RecurringExpenseOccurrence> RecurringExpenseOccurrences => Set<RecurringExpenseOccurrence>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -602,6 +604,8 @@ public class AppDbContext : DbContext
                 .HasDatabaseName("IX_Expenses_PaidByFamilyMemberId");
             entity.HasIndex(e => e.MerchantId)
                 .HasDatabaseName("IX_Expenses_MerchantId");
+            entity.HasIndex(e => e.RecurringRuleId)
+                .HasDatabaseName("IX_Expenses_RecurringRuleId");
 
             entity.HasOne(e => e.Category)
                 .WithMany(c => c.Expenses)
@@ -611,6 +615,11 @@ public class AppDbContext : DbContext
             entity.HasOne(e => e.MerchantEntity)
                 .WithMany(m => m.Expenses)
                 .HasForeignKey(e => e.MerchantId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.RecurringRule)
+                .WithMany(r => r.Expenses)
+                .HasForeignKey(e => e.RecurringRuleId)
                 .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(e => e.PaidByFamilyMember)
@@ -687,6 +696,102 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => e.CreatedAt)
                 .HasDatabaseName("IX_FinanceQuickRegistrationReceipts_CreatedAt");
+        });
+
+        // RecurringExpenseRule (ECON-2)
+        modelBuilder.Entity<RecurringExpenseRule>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name)
+                .IsRequired()
+                .HasMaxLength(RecurringExpenseRule.MaxNameLength);
+            entity.Property(e => e.MerchantName)
+                .HasMaxLength(Expense.MaxMerchantLength);
+            entity.Property(e => e.ExpectedAmount)
+                .IsRequired()
+                .HasPrecision(18, 2);
+            entity.Property(e => e.CurrencyCode)
+                .IsRequired()
+                .HasMaxLength(Expense.MaxCurrencyCodeLength)
+                .HasDefaultValue(Expense.DefaultCurrencyCode);
+            entity.Property(e => e.StartDate).IsRequired();
+            entity.Property(e => e.Frequency).IsRequired();
+            entity.Property(e => e.Interval)
+                .IsRequired()
+                .HasDefaultValue(1);
+            entity.Property(e => e.Notes).HasMaxLength(Expense.MaxNotesLength);
+            entity.Property(e => e.Status)
+                .IsRequired()
+                .HasDefaultValue(RecurringExpenseStatus.Active);
+            entity.Property(e => e.GenerationMode)
+                .IsRequired()
+                .HasDefaultValue(RecurringGenerationMode.Automatic);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => new { e.Status, e.StartDate })
+                .HasDatabaseName("IX_RecurringExpenseRules_Status_StartDate");
+            entity.HasIndex(e => e.CategoryId)
+                .HasDatabaseName("IX_RecurringExpenseRules_CategoryId");
+            entity.HasIndex(e => e.MerchantId)
+                .HasDatabaseName("IX_RecurringExpenseRules_MerchantId");
+
+            entity.HasOne(e => e.Category)
+                .WithMany()
+                .HasForeignKey(e => e.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.MerchantEntity)
+                .WithMany()
+                .HasForeignKey(e => e.MerchantId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // RecurringExpenseOccurrence (ECON-2)
+        modelBuilder.Entity<RecurringExpenseOccurrence>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ScheduledDate).IsRequired();
+            entity.Property(e => e.Status)
+                .IsRequired()
+                .HasDefaultValue(RecurringOccurrenceStatus.Pending);
+            entity.Property(e => e.ExpectedAmount)
+                .IsRequired()
+                .HasPrecision(18, 2);
+            entity.Property(e => e.ResolvedAmount).HasPrecision(18, 2);
+            entity.Property(e => e.ResolvedMerchantName).HasMaxLength(Expense.MaxMerchantLength);
+            entity.Property(e => e.ResolvedNotes).HasMaxLength(Expense.MaxNotesLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => new { e.RecurringRuleId, e.ScheduledDate })
+                .IsUnique()
+                .HasDatabaseName("IX_RecurringExpenseOccurrences_RuleId_ScheduledDate");
+            entity.HasIndex(e => new { e.Status, e.ScheduledDate })
+                .HasDatabaseName("IX_RecurringExpenseOccurrences_Status_ScheduledDate");
+            entity.HasIndex(e => e.ExpenseId)
+                .IsUnique()
+                .HasDatabaseName("IX_RecurringExpenseOccurrences_ExpenseId");
+
+            entity.HasOne(e => e.RecurringRule)
+                .WithMany(r => r.Occurrences)
+                .HasForeignKey(e => e.RecurringRuleId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.ResolvedCategory)
+                .WithMany()
+                .HasForeignKey(e => e.ResolvedCategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.ResolvedMerchantEntity)
+                .WithMany()
+                .HasForeignKey(e => e.ResolvedMerchantId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.Expense)
+                .WithMany()
+                .HasForeignKey(e => e.ExpenseId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

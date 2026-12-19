@@ -2169,6 +2169,92 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
+    public void FinancePage_OverflowMenuHasRecurringLink_AndShowsPendingRecurringBanner()
+    {
+        Services.AddScoped(sp => new FinanceClient(
+            new HttpClient(_httpHandler) { BaseAddress = new Uri("http://localhost") },
+            sp.GetRequiredService<IJSRuntime>(),
+            sp.GetRequiredService<ConnectivityService>()));
+
+        _httpHandler.MapGet("/api/v1/finance/overview", () => new FinanceOverviewDto
+        {
+            Year = 2026,
+            Month = 12,
+            MonthTotalAmount = 9500m,
+            MonthExpenseCount = 1,
+            PendingRecurringCount = 2,
+            Categories = new List<ExpenseCategoryDto>(),
+            Expenses = new List<ExpenseDto>()
+        });
+
+        var cut = RenderComponent<FinancePage>();
+        cut.WaitForElement("#finance-pending-recurring-banner")
+            .TextContent.Should().Contain("2 återkommande utgifter väntar på bekräftelse");
+
+        cut.Find("#finance-more-menu-btn").Click();
+        cut.Find("#finance-more-recurring-link").GetAttribute("href").Should().Be("/finances/recurring");
+    }
+
+    [Fact]
+    public void FinanceRecurringPage_RendersSummaryPendingAndRules_AndOpensModals()
+    {
+        Services.AddScoped(sp => new FinanceClient(
+            new HttpClient(_httpHandler) { BaseAddress = new Uri("http://localhost") },
+            sp.GetRequiredService<IJSRuntime>(),
+            sp.GetRequiredService<ConnectivityService>()));
+
+        _httpHandler.MapGet("/api/v1/finance/recurring", () => new RecurringOverviewDto
+        {
+            EstimatedMonthlyTotal = 10700m,
+            ActiveRuleCount = 2,
+            PendingCount = 1,
+            Categories = new List<ExpenseCategoryDto>
+            {
+                new() { Id = 1, Key = "housing", Name = "Boende", IconKey = "home", ColorHex = "#3b82f6" }
+            },
+            PendingOccurrences = new List<RecurringExpenseOccurrenceDto>
+            {
+                new()
+                {
+                    Id = 10,
+                    RecurringRuleId = 2,
+                    RuleName = "Elräkning",
+                    ScheduledDate = new DateOnly(2026, 12, 19),
+                    ExpectedAmount = 1200m,
+                    CategoryId = 1,
+                    CategoryName = "Boende",
+                    MerchantName = "Vattenfall"
+                }
+            },
+            Rules = new List<RecurringExpenseRuleDto>
+            {
+                new()
+                {
+                    Id = 1,
+                    Name = "Bolån",
+                    ExpectedAmount = 9500m,
+                    CategoryId = 1,
+                    CategoryName = "Boende",
+                    Frequency = RecurrenceFrequency.Monthly,
+                    Interval = 1,
+                    Status = RecurringExpenseStatus.Active,
+                    GenerationMode = RecurringGenerationMode.Automatic,
+                    NextOccurrenceDate = new DateOnly(2027, 1, 1)
+                }
+            }
+        });
+
+        var cut = RenderComponent<FinanceRecurringPage>();
+        cut.WaitForElement("#recurring-monthly-total");
+        cut.Find("#recurring-active-count").TextContent.Should().Be("2");
+        cut.Find("[data-pending-occurrence-id='10']").TextContent.Should().Contain("Elräkning");
+        cut.Find("[data-recurring-rule-id='1']").TextContent.Should().Contain("Bolån");
+
+        cut.Find("[data-pending-occurrence-id='10'] button").Click();
+        cut.WaitForElement("#recurring-confirm-dialog").TextContent.Should().Contain("Bekräfta utgift");
+    }
+
+    [Fact]
     public void BackupPage_RequiresConfirmDialog_BeforeDestructiveRestore()
     {
         var cut = RenderComponent<BackupPage>();

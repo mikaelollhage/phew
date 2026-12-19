@@ -64,6 +64,7 @@ public sealed class ExpenseDto
     public string? Notes { get; set; }
     public ExpenseSource Source { get; set; }
     public bool IsRecurringInstance { get; set; }
+    public int? RecurringRuleId { get; set; }
     public int? PaidByFamilyMemberId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -95,6 +96,7 @@ public sealed class FinanceOverviewDto
     public List<ExpenseCategoryDto> Categories { get; set; } = new();
     public List<string> RecentMerchants { get; set; } = new();
     public List<MerchantSuggestionDto> ActiveMerchants { get; set; } = new();
+    public int PendingRecurringCount { get; set; }
 }
 
 public sealed class MerchantAliasDto
@@ -252,4 +254,106 @@ public sealed class SaveExpenseRequest
         IsRecurringInstance = draft.IsRecurringInstance,
         PaidByFamilyMemberId = draft.PaidByFamilyMemberId
     };
+}
+
+public sealed class RecurringExpenseRuleDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int? MerchantId { get; set; }
+    public string? MerchantName { get; set; }
+    public decimal ExpectedAmount { get; set; }
+    public string CurrencyCode { get; set; } = Expense.DefaultCurrencyCode;
+    public int CategoryId { get; set; }
+    public string CategoryName { get; set; } = string.Empty;
+    public string? CategoryIconKey { get; set; }
+    public string? CategoryColorHex { get; set; }
+    public DateOnly StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public RecurrenceFrequency Frequency { get; set; }
+    public int Interval { get; set; }
+    public int? PreferredDayOfMonth { get; set; }
+    public string? Notes { get; set; }
+    public RecurringExpenseStatus Status { get; set; }
+    public RecurringGenerationMode GenerationMode { get; set; }
+    public DateOnly? LastProcessedScheduledDate { get; set; }
+    public DateOnly? NextOccurrenceDate { get; set; }
+    public decimal MonthlyEquivalentAmount { get; set; }
+    public int PendingOccurrenceCount { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class RecurringExpenseOccurrenceDto
+{
+    public int Id { get; set; }
+    public int RecurringRuleId { get; set; }
+    public string RuleName { get; set; } = string.Empty;
+    public RecurringGenerationMode GenerationMode { get; set; }
+    public DateOnly ScheduledDate { get; set; }
+    public RecurringOccurrenceStatus Status { get; set; }
+    public decimal ExpectedAmount { get; set; }
+    public decimal? ResolvedAmount { get; set; }
+    public DateOnly? ResolvedDate { get; set; }
+    public int CategoryId { get; set; }
+    public string CategoryName { get; set; } = string.Empty;
+    public string? CategoryIconKey { get; set; }
+    public string? CategoryColorHex { get; set; }
+    public int? MerchantId { get; set; }
+    public string? MerchantName { get; set; }
+    public string? Notes { get; set; }
+    public int? ExpenseId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? ConfirmedAt { get; set; }
+}
+
+public sealed class RecurringUpcomingPreviewDto
+{
+    public int RecurringRuleId { get; set; }
+    public string RuleName { get; set; } = string.Empty;
+    public DateOnly ScheduledDate { get; set; }
+    public decimal ExpectedAmount { get; set; }
+    public int CategoryId { get; set; }
+    public string CategoryName { get; set; } = string.Empty;
+    public string? CategoryIconKey { get; set; }
+    public string? CategoryColorHex { get; set; }
+    public string? MerchantName { get; set; }
+    public RecurringGenerationMode GenerationMode { get; set; }
+}
+
+public sealed class RecurringOverviewDto
+{
+    public decimal EstimatedMonthlyTotal { get; set; }
+    public int ActiveRuleCount { get; set; }
+    public int PendingCount { get; set; }
+    public List<RecurringExpenseRuleDto> Rules { get; set; } = new();
+    public List<RecurringExpenseOccurrenceDto> PendingOccurrences { get; set; } = new();
+    public List<RecurringUpcomingPreviewDto> UpcomingOccurrences { get; set; } = new();
+    public List<ExpenseCategoryDto> Categories { get; set; } = new();
+    public List<MerchantSuggestionDto> ActiveMerchants { get; set; } = new();
+}
+
+public sealed class SaveRecurringExpenseRuleRequest
+{
+    public string Name { get; set; } = string.Empty;
+    public decimal? ExpectedAmount { get; set; }
+    public int? CategoryId { get; set; }
+    public string? Merchant { get; set; }
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public RecurrenceFrequency Frequency { get; set; } = RecurrenceFrequency.Monthly;
+    public int Interval { get; set; } = 1;
+    public int? PreferredDayOfMonth { get; set; }
+    public string? Notes { get; set; }
+    public RecurringGenerationMode GenerationMode { get; set; } = RecurringGenerationMode.Automatic;
+}
+
+public sealed class ConfirmRecurringOccurrenceRequest
+{
+    public decimal? Amount { get; set; }
+    public DateOnly? Date { get; set; }
+    public int? CategoryId { get; set; }
+    public string? Merchant { get; set; }
+    public string? Notes { get; set; }
 }

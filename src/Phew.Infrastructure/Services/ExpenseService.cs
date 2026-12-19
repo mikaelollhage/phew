@@ -245,6 +245,8 @@ public sealed partial class ExpenseService
 
         var activeMerchants = await QueryActiveMerchantSuggestionsInternalAsync(db, ct);
         var recentMerchants = activeMerchants.Select(m => m.Name).ToList();
+        var pendingRecurringCount = await db.RecurringExpenseOccurrences
+            .CountAsync(o => o.Status == RecurringOccurrenceStatus.Pending, ct);
 
         var filteredTotal = filteredEntities.Sum(e => e.Amount);
 
@@ -261,7 +263,8 @@ public sealed partial class ExpenseService
             Expenses = filteredEntities.Select(MapExpense).ToList(),
             Categories = categories,
             RecentMerchants = recentMerchants,
-            ActiveMerchants = activeMerchants
+            ActiveMerchants = activeMerchants,
+            PendingRecurringCount = pendingRecurringCount
         };
     }
 
@@ -512,6 +515,7 @@ public sealed partial class ExpenseService
         Notes = entity.Notes,
         Source = entity.Source,
         IsRecurringInstance = entity.IsRecurringInstance,
+        RecurringRuleId = entity.RecurringRuleId,
         PaidByFamilyMemberId = entity.PaidByFamilyMemberId,
         CreatedAt = entity.CreatedAt,
         UpdatedAt = entity.UpdatedAt

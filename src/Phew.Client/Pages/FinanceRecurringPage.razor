@@ -1,0 +1,1316 @@
+@page "/finances/recurring"
+@page "/ekonomi/aterkommande"
+@implements IAsyncDisposable
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Phew.Client.Components.Common
+@using Phew.Client.Components.Finance
+@using Phew.Core.Interfaces
+@using Phew.Core.Models
+@using Phew.Core.Services
+@inject FinanceClient FinanceClient
+@inject ILocalDateProvider LocalDateProvider
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Återkommande utgifter — Ekonomi — PHEW!</PageTitle>
+
+<div class="finance-manage-page" data-phew-pending="@(isLoading ? "true" : null)">
+    <div class="todo-detail-nav">
+        <a href="/finances" id="finance-recurring-back-link" class="shopping-contextual-action-btn todo-back-btn">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Tillbaka till Ekonomi</span>
+        </a>
+    </div>
+
+    <div class="finance-page-header">
+        <div>
+            <h1 class="page-title">Återkommande utgifter</h1>
+        </div>
+        <button type="button"
+                id="finance-recurring-new-btn"
+                class="btn-primary-custom finance-add-btn"
+                disabled="@(!Connectivity.IsEffectivelyOnline)"
+                @onclick="OpenCreateRuleModalAsync">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Add())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Ny regel</span>
+        </button>
+    </div>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    @if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="detail-card finance-error-card" role="alert">
+            <p>@loadError</p>
+            <button type="button" class="btn-secondary-custom btn-sm" @onclick="LoadOverviewAsync">Försök igen</button>
+        </div>
+    }
+    else if (isLoading && overview == null)
+    {
+        <div class="detail-card finance-loading-card" role="status">
+            <FluentProgressRing Style="width: 24px; height: 24px;" />
+            <span>Laddar återkommande utgifter...</span>
+        </div>
+    }
+    else if (overview != null)
+    {
+        <div class="finance-dashboard-grid">
+            <section class="detail-card finance-summary-card" aria-labelledby="recurring-summary-heading">
+                <div class="finance-summary-row">
+                    <div class="finance-summary-main">
+                        <div id="recurring-summary-heading" class="finance-summary-label">Beräknad månadskostnad</div>
+                        <div id="recurring-monthly-total" class="finance-summary-amount">
+                            @SwedishCurrencyFormatter.FormatSek(overview.EstimatedMonthlyTotal)
+                        </div>
+                    </div>
+                    <div class="finance-summary-count-pill">
+                        <span id="recurring-active-count" class="finance-summary-count-num">@overview.ActiveRuleCount</span>
+                        <span>@(overview.ActiveRuleCount == 1 ? "aktiv regel" : "aktiva regler")</span>
+                    </div>
+                </div>
+            </section>
+
+            @if (overview.PendingOccurrences.Count > 0)
+            {
+                <section class="detail-card finance-expenses-card" aria-labelledby="recurring-pending-heading">
+                    <div class="finance-section-header">
+                        <h2 id="recurring-pending-heading" class="finance-section-title">Väntar på bekräftelse (@overview.PendingOccurrences.Count)</h2>
+                    </div>
+
+                    <ul class="finance-expense-list" aria-label="Återkommande utgifter att bekräfta">
+                        @foreach (var occ in overview.PendingOccurrences)
+                        {
+                            var catColor = string.IsNullOrWhiteSpace(occ.CategoryColorHex) ? "var(--rb-accent)" : occ.CategoryColorHex;
+                            <li class="finance-expense-item" data-pending-occurrence-id="@occ.Id">
+                                <button type="button"
+                                        class="finance-expense-row"
+                                        @onclick="() => OpenConfirmModalAsync(occ)">
+                                    <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                        <ExpenseCategoryIcon IconKey="@occ.CategoryIconKey" />
+                                    </span>
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">
+                                            @occ.RuleName
+                                            <span class="finance-status-pill finance-recurring-mode-pill is-manual">Att bekräfta</span>
+                                        </span>
+                                        <span class="finance-expense-meta">
+                                            @occ.CategoryName · @FormatShortDate(occ.ScheduledDate)
+                                            @if (!string.IsNullOrWhiteSpace(occ.MerchantName))
+                                            {
+                                                <span> · @occ.MerchantName</span>
+                                            }
+                                        </span>
+                                    </span>
+                                    <span class="finance-expense-amount">
+                                        @SwedishCurrencyFormatter.FormatSek(occ.ExpectedAmount)
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            <div class="finance-manage-meta-bar">
+                <span class="finance-manage-count">
+                    @($"{VisibleRules.Count} {(showInactive ? "regler" : (VisibleRules.Count == 1 ? "aktiv regel" : "aktiva regler"))}")
+                </span>
+
+                <label class="phew-switch-label" for="finance-recurring-show-inactive">
+                    <input id="finance-recurring-show-inactive"
+                           type="checkbox"
+                           class="phew-switch-input"
+                           checked="@showInactive"
+                           @onchange="HandleShowInactiveChanged" />
+                    <span class="phew-switch-track" aria-hidden="true">
+                        <span class="phew-switch-thumb"></span>
+                    </span>
+                    <span>Visa pausade &amp; avslutade</span>
+                </label>
+            </div>
+
+            <section class="detail-card finance-expenses-card" aria-labelledby="recurring-rules-heading">
+                <div class="finance-section-header">
+                    <h2 id="recurring-rules-heading" class="finance-section-title">Återkommande regler</h2>
+                </div>
+
+                @if (VisibleRules.Count == 0)
+                {
+                    <div class="finance-empty-state">
+                        <h3 class="finance-empty-title">Inga återkommande utgifter</h3>
+                        <p class="finance-empty-text">Lägg till fasta eller återkommande kostnader som hyra, el, försäkring eller abonnemang.</p>
+                    </div>
+                }
+                else
+                {
+                    <ul class="finance-expense-list" aria-label="Lista över återkommande regler">
+                        @foreach (var rule in VisibleRules)
+                        {
+                            var catColor = string.IsNullOrWhiteSpace(rule.CategoryColorHex) ? "var(--rb-accent)" : rule.CategoryColorHex;
+                            <li class="finance-expense-item" data-recurring-rule-id="@rule.Id">
+                                <button type="button"
+                                        class="finance-expense-row"
+                                        @onclick="() => OpenEditRuleModalAsync(rule)">
+                                    <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                        <ExpenseCategoryIcon IconKey="@rule.CategoryIconKey" />
+                                    </span>
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">
+                                            @rule.Name
+                                            @if (rule.Status == RecurringExpenseStatus.Paused)
+                                            {
+                                                <span class="finance-status-pill">Pausad</span>
+                                            }
+                                            else if (rule.Status == RecurringExpenseStatus.Completed)
+                                            {
+                                                <span class="finance-status-pill">Avslutad</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="finance-status-pill finance-recurring-mode-pill @(rule.GenerationMode == RecurringGenerationMode.Automatic ? "is-auto" : "is-manual")">
+                                                    @(rule.GenerationMode == RecurringGenerationMode.Automatic ? "Automatisk" : "Manuell")
+                                                </span>
+                                            }
+                                        </span>
+                                        <span class="finance-expense-meta">
+                                            @FormatFrequencyLabel(rule.Frequency, rule.Interval)
+                                            @if (rule.NextOccurrenceDate.HasValue && rule.Status == RecurringExpenseStatus.Active)
+                                            {
+                                                <span> · Nästa: @FormatShortDate(rule.NextOccurrenceDate.Value)</span>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(rule.MerchantName))
+                                            {
+                                                <span> · @rule.MerchantName</span>
+                                            }
+                                        </span>
+                                    </span>
+                                    <span class="finance-expense-amount">
+                                        @SwedishCurrencyFormatter.FormatSek(rule.ExpectedAmount)
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            @if (overview.UpcomingOccurrences.Count > 0)
+            {
+                <section class="detail-card finance-expenses-card" aria-labelledby="recurring-upcoming-heading">
+                    <div class="finance-section-header">
+                        <h2 id="recurring-upcoming-heading" class="finance-section-title">Kommande betalningar</h2>
+                    </div>
+
+                    <ul class="finance-expense-list" aria-label="Kommande återkommande betalningar">
+                        @foreach (var item in overview.UpcomingOccurrences.Take(12))
+                        {
+                            var catColor = string.IsNullOrWhiteSpace(item.CategoryColorHex) ? "var(--rb-accent)" : item.CategoryColorHex;
+                            <li class="finance-expense-item" data-upcoming-rule-id="@item.RecurringRuleId">
+                                <button type="button"
+                                        class="finance-expense-row"
+                                        @onclick="() => OpenEditRuleByIdAsync(item.RecurringRuleId)">
+                                    <span class="finance-cat-icon-badge finance-expense-icon" style="--cat-color: @catColor;" aria-hidden="true">
+                                        <ExpenseCategoryIcon IconKey="@item.CategoryIconKey" />
+                                    </span>
+                                    <span class="finance-expense-details">
+                                        <span class="finance-expense-title">@item.RuleName</span>
+                                        <span class="finance-expense-meta">
+                                            @FormatShortDate(item.ScheduledDate) · @(item.GenerationMode == RecurringGenerationMode.Automatic ? "Automatisk" : "Manuell bekräftelse")
+                                        </span>
+                                    </span>
+                                    <span class="finance-expense-amount">
+                                        @SwedishCurrencyFormatter.FormatSek(item.ExpectedAmount)
+                                    </span>
+                                    <span class="finance-expense-chevron" aria-hidden="true">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                                    </span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+        </div>
+    }
+</div>
+
+@if (isRuleModalVisible)
+{
+    <div class="modal-backdrop-custom finance-modal-backdrop" @onclick="HandleRuleBackdropClickAsync">
+        <div id="recurring-rule-dialog"
+             class="modal-dialog-custom finance-modal-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleRuleModalKeyDownAsync"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="recurring-rule-dialog-title">
+            <div class="finance-modal-header">
+                <h2 id="recurring-rule-dialog-title" class="finance-modal-title">
+                    @(editingRule == null ? "Ny återkommande regel" : "Redigera återkommande regel")
+                </h2>
+                <button type="button"
+                        class="finance-modal-close-btn"
+                        aria-label="Stäng"
+                        disabled="@isSaving"
+                        @onclick="CloseRuleModalAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+
+            <form id="recurring-rule-form"
+                  class="finance-form-body"
+                  novalidate
+                  @onsubmit="SaveRuleAsync"
+                  @onsubmit:preventDefault="true">
+                @if (!string.IsNullOrWhiteSpace(modalError))
+                {
+                    <div class="finance-form-error-banner" role="alert">@modalError</div>
+                }
+
+                <div class="finance-form-field">
+                    <label for="recurring-name-input" class="finance-form-label">Namn / beskrivning *</label>
+                    <input id="recurring-name-input"
+                           type="text"
+                           maxlength="@RecurringExpenseRule.MaxNameLength"
+                           class="form-input-custom @(HasRuleError(RecurringRuleFormField.Name) ? "form-input-invalid" : "")"
+                           placeholder="T.ex. Bolån, El, Netflix"
+                           disabled="@isSaving"
+                           value="@ruleName"
+                           @oninput="HandleRuleNameInput" />
+                    @if (GetRuleError(RecurringRuleFormField.Name) is { } nameErr)
+                    {
+                        <div class="finance-field-error" role="alert">@nameErr</div>
+                    }
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-amount-input" class="finance-form-label">Förväntat belopp *</label>
+                    <div class="finance-amount-input-wrap">
+                        <input id="recurring-amount-input"
+                               type="text"
+                               inputmode="decimal"
+                               autocomplete="off"
+                               class="form-input-custom finance-amount-input @(HasRuleError(RecurringRuleFormField.ExpectedAmount) ? "form-input-invalid" : "")"
+                               placeholder="0,00"
+                               disabled="@isSaving"
+                               value="@ruleAmountText"
+                               @oninput="HandleRuleAmountInput" />
+                        <span class="finance-amount-suffix" aria-hidden="true">kr</span>
+                    </div>
+                    @if (GetRuleError(RecurringRuleFormField.ExpectedAmount) is { } amountErr)
+                    {
+                        <div class="finance-field-error" role="alert">@amountErr</div>
+                    }
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-category-select" class="finance-form-label">Kategori *</label>
+                    <select id="recurring-category-select"
+                            class="form-input-custom @(HasRuleError(RecurringRuleFormField.CategoryId) ? "form-input-invalid" : "")"
+                            disabled="@isSaving"
+                            value="@(ruleCategoryId?.ToString(CultureInfo.InvariantCulture) ?? "")"
+                            @onchange="HandleRuleCategoryChange">
+                        <option value="">Välj kategori...</option>
+                        @foreach (var cat in AvailableRuleCategories)
+                        {
+                            <option value="@cat.Id">@cat.Name</option>
+                        }
+                    </select>
+                    @if (GetRuleError(RecurringRuleFormField.CategoryId) is { } catErr)
+                    {
+                        <div class="finance-field-error" role="alert">@catErr</div>
+                    }
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-merchant-input" class="finance-form-label">Butik / mottagare</label>
+                    <input id="recurring-merchant-input"
+                           type="text"
+                           list="recurring-merchant-datalist"
+                           maxlength="@Expense.MaxMerchantLength"
+                           class="form-input-custom @(HasRuleError(RecurringRuleFormField.Merchant) ? "form-input-invalid" : "")"
+                           placeholder="T.ex. E.ON, Vattenfall, Spotify"
+                           disabled="@isSaving"
+                           value="@ruleMerchant"
+                           @oninput="HandleRuleMerchantInput" />
+                    <datalist id="recurring-merchant-datalist">
+                        @if (overview != null)
+                        {
+                            @foreach (var m in overview.ActiveMerchants)
+                            {
+                                <option value="@m.Name"></option>
+                            }
+                        }
+                    </datalist>
+                </div>
+
+                <div class="finance-form-row-2">
+                    <div class="finance-form-field">
+                        <label for="recurring-frequency-select" class="finance-form-label">Frekvens *</label>
+                        <select id="recurring-frequency-select"
+                                class="form-input-custom"
+                                disabled="@isSaving"
+                                value="@((int)ruleFrequency)"
+                                @onchange="HandleRuleFrequencyChange">
+                            <option value="@((int)RecurrenceFrequency.Weekly)">Veckovis</option>
+                            <option value="@((int)RecurrenceFrequency.Monthly)">Månadsvis</option>
+                            <option value="@((int)RecurrenceFrequency.Quarterly)">Kvartalsvis</option>
+                            <option value="@((int)RecurrenceFrequency.Yearly)">Årligen</option>
+                        </select>
+                    </div>
+
+                    <div class="finance-form-field">
+                        <label for="recurring-interval-input" class="finance-form-label">Intervall</label>
+                        <input id="recurring-interval-input"
+                               type="number"
+                               min="1"
+                               max="@RecurringExpenseRule.MaxInterval"
+                               class="form-input-custom @(HasRuleError(RecurringRuleFormField.Interval) ? "form-input-invalid" : "")"
+                               disabled="@isSaving"
+                               value="@ruleInterval"
+                               @oninput="HandleRuleIntervalInput" />
+                        @if (GetRuleError(RecurringRuleFormField.Interval) is { } intErr)
+                        {
+                            <div class="finance-field-error" role="alert">@intErr</div>
+                        }
+                    </div>
+                </div>
+
+                @if (ruleFrequency != RecurrenceFrequency.Weekly)
+                {
+                    <div class="finance-form-field">
+                        <label for="recurring-day-input" class="finance-form-label">Betalningsdag i månaden (1–31)</label>
+                        <input id="recurring-day-input"
+                               type="number"
+                               min="1"
+                               max="31"
+                               class="form-input-custom @(HasRuleError(RecurringRuleFormField.PreferredDayOfMonth) ? "form-input-invalid" : "")"
+                               disabled="@isSaving"
+                               value="@rulePreferredDayText"
+                               @oninput="HandleRulePreferredDayInput" />
+                        <div class="finance-field-hint">Om dagen saknas i en månad (t.ex. 31 februari) används månadens sista dag.</div>
+                        @if (GetRuleError(RecurringRuleFormField.PreferredDayOfMonth) is { } dayErr)
+                        {
+                            <div class="finance-field-error" role="alert">@dayErr</div>
+                        }
+                    </div>
+                }
+
+                <div class="finance-form-row-2">
+                    <div class="finance-form-field">
+                        <label for="recurring-start-date-input" class="finance-form-label">Startdatum *</label>
+                        <input id="recurring-start-date-input"
+                               type="date"
+                               class="form-input-custom @(HasRuleError(RecurringRuleFormField.StartDate) ? "form-input-invalid" : "")"
+                               disabled="@isSaving"
+                               value="@ruleStartDateText"
+                               @oninput="HandleRuleStartDateInput" />
+                        @if (GetRuleError(RecurringRuleFormField.StartDate) is { } startErr)
+                        {
+                            <div class="finance-field-error" role="alert">@startErr</div>
+                        }
+                    </div>
+
+                    <div class="finance-form-field">
+                        <label for="recurring-end-date-input" class="finance-form-label">Slutdatum (valfritt)</label>
+                        <input id="recurring-end-date-input"
+                               type="date"
+                               class="form-input-custom @(HasRuleError(RecurringRuleFormField.EndDate) ? "form-input-invalid" : "")"
+                               disabled="@isSaving"
+                               value="@ruleEndDateText"
+                               @oninput="HandleRuleEndDateInput" />
+                        @if (GetRuleError(RecurringRuleFormField.EndDate) is { } endErr)
+                        {
+                            <div class="finance-field-error" role="alert">@endErr</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-mode-select" class="finance-form-label">Registreringsläge *</label>
+                    <select id="recurring-mode-select"
+                            class="form-input-custom"
+                            disabled="@isSaving"
+                            value="@((int)ruleGenerationMode)"
+                            @onchange="HandleRuleModeChange">
+                        <option value="@((int)RecurringGenerationMode.Automatic)">Automatisk registrering</option>
+                        <option value="@((int)RecurringGenerationMode.ManualConfirmation)">Manuell bekräftelse (påminnelse)</option>
+                    </select>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-notes-input" class="finance-form-label">Anteckningar (valfritt)</label>
+                    <textarea id="recurring-notes-input"
+                              rows="2"
+                              maxlength="@Expense.MaxNotesLength"
+                              class="form-input-custom"
+                              placeholder="Valfri anteckning..."
+                              disabled="@isSaving"
+                              value="@ruleNotes"
+                              @oninput="HandleRuleNotesInput"></textarea>
+                </div>
+
+                @if (editingRule != null)
+                {
+                    @if (ruleOccurrences.Count > 0)
+                    {
+                        <div class="finance-form-field">
+                            <div class="finance-form-label">Senaste förekomster</div>
+                            <ul class="finance-expense-list" aria-label="Förekomster för regeln">
+                                @foreach (var occ in ruleOccurrences.Take(5))
+                                {
+                                    <li class="finance-expense-item">
+                                        @if (occ.Status == RecurringOccurrenceStatus.Pending)
+                                        {
+                                            <button type="button"
+                                                    class="finance-expense-row"
+                                                    @onclick="() => SwitchFromRuleToConfirmAsync(occ)">
+                                                <span class="finance-expense-details">
+                                                    <span class="finance-expense-title">@FormatShortDate(occ.ScheduledDate)</span>
+                                                    <span class="finance-expense-meta">Väntar på bekräftelse</span>
+                                                </span>
+                                                <span class="finance-expense-amount">@SwedishCurrencyFormatter.FormatSek(occ.ExpectedAmount)</span>
+                                                <span class="finance-expense-chevron" aria-hidden="true">›</span>
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            <div class="finance-expense-row">
+                                                <span class="finance-expense-details">
+                                                    <span class="finance-expense-title">@FormatShortDate(occ.ResolvedDate ?? occ.ScheduledDate)</span>
+                                                    <span class="finance-expense-meta">
+                                                        @(occ.Status == RecurringOccurrenceStatus.Confirmed ? "Registrerad" : "Överhoppad")
+                                                    </span>
+                                                </span>
+                                                <span class="finance-expense-amount">
+                                                    @SwedishCurrencyFormatter.FormatSek(occ.ResolvedAmount ?? occ.ExpectedAmount)
+                                                </span>
+                                            </div>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+
+                    <div class="finance-manage-secondary-actions">
+                        @if (editingRule.Status == RecurringExpenseStatus.Active)
+                        {
+                            <button type="button"
+                                    id="recurring-pause-btn"
+                                    class="btn-secondary-custom"
+                                    disabled="@isSaving"
+                                    @onclick="TogglePauseRuleAsync">
+                                Pausa regel
+                            </button>
+                        }
+                        else if (editingRule.Status == RecurringExpenseStatus.Paused)
+                        {
+                            <button type="button"
+                                    id="recurring-resume-btn"
+                                    class="btn-secondary-custom"
+                                    disabled="@isSaving"
+                                    @onclick="TogglePauseRuleAsync">
+                                Återuppta regel
+                            </button>
+                        }
+
+                        <button type="button"
+                                id="recurring-delete-btn"
+                                class="btn-danger-custom"
+                                disabled="@isSaving"
+                                @onclick="OpenDeleteConfirm">
+                            Ta bort regel
+                        </button>
+                    </div>
+                }
+            </form>
+
+            <div class="finance-form-actions">
+                <button type="button"
+                        class="btn-secondary-custom finance-action-btn"
+                        disabled="@isSaving"
+                        @onclick="CloseRuleModalAsync">
+                    Avbryt
+                </button>
+                <button type="submit"
+                        id="recurring-save-btn"
+                        form="recurring-rule-form"
+                        class="btn-primary-custom finance-action-btn"
+                        disabled="@(isSaving || !Connectivity.IsEffectivelyOnline)">
+                    @(isSaving ? "Sparar..." : "Spara")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (isConfirmModalVisible && confirmingOccurrence != null)
+{
+    <div class="modal-backdrop-custom finance-modal-backdrop" @onclick="HandleConfirmBackdropClickAsync">
+        <div id="recurring-confirm-dialog"
+             class="modal-dialog-custom finance-modal-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleConfirmModalKeyDownAsync"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="recurring-confirm-dialog-title">
+            <div class="finance-modal-header">
+                <h2 id="recurring-confirm-dialog-title" class="finance-modal-title">Bekräfta utgift</h2>
+                <button type="button"
+                        class="finance-modal-close-btn"
+                        aria-label="Stäng"
+                        disabled="@isSaving"
+                        @onclick="CloseConfirmModalAsync">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" />
+                </button>
+            </div>
+
+            <form id="recurring-confirm-form"
+                  class="finance-form-body"
+                  novalidate
+                  @onsubmit="ConfirmOccurrenceAsync"
+                  @onsubmit:preventDefault="true">
+                @if (!string.IsNullOrWhiteSpace(confirmError))
+                {
+                    <div class="finance-form-error-banner" role="alert">@confirmError</div>
+                }
+
+                <div class="finance-form-info-banner" role="status">
+                    <span>Regel: <strong>@confirmingOccurrence.RuleName</strong> (planerad @FormatShortDate(confirmingOccurrence.ScheduledDate))</span>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-confirm-amount" class="finance-form-label">Belopp *</label>
+                    <div class="finance-amount-input-wrap">
+                        <input id="recurring-confirm-amount"
+                               type="text"
+                               inputmode="decimal"
+                               autocomplete="off"
+                               class="form-input-custom finance-amount-input"
+                               disabled="@isSaving"
+                               value="@confirmAmountText"
+                               @oninput="e => { confirmAmountText = e.Value?.ToString() ?? string.Empty; confirmError = null; }" />
+                        <span class="finance-amount-suffix" aria-hidden="true">kr</span>
+                    </div>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-confirm-date" class="finance-form-label">Datum *</label>
+                    <input id="recurring-confirm-date"
+                           type="date"
+                           class="form-input-custom"
+                           disabled="@isSaving"
+                           value="@confirmDateText"
+                           @oninput="e => { confirmDateText = e.Value?.ToString() ?? string.Empty; confirmError = null; }" />
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-confirm-category" class="finance-form-label">Kategori *</label>
+                    <select id="recurring-confirm-category"
+                            class="form-input-custom"
+                            disabled="@isSaving"
+                            value="@(confirmCategoryId?.ToString(CultureInfo.InvariantCulture) ?? "")"
+                            @onchange="e => { confirmCategoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null; confirmError = null; }">
+                        <option value="">Välj kategori...</option>
+                        @if (overview != null)
+                        {
+                            @foreach (var cat in overview.Categories)
+                            {
+                                <option value="@cat.Id">@cat.Name</option>
+                            }
+                        }
+                    </select>
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-confirm-merchant" class="finance-form-label">Butik / mottagare</label>
+                    <input id="recurring-confirm-merchant"
+                           type="text"
+                           maxlength="@Expense.MaxMerchantLength"
+                           class="form-input-custom"
+                           disabled="@isSaving"
+                           value="@confirmMerchant"
+                           @oninput="e => confirmMerchant = e.Value?.ToString()" />
+                </div>
+
+                <div class="finance-form-field">
+                    <label for="recurring-confirm-notes" class="finance-form-label">Anteckningar</label>
+                    <textarea id="recurring-confirm-notes"
+                              rows="2"
+                              maxlength="@Expense.MaxNotesLength"
+                              class="form-input-custom"
+                              disabled="@isSaving"
+                              value="@confirmNotes"
+                              @oninput="e => confirmNotes = e.Value?.ToString()"></textarea>
+                </div>
+
+                <div class="finance-manage-secondary-actions">
+                    <button type="button"
+                            id="recurring-confirm-view-rule-btn"
+                            class="btn-secondary-custom"
+                            disabled="@isSaving"
+                            @onclick="SwitchFromConfirmToRuleAsync">
+                        Visa regel
+                    </button>
+                    <button type="button"
+                            id="recurring-skip-occurrence-btn"
+                            class="btn-secondary-custom"
+                            disabled="@isSaving"
+                            @onclick="SkipOccurrenceAsync">
+                        Hoppa över
+                    </button>
+                </div>
+            </form>
+
+            <div class="finance-form-actions">
+                <button type="button"
+                        class="btn-secondary-custom finance-action-btn"
+                        disabled="@isSaving"
+                        @onclick="CloseConfirmModalAsync">
+                    Avbryt
+                </button>
+                <button type="submit"
+                        id="recurring-confirm-submit-btn"
+                        form="recurring-confirm-form"
+                        class="btn-primary-custom finance-action-btn"
+                        disabled="@(isSaving || !Connectivity.IsEffectivelyOnline)">
+                    @(isSaving ? "Registrerar..." : "Bekräfta utgift")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ConfirmDialog IsVisible="@showDeleteConfirm"
+               Title="Ta bort återkommande regel?"
+               Message="Regeln tas bort, men redan registrerade historiska utgifter påverkas inte och finns kvar."
+               ConfirmText="Ta bort regel"
+               Variant="ConfirmDialogVariant.Danger"
+               OnConfirm="DeleteRuleConfirmedAsync"
+               OnCancel="() => showDeleteConfirm = false" />
+
+@code {
+    private static readonly CultureInfo SwedishCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+    private RecurringOverviewDto? overview;
+    private bool isLoading = true;
+    private string? loadError;
+    private bool showInactive;
+    private readonly FeedbackState feedback = new();
+
+    private bool isRuleModalVisible;
+    private RecurringExpenseRuleDto? editingRule;
+    private List<RecurringExpenseOccurrenceDto> ruleOccurrences = new();
+    private bool isSaving;
+    private string? modalError;
+    private RecurringRuleValidationResult ruleValidation = new();
+
+    private string ruleName = string.Empty;
+    private string ruleAmountText = string.Empty;
+    private int? ruleCategoryId;
+    private string? ruleMerchant;
+    private RecurrenceFrequency ruleFrequency = RecurrenceFrequency.Monthly;
+    private int ruleInterval = 1;
+    private string rulePreferredDayText = "1";
+    private string ruleStartDateText = string.Empty;
+    private string ruleEndDateText = string.Empty;
+    private RecurringGenerationMode ruleGenerationMode = RecurringGenerationMode.Automatic;
+    private string? ruleNotes;
+
+    private bool isConfirmModalVisible;
+    private RecurringExpenseOccurrenceDto? confirmingOccurrence;
+    private string confirmAmountText = string.Empty;
+    private string confirmDateText = string.Empty;
+    private int? confirmCategoryId;
+    private string? confirmMerchant;
+    private string? confirmNotes;
+    private string? confirmError;
+
+    private bool showDeleteConfirm;
+    private bool isDisposed;
+    private DotNetObjectReference<FinanceRecurringPage>? dotNetRef;
+    private bool backHandlerRegistered;
+
+    private List<RecurringExpenseRuleDto> VisibleRules =>
+        overview?.Rules
+            .Where(r => showInactive || r.Status == RecurringExpenseStatus.Active)
+            .ToList() ?? new();
+
+    private IEnumerable<ExpenseCategoryDto> AvailableRuleCategories =>
+        overview?.Categories ?? Enumerable.Empty<ExpenseCategoryDto>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        RealtimeEvents.OnModuleChanged += HandleFinanceRealtimeChanged;
+        Navigation.LocationChanged += HandleLocationChanged;
+        await LoadOverviewAsync();
+    }
+
+    private async Task LoadOverviewAsync()
+    {
+        isLoading = true;
+        loadError = null;
+        try
+        {
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception)
+        {
+            loadError = "Kunde inte ladda återkommande utgifter just nu.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void HandleFinanceRealtimeChanged(string module, long version)
+    {
+        if (isDisposed || !string.Equals(module, "finance", StringComparison.OrdinalIgnoreCase)) return;
+        _ = InvokeAsync(async () =>
+        {
+            if (isDisposed) return;
+            try
+            {
+                overview = await FinanceClient.GetRecurringOverviewAsync();
+                StateHasChanged();
+            }
+            catch
+            {
+            }
+        });
+    }
+
+    private void HandleShowInactiveChanged(ChangeEventArgs e)
+    {
+        showInactive = e.Value is bool b && b;
+    }
+
+    private async Task OpenCreateRuleModalAsync()
+    {
+        var today = LocalDateProvider.GetLocalToday();
+        editingRule = null;
+        ruleOccurrences = new();
+        ruleValidation = new();
+        modalError = null;
+        ruleName = string.Empty;
+        ruleAmountText = string.Empty;
+        ruleCategoryId = null;
+        ruleMerchant = null;
+        ruleFrequency = RecurrenceFrequency.Monthly;
+        ruleInterval = 1;
+        rulePreferredDayText = today.Day.ToString(CultureInfo.InvariantCulture);
+        ruleStartDateText = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        ruleEndDateText = string.Empty;
+        ruleGenerationMode = RecurringGenerationMode.Automatic;
+        ruleNotes = null;
+
+        isRuleModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+    }
+
+    private async Task OpenEditRuleByIdAsync(int ruleId)
+    {
+        var rule = overview?.Rules.FirstOrDefault(r => r.Id == ruleId);
+        if (rule != null)
+        {
+            await OpenEditRuleModalAsync(rule);
+        }
+    }
+
+    private async Task OpenEditRuleModalAsync(RecurringExpenseRuleDto rule)
+    {
+        editingRule = rule;
+        ruleValidation = new();
+        modalError = null;
+        ruleName = rule.Name;
+        ruleAmountText = rule.ExpectedAmount.ToString("0.##", SwedishCulture);
+        ruleCategoryId = rule.CategoryId;
+        ruleMerchant = rule.MerchantName;
+        ruleFrequency = rule.Frequency;
+        ruleInterval = rule.Interval;
+        rulePreferredDayText = (rule.PreferredDayOfMonth ?? rule.StartDate.Day).ToString(CultureInfo.InvariantCulture);
+        ruleStartDateText = rule.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        ruleEndDateText = rule.EndDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+        ruleGenerationMode = rule.GenerationMode;
+        ruleNotes = rule.Notes;
+        ruleOccurrences = new();
+
+        isRuleModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+
+        try
+        {
+            ruleOccurrences = await FinanceClient.GetRecurringRuleOccurrencesAsync(rule.Id);
+            StateHasChanged();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task CloseRuleModalAsync()
+    {
+        if (isSaving) return;
+        isRuleModalVisible = false;
+        showDeleteConfirm = false;
+        await UnregisterModalBackHandlerIfNoModalAsync();
+    }
+
+    private async Task HandleRuleBackdropClickAsync()
+    {
+        if (!isSaving)
+        {
+            await CloseRuleModalAsync();
+        }
+    }
+
+    private async Task HandleRuleModalKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && !isSaving && !showDeleteConfirm)
+        {
+            await CloseRuleModalAsync();
+        }
+    }
+
+    private async Task SaveRuleAsync()
+    {
+        if (isSaving) return;
+
+        var request = BuildRuleRequest();
+        ruleValidation = RecurringExpenseValidator.ValidateRule(request);
+        if (!ruleValidation.IsValid)
+        {
+            return;
+        }
+
+        isSaving = true;
+        modalError = null;
+        try
+        {
+            if (editingRule == null)
+            {
+                await FinanceClient.CreateRecurringRuleAsync(request);
+                feedback.ShowSuccess("Återkommande regel skapad.");
+            }
+            else
+            {
+                await FinanceClient.UpdateRecurringRuleAsync(editingRule.Id, request);
+                feedback.ShowSuccess("Återkommande regel uppdaterad.");
+            }
+
+            isRuleModalVisible = false;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = string.IsNullOrWhiteSpace(ex.Message) ? "Kunde inte spara regeln." : ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task TogglePauseRuleAsync()
+    {
+        if (editingRule == null || isSaving) return;
+
+        isSaving = true;
+        modalError = null;
+        try
+        {
+            if (editingRule.Status == RecurringExpenseStatus.Active)
+            {
+                await FinanceClient.PauseRecurringRuleAsync(editingRule.Id);
+                feedback.ShowSuccess("Regeln pausades.");
+            }
+            else
+            {
+                await FinanceClient.ResumeRecurringRuleAsync(editingRule.Id);
+                feedback.ShowSuccess("Regeln återupptogs.");
+            }
+
+            isRuleModalVisible = false;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void OpenDeleteConfirm()
+    {
+        if (editingRule == null || isSaving) return;
+        showDeleteConfirm = true;
+    }
+
+    private async Task DeleteRuleConfirmedAsync()
+    {
+        if (editingRule == null || isSaving) return;
+
+        isSaving = true;
+        try
+        {
+            await FinanceClient.DeleteRecurringRuleAsync(editingRule.Id);
+            showDeleteConfirm = false;
+            isRuleModalVisible = false;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            feedback.ShowSuccess("Regeln togs bort.");
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            showDeleteConfirm = false;
+            modalError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task OpenConfirmModalAsync(RecurringExpenseOccurrenceDto occ)
+    {
+        confirmingOccurrence = occ;
+        confirmAmountText = occ.ExpectedAmount.ToString("0.##", SwedishCulture);
+        confirmDateText = occ.ScheduledDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        confirmCategoryId = occ.CategoryId;
+        confirmMerchant = occ.MerchantName;
+        confirmNotes = occ.Notes;
+        confirmError = null;
+        isConfirmModalVisible = true;
+        await RegisterModalBackHandlerAsync();
+    }
+
+    private async Task SwitchFromRuleToConfirmAsync(RecurringExpenseOccurrenceDto occ)
+    {
+        isRuleModalVisible = false;
+        await OpenConfirmModalAsync(occ);
+    }
+
+    private async Task SwitchFromConfirmToRuleAsync()
+    {
+        if (confirmingOccurrence == null) return;
+        var ruleId = confirmingOccurrence.RecurringRuleId;
+        isConfirmModalVisible = false;
+        confirmingOccurrence = null;
+        await OpenEditRuleByIdAsync(ruleId);
+    }
+
+    private async Task CloseConfirmModalAsync()
+    {
+        if (isSaving) return;
+        isConfirmModalVisible = false;
+        confirmingOccurrence = null;
+        await UnregisterModalBackHandlerIfNoModalAsync();
+    }
+
+    private async Task HandleConfirmBackdropClickAsync()
+    {
+        if (!isSaving)
+        {
+            await CloseConfirmModalAsync();
+        }
+    }
+
+    private async Task HandleConfirmModalKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && !isSaving)
+        {
+            await CloseConfirmModalAsync();
+        }
+    }
+
+    private async Task ConfirmOccurrenceAsync()
+    {
+        if (confirmingOccurrence == null || isSaving) return;
+
+        var parsedAmount = ParseDecimal(confirmAmountText);
+        if (!parsedAmount.HasValue || parsedAmount.Value <= 0m)
+        {
+            confirmError = "Ange ett giltigt belopp större än 0 kr.";
+            return;
+        }
+
+        if (!DateOnly.TryParseExact(confirmDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate))
+        {
+            confirmError = "Ange ett giltigt datum.";
+            return;
+        }
+
+        if (!confirmCategoryId.HasValue || confirmCategoryId.Value <= 0)
+        {
+            confirmError = "Välj en kategori.";
+            return;
+        }
+
+        isSaving = true;
+        confirmError = null;
+        try
+        {
+            await FinanceClient.ConfirmRecurringOccurrenceAsync(confirmingOccurrence.Id, new ConfirmRecurringOccurrenceRequest
+            {
+                Amount = parsedAmount.Value,
+                Date = parsedDate,
+                CategoryId = confirmCategoryId.Value,
+                Merchant = confirmMerchant,
+                Notes = confirmNotes
+            });
+
+            isConfirmModalVisible = false;
+            confirmingOccurrence = null;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            feedback.ShowSuccess("Utgift bekräftad och registrerad.");
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            confirmError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task SkipOccurrenceAsync()
+    {
+        if (confirmingOccurrence == null || isSaving) return;
+
+        isSaving = true;
+        confirmError = null;
+        try
+        {
+            await FinanceClient.SkipRecurringOccurrenceAsync(confirmingOccurrence.Id);
+            isConfirmModalVisible = false;
+            confirmingOccurrence = null;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            feedback.ShowSuccess("Förekomsten hoppades över.");
+            overview = await FinanceClient.GetRecurringOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            confirmError = ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private SaveRecurringExpenseRuleRequest BuildRuleRequest() => new()
+    {
+        Name = ruleName,
+        ExpectedAmount = ParseDecimal(ruleAmountText),
+        CategoryId = ruleCategoryId,
+        Merchant = ruleMerchant,
+        StartDate = DateOnly.TryParseExact(ruleStartDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var s) ? s : null,
+        EndDate = string.IsNullOrWhiteSpace(ruleEndDateText)
+            ? null
+            : (DateOnly.TryParseExact(ruleEndDateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var e) ? e : null),
+        Frequency = ruleFrequency,
+        Interval = ruleInterval,
+        PreferredDayOfMonth = ruleFrequency == RecurrenceFrequency.Weekly
+            ? null
+            : (int.TryParse(rulePreferredDayText, out var d) ? d : null),
+        GenerationMode = ruleGenerationMode,
+        Notes = ruleNotes
+    };
+
+    private static decimal? ParseDecimal(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var normalized = raw.Trim().Replace(" ", string.Empty).Replace(',', '.');
+        return decimal.TryParse(normalized, NumberStyles.Number, CultureInfo.InvariantCulture, out var val) ? val : null;
+    }
+
+    private void HandleRuleNameInput(ChangeEventArgs e)
+    {
+        ruleName = e.Value?.ToString() ?? string.Empty;
+        ruleValidation.ClearError(RecurringRuleFormField.Name);
+    }
+
+    private void HandleRuleAmountInput(ChangeEventArgs e)
+    {
+        ruleAmountText = e.Value?.ToString() ?? string.Empty;
+        ruleValidation.ClearError(RecurringRuleFormField.ExpectedAmount);
+    }
+
+    private void HandleRuleCategoryChange(ChangeEventArgs e)
+    {
+        ruleCategoryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        ruleValidation.ClearError(RecurringRuleFormField.CategoryId);
+    }
+
+    private void HandleRuleMerchantInput(ChangeEventArgs e)
+    {
+        ruleMerchant = e.Value?.ToString();
+        ruleValidation.ClearError(RecurringRuleFormField.Merchant);
+    }
+
+    private void HandleRuleFrequencyChange(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && Enum.IsDefined(typeof(RecurrenceFrequency), val))
+        {
+            ruleFrequency = (RecurrenceFrequency)val;
+        }
+    }
+
+    private void HandleRuleIntervalInput(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val))
+        {
+            ruleInterval = val;
+        }
+        ruleValidation.ClearError(RecurringRuleFormField.Interval);
+    }
+
+    private void HandleRulePreferredDayInput(ChangeEventArgs e)
+    {
+        rulePreferredDayText = e.Value?.ToString() ?? string.Empty;
+        ruleValidation.ClearError(RecurringRuleFormField.PreferredDayOfMonth);
+    }
+
+    private void HandleRuleStartDateInput(ChangeEventArgs e)
+    {
+        ruleStartDateText = e.Value?.ToString() ?? string.Empty;
+        ruleValidation.ClearError(RecurringRuleFormField.StartDate);
+        ruleValidation.ClearError(RecurringRuleFormField.EndDate);
+    }
+
+    private void HandleRuleEndDateInput(ChangeEventArgs e)
+    {
+        ruleEndDateText = e.Value?.ToString() ?? string.Empty;
+        ruleValidation.ClearError(RecurringRuleFormField.EndDate);
+    }
+
+    private void HandleRuleModeChange(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && Enum.IsDefined(typeof(RecurringGenerationMode), val))
+        {
+            ruleGenerationMode = (RecurringGenerationMode)val;
+        }
+    }
+
+    private void HandleRuleNotesInput(ChangeEventArgs e)
+    {
+        ruleNotes = e.Value?.ToString();
+        ruleValidation.ClearError(RecurringRuleFormField.Notes);
+    }
+
+    private bool HasRuleError(RecurringRuleFormField field) => ruleValidation.Errors.ContainsKey(field);
+    private string? GetRuleError(RecurringRuleFormField field) => ruleValidation.GetError(field);
+
+    private static string FormatShortDate(DateOnly date) =>
+        date.ToDateTime(TimeOnly.MinValue).ToString("d MMM yyyy", SwedishCulture);
+
+    private static string FormatFrequencyLabel(RecurrenceFrequency frequency, int interval) => (frequency, interval) switch
+    {
+        (RecurrenceFrequency.Weekly, 1) => "Varje vecka",
+        (RecurrenceFrequency.Weekly, _) => $"Var {interval}:e vecka",
+        (RecurrenceFrequency.Monthly, 1) => "Varje månad",
+        (RecurrenceFrequency.Monthly, _) => $"Var {interval}:e månad",
+        (RecurrenceFrequency.Quarterly, 1) => "Varje kvartal",
+        (RecurrenceFrequency.Quarterly, _) => $"Var {interval}:e kvartal",
+        (RecurrenceFrequency.Yearly, 1) => "Varje år",
+        (RecurrenceFrequency.Yearly, _) => $"Var {interval}:e år",
+        _ => "Återkommande"
+    };
+
+    [JSInvokable]
+    public async Task OnBrowserBackDismiss()
+    {
+        if (isDisposed || isSaving) return;
+
+        if (showDeleteConfirm)
+        {
+            showDeleteConfirm = false;
+            StateHasChanged();
+            return;
+        }
+
+        if (isConfirmModalVisible)
+        {
+            isConfirmModalVisible = false;
+            confirmingOccurrence = null;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            StateHasChanged();
+            return;
+        }
+
+        if (isRuleModalVisible)
+        {
+            isRuleModalVisible = false;
+            await UnregisterModalBackHandlerIfNoModalAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task RegisterModalBackHandlerAsync()
+    {
+        if (backHandlerRegistered) return;
+        try
+        {
+            dotNetRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("phewModalScroll.registerBackHandler", dotNetRef);
+            backHandlerRegistered = true;
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task UnregisterModalBackHandlerIfNoModalAsync()
+    {
+        if (!backHandlerRegistered || isRuleModalVisible || isConfirmModalVisible) return;
+        backHandlerRegistered = false;
+        try
+        {
+            await JS.InvokeVoidAsync("phewModalScroll.unregisterBackHandler");
+        }
+        catch
+        {
+        }
+    }
+
+    private void HandleLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        if (isRuleModalVisible || isConfirmModalVisible)
+        {
+            isRuleModalVisible = false;
+            isConfirmModalVisible = false;
+            showDeleteConfirm = false;
+            backHandlerRegistered = false;
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (isDisposed) return;
+        isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleFinanceRealtimeChanged;
+        Navigation.LocationChanged -= HandleLocationChanged;
+        await UnregisterModalBackHandlerIfNoModalAsync();
+        dotNetRef?.Dispose();
+        dotNetRef = null;
+    }
+}

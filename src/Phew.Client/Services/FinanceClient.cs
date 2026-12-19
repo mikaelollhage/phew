@@ -276,6 +276,76 @@ public sealed class FinanceClient
         return "/api/v1/finance/overview?" + string.Join("&", queryParts);
     }
 
+    // Recurring expenses (ECON-2)
+    public async Task<RecurringOverviewDto> GetRecurringOverviewAsync(CancellationToken ct = default)
+    {
+        var data = await _http.GetFromJsonAsync<RecurringOverviewDto>("/api/v1/finance/recurring", ct) ?? new();
+        _connectivity?.UpdateServerReachable(true);
+        return data;
+    }
+
+    public async Task<List<RecurringExpenseOccurrenceDto>> GetRecurringRuleOccurrencesAsync(int ruleId, CancellationToken ct = default)
+    {
+        var data = await _http.GetFromJsonAsync<List<RecurringExpenseOccurrenceDto>>($"/api/v1/finance/recurring/rules/{ruleId}/occurrences", ct) ?? new();
+        _connectivity?.UpdateServerReachable(true);
+        return data;
+    }
+
+    public async Task<RecurringExpenseRuleDto> CreateRecurringRuleAsync(SaveRecurringExpenseRuleRequest req, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync("/api/v1/finance/recurring/rules", req, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<RecurringExpenseRuleDto>(ct))!;
+    }
+
+    public async Task<RecurringExpenseRuleDto> UpdateRecurringRuleAsync(int id, SaveRecurringExpenseRuleRequest req, CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync($"/api/v1/finance/recurring/rules/{id}", req, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<RecurringExpenseRuleDto>(ct))!;
+    }
+
+    public async Task<RecurringExpenseRuleDto> PauseRecurringRuleAsync(int id, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/finance/recurring/rules/{id}/pause", null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<RecurringExpenseRuleDto>(ct))!;
+    }
+
+    public async Task<RecurringExpenseRuleDto> ResumeRecurringRuleAsync(int id, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/finance/recurring/rules/{id}/resume", null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<RecurringExpenseRuleDto>(ct))!;
+    }
+
+    public async Task DeleteRecurringRuleAsync(int id, CancellationToken ct = default)
+    {
+        using var resp = await _http.DeleteAsync($"/api/v1/finance/recurring/rules/{id}", ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+    }
+
+    public async Task<ExpenseDto> ConfirmRecurringOccurrenceAsync(int occurrenceId, ConfirmRecurringOccurrenceRequest req, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync($"/api/v1/finance/recurring/occurrences/{occurrenceId}/confirm", req, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<ExpenseDto>(ct))!;
+    }
+
+    public async Task<RecurringExpenseOccurrenceDto> SkipRecurringOccurrenceAsync(int occurrenceId, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/finance/recurring/occurrences/{occurrenceId}/skip", null, ct);
+        await EnsureSuccessAsync(resp, ct);
+        _connectivity?.UpdateServerReachable(true);
+        return (await resp.Content.ReadFromJsonAsync<RecurringExpenseOccurrenceDto>(ct))!;
+    }
+
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode)

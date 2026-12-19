@@ -67,9 +67,10 @@ public class Expense
     public bool IsRecurringInstance { get; set; }
 
     /// <summary>
-    /// Reserved nullable reference to a future recurring expense rule.
+    /// Reference to the originating recurring expense rule, if any.
     /// </summary>
     public int? RecurringRuleId { get; set; }
+    public RecurringExpenseRule? RecurringRule { get; set; }
 
     /// <summary>
     /// Optional link to an existing family member (nullable, prepared for future attribution).

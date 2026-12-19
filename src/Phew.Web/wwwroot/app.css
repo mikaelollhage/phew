@@ -10740,6 +10740,51 @@ body:has(.calendar-form-backdrop) {
   color: #15803d;
 }
 
+.finance-pending-recurring-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.finance-pending-recurring-link > span:nth-child(2) {
+  flex: 1;
+}
+
+.finance-form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 480px) {
+  .finance-form-row-2 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.finance-recurring-mode-pill.is-auto {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.finance-recurring-mode-pill.is-manual {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+[data-theme="light"] .finance-recurring-mode-pill.is-auto {
+  background-color: #ddf3e5;
+  color: #174638;
+}
+
+[data-theme="light"] .finance-recurring-mode-pill.is-manual {
+  background-color: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+}
+
 [data-theme="light"] .weekly-preview-all-handled {
   background-color: #ddf3e5;
   border-color: rgba(57, 123, 77, 0.4);

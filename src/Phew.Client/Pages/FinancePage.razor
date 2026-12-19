@@ -37,6 +37,10 @@
                 {
                     <div class="finance-overflow-backdrop" @onclick="CloseMoreMenu" aria-hidden="true"></div>
                     <div id="finance-more-menu" class="finance-overflow-menu" role="menu" aria-label="Ekonomihantering">
+                        <a href="/finances/recurring" id="finance-more-recurring-link" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>Återkommande utgifter</span>
+                        </a>
                         <a href="/finances/merchants" class="finance-overflow-item" role="menuitem" @onclick="CloseMoreMenu">
                             <FluentIcon Value="@(new Icons.Regular.Size16.BuildingShop())" Color="Color.Custom" CustomColor="currentColor" />
                             <span>Butiker &amp; mottagare</span>
@@ -139,6 +143,17 @@
                 </div>
             </section>
 
+            @if (overview.PendingRecurringCount > 0)
+            {
+                <a href="/finances/recurring" id="finance-pending-recurring-banner" class="finance-info-banner finance-pending-recurring-link">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@(overview.PendingRecurringCount == 1 ? "1 återkommande utgift väntar på bekräftelse" : $"{overview.PendingRecurringCount} återkommande utgifter väntar på bekräftelse")</span>
+                    <span class="finance-expense-chevron" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                </a>
+            }
+
             @if (overview.CategoryBreakdown.Count > 0)
             {
                 <section class="detail-card finance-breakdown-card" aria-labelledby="finance-breakdown-heading">
@@ -177,6 +192,17 @@
                         }
                     </div>
                 </section>
+
+            @if (overview.PendingRecurringCount > 0)
+            {
+                <a href="/finances/recurring" id="finance-pending-recurring-banner" class="finance-info-banner finance-pending-recurring-link">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Color="Color.Custom" CustomColor="currentColor" />
+                    <span>@(overview.PendingRecurringCount == 1 ? "1 återkommande utgift väntar på bekräftelse" : $"{overview.PendingRecurringCount} återkommande utgifter väntar på bekräftelse")</span>
+                    <span class="finance-expense-chevron" aria-hidden="true">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                    </span>
+                </a>
+            }
             }
         </div>
 

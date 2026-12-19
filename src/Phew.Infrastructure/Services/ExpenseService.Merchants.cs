@@ -19,7 +19,7 @@ public sealed class CategoryArchiveRequiresReplacementException : InvalidOperati
 
 public sealed partial class ExpenseService
 {
-    private static async Task<(int? MerchantId, string? DisplayName)> ResolveOrCreateMerchantForManualExpenseAsync(
+    internal static async Task<(int? MerchantId, string? DisplayName)> ResolveOrCreateMerchantForManualExpenseAsync(
         AppDbContext db,
         string? rawMerchant,
         int defaultCategoryId,
@@ -75,7 +75,7 @@ public sealed partial class ExpenseService
         return (created.Id, created.Name);
     }
 
-    private static async Task<List<MerchantSuggestionDto>> QueryActiveMerchantSuggestionsInternalAsync(
+    internal static async Task<List<MerchantSuggestionDto>> QueryActiveMerchantSuggestionsInternalAsync(
         AppDbContext db,
         CancellationToken ct)
     {

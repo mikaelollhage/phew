@@ -95,6 +95,8 @@ builder.Services.AddScoped<TodoService>();
 builder.Services.AddScoped<FamilyMemberService>();
 builder.Services.AddScoped<RecipeRatingService>();
 builder.Services.AddScoped<ExpenseService>();
+builder.Services.AddScoped<RecurringExpenseService>();
+builder.Services.AddHostedService<RecurringExpenseBackgroundService>();
 builder.Services.AddScoped<IBackupService, ZipBackupService>();
 
 // Automated Disaster Recovery Backups & Staged Restore (BACKUP-1.0)

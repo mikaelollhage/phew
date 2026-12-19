@@ -1530,6 +1530,9 @@ namespace Phew.Infrastructure.Migrations
                     b.HasIndex("PaidByFamilyMemberId")
                         .HasDatabaseName("IX_Expenses_PaidByFamilyMemberId");
 
+                    b.HasIndex("RecurringRuleId")
+                        .HasDatabaseName("IX_Expenses_RecurringRuleId");
+
                     b.HasIndex("CategoryId", "Date")
                         .HasDatabaseName("IX_Expenses_CategoryId_Date");
 
@@ -1554,11 +1557,18 @@ namespace Phew.Infrastructure.Migrations
                         .HasForeignKey("PaidByFamilyMemberId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("Phew.Core.Models.RecurringExpenseRule", "RecurringRule")
+                        .WithMany("Expenses")
+                        .HasForeignKey("RecurringRuleId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Category");
 
                     b.Navigation("MerchantEntity");
 
                     b.Navigation("PaidByFamilyMember");
+
+                    b.Navigation("RecurringRule");
                 });
 
             modelBuilder.Entity("Phew.Core.Models.Merchant", b =>
@@ -1701,6 +1711,223 @@ namespace Phew.Infrastructure.Migrations
             modelBuilder.Entity("Phew.Core.Models.ExpenseCategory", b =>
                 {
                     b.Navigation("Expenses");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.RecurringExpenseRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("SEK");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ExpectedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Frequency")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("GenerationMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("Interval")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateOnly?>("LastProcessedScheduledDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("MerchantId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MerchantName")
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PreferredDayOfMonth")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId")
+                        .HasDatabaseName("IX_RecurringExpenseRules_CategoryId");
+
+                    b.HasIndex("MerchantId")
+                        .HasDatabaseName("IX_RecurringExpenseRules_MerchantId");
+
+                    b.HasIndex("Status", "StartDate")
+                        .HasDatabaseName("IX_RecurringExpenseRules_Status_StartDate");
+
+                    b.ToTable("RecurringExpenseRules");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.RecurringExpenseOccurrence", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ConfirmedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("ExpectedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ExpenseId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RecurringRuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal?>("ResolvedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ResolvedCategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("ResolvedDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ResolvedMerchantId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ResolvedMerchantName")
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResolvedNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("ScheduledDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpenseId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_RecurringExpenseOccurrences_ExpenseId");
+
+                    b.HasIndex("ResolvedCategoryId");
+
+                    b.HasIndex("ResolvedMerchantId");
+
+                    b.HasIndex("RecurringRuleId", "ScheduledDate")
+                        .IsUnique()
+                        .HasDatabaseName("IX_RecurringExpenseOccurrences_RuleId_ScheduledDate");
+
+                    b.HasIndex("Status", "ScheduledDate")
+                        .HasDatabaseName("IX_RecurringExpenseOccurrences_Status_ScheduledDate");
+
+                    b.ToTable("RecurringExpenseOccurrences");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.RecurringExpenseRule", b =>
+                {
+                    b.HasOne("Phew.Core.Models.ExpenseCategory", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.Merchant", "MerchantEntity")
+                        .WithMany()
+                        .HasForeignKey("MerchantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Category");
+
+                    b.Navigation("MerchantEntity");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.RecurringExpenseOccurrence", b =>
+                {
+                    b.HasOne("Phew.Core.Models.Expense", "Expense")
+                        .WithMany()
+                        .HasForeignKey("ExpenseId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Phew.Core.Models.RecurringExpenseRule", "RecurringRule")
+                        .WithMany("Occurrences")
+                        .HasForeignKey("RecurringRuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Phew.Core.Models.ExpenseCategory", "ResolvedCategory")
+                        .WithMany()
+                        .HasForeignKey("ResolvedCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Phew.Core.Models.Merchant", "ResolvedMerchantEntity")
+                        .WithMany()
+                        .HasForeignKey("ResolvedMerchantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Expense");
+
+                    b.Navigation("RecurringRule");
+
+                    b.Navigation("ResolvedCategory");
+
+                    b.Navigation("ResolvedMerchantEntity");
+                });
+
+            modelBuilder.Entity("Phew.Core.Models.RecurringExpenseRule", b =>
+                {
+                    b.Navigation("Expenses");
+
+                    b.Navigation("Occurrences");
                 });
 #pragma warning restore 612, 618
         }
