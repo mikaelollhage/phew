@@ -126,6 +126,9 @@ public static class DbInitializer
 
         // Backfill persistent Merchant records for any pre-ECON-1.1 expenses that have a merchant string but no MerchantId
         await ExpenseMerchantMigrationHelper.BackfillExistingMerchantsAsync(context, logger, cancellationToken);
+
+        // Ensure the household has a single shared native PHEW! calendar source (CAL-2.2)
+        await CalendarSourceService.EnsureSharedHouseholdSourceAsync(context, logger, cancellationToken: cancellationToken);
     }
 }
 

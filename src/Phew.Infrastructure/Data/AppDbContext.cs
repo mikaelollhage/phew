@@ -870,6 +870,8 @@ public class AppDbContext : DbContext
             entity.Property(e => e.ColorKey).HasMaxLength(CalendarSource.MaxColorKeyLength);
             entity.Property(e => e.IsEnabled).HasDefaultValue(true);
             entity.Property(e => e.DefaultVisibility).HasDefaultValue(CalendarVisibility.Family);
+            entity.Property(e => e.RemindersEnabled).HasDefaultValue(true);
+            entity.Property(e => e.AllowDuplicateReminders).HasDefaultValue(false);
             entity.Property(e => e.SyncStatus).HasDefaultValue(CalendarSyncStatus.NotApplicable);
             entity.Property(e => e.LastSyncError).HasMaxLength(CalendarSource.MaxLastSyncErrorLength);
             entity.Property(e => e.SyncMetadataJson).HasMaxLength(CalendarSource.MaxSyncMetadataJsonLength);

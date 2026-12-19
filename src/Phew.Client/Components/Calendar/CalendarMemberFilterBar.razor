@@ -110,6 +110,83 @@
                     <span>Visa gemensamma händelser</span>
                 </label>
             </div>
+
+            @if (TimelineCriteria != null)
+            {
+                @if (ActiveFamilyMemberId.HasValue)
+                {
+                    <div class="calendar-filter-advanced-group">
+                        <span class="calendar-filter-subheading">Aktiv profil</span>
+                        <div class="calendar-filter-chips" role="group" aria-label="Filtrera utifrån aktiv profil">
+                            <button type="button"
+                                    class="calendar-filter-chip @(TimelineCriteria.IncludeMyEvents ? "is-selected" : "")"
+                                    aria-pressed="@(TimelineCriteria.IncludeMyEvents ? "true" : "false")"
+                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeMyEvents = !c.IncludeMyEvents }))">
+                                Mina aktiviteter
+                            </button>
+                            <button type="button"
+                                    class="calendar-filter-chip @(TimelineCriteria.IncludeParticipatingEvents ? "is-selected" : "")"
+                                    aria-pressed="@(TimelineCriteria.IncludeParticipatingEvents ? "true" : "false")"
+                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeParticipatingEvents = !c.IncludeParticipatingEvents }))">
+                                Där jag deltar
+                            </button>
+                            <button type="button"
+                                    class="calendar-filter-chip @(TimelineCriteria.IncludeOtherMembersEvents ? "is-selected" : "")"
+                                    aria-pressed="@(TimelineCriteria.IncludeOtherMembersEvents ? "true" : "false")"
+                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeOtherMembersEvents = !c.IncludeOtherMembersEvents }))">
+                                Andras aktiviteter
+                            </button>
+                            <button type="button"
+                                    class="calendar-filter-chip @(TimelineCriteria.IncludeSharedFamilyEvents ? "is-selected" : "")"
+                                    aria-pressed="@(TimelineCriteria.IncludeSharedFamilyEvents ? "true" : "false")"
+                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeSharedFamilyEvents = !c.IncludeSharedFamilyEvents }))">
+                                Gemensamma
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                <div class="calendar-filter-advanced-group">
+                    <span class="calendar-filter-subheading">Källtyper</span>
+                    <div class="calendar-filter-chips" role="group" aria-label="Filtrera på källtyp">
+                        <button type="button"
+                                class="calendar-filter-chip @(TimelineCriteria.IncludeNativeEvents ? "is-selected" : "")"
+                                aria-pressed="@(TimelineCriteria.IncludeNativeEvents ? "true" : "false")"
+                                @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeNativeEvents = !c.IncludeNativeEvents }))">
+                            PHEW!-händelser
+                        </button>
+                        <button type="button"
+                                class="calendar-filter-chip @(TimelineCriteria.IncludeExternalEvents ? "is-selected" : "")"
+                                aria-pressed="@(TimelineCriteria.IncludeExternalEvents ? "true" : "false")"
+                                @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeExternalEvents = !c.IncludeExternalEvents }))">
+                            Externa kalendrar
+                        </button>
+                    </div>
+                </div>
+
+                @if (CalendarSources.Count > 0)
+                {
+                    <div class="calendar-filter-advanced-group">
+                        <span class="calendar-filter-subheading">Kalenderkällor</span>
+                        <div class="calendar-filter-chips" role="group" aria-label="Visa eller dölj kalenderkällor">
+                            @foreach (var source in CalendarSources.Where(s => s.IsEnabled))
+                            {
+                                var isIncluded = !(TimelineCriteria.ExcludedCalendarSourceIds?.Contains(source.Id) ?? false);
+                                var color = FamilyMemberColorPalette.ResolveOrDefault(source.EffectiveColorKey);
+                                <button type="button"
+                                        class="calendar-filter-chip @(isIncluded ? "is-selected" : "")"
+                                        aria-pressed="@(isIncluded ? "true" : "false")"
+                                        @onclick="@(() => ToggleSourceVisibilityAsync(source.Id))">
+                                    <span class="calendar-filter-member-dot @(isIncluded ? "is-selected" : "is-unselected")"
+                                          style="@($"--member-color: {color.Hex};")"
+                                          aria-hidden="true"></span>
+                                    <span>@source.DisplayName</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            }
         </div>
     }
 </section>
@@ -129,9 +206,15 @@
     [Parameter] public EventCallback OnReset { get; set; }
     [Parameter] public EventCallback<int> OnToggleMember { get; set; }
     [Parameter] public EventCallback<bool> OnToggleShared { get; set; }
+    [Parameter] public int? ActiveFamilyMemberId { get; set; }
+    [Parameter] public CalendarFilterCriteria? TimelineCriteria { get; set; }
+    [Parameter] public IReadOnlyList<CalendarSourceDto> CalendarSources { get; set; } = [];
+    [Parameter] public EventCallback<CalendarFilterCriteria> OnTimelineCriteriaChanged { get; set; }
 
     private bool EffectiveExpanded => IsExpandedChanged.HasDelegate ? IsExpanded : _localExpanded;
-    private bool isDefaultState => State.IsDefaultState(Members.Select(m => m.Id).ToList());
+    private bool isDefaultState =>
+        State.IsDefaultState(Members.Select(m => m.Id).ToList()) &&
+        IsDefaultTimelineCriteria(TimelineCriteria);
     private string summaryText => CalendarDisplayHelper.FormatFilterSummary(Members, State);
 
     private async Task ToggleExpandedAsync()
@@ -162,5 +245,48 @@
             _ => !State.ShowShared
         };
         return OnToggleShared.HasDelegate ? OnToggleShared.InvokeAsync(isChecked) : Task.CompletedTask;
+    }
+
+    private static bool IsDefaultTimelineCriteria(CalendarFilterCriteria? criteria)
+    {
+        if (criteria == null)
+            return true;
+
+        return criteria.IncludeMyEvents &&
+               criteria.IncludeOtherMembersEvents &&
+               criteria.IncludeSharedFamilyEvents &&
+               criteria.IncludeParticipatingEvents &&
+               criteria.IncludeNativeEvents &&
+               criteria.IncludeExternalEvents &&
+               (criteria.ExcludedCalendarSourceIds == null || criteria.ExcludedCalendarSourceIds.Count == 0) &&
+               (criteria.IncludedCalendarSourceIds == null || criteria.IncludedCalendarSourceIds.Count == 0);
+    }
+
+    private Task ToggleTimelineCriteriaAsync(Func<CalendarFilterCriteria, CalendarFilterCriteria> transform)
+    {
+        if (TimelineCriteria == null || !OnTimelineCriteriaChanged.HasDelegate)
+            return Task.CompletedTask;
+
+        return OnTimelineCriteriaChanged.InvokeAsync(transform(TimelineCriteria));
+    }
+
+    private Task ToggleSourceVisibilityAsync(int sourceId)
+    {
+        return ToggleTimelineCriteriaAsync(current =>
+        {
+            var excluded = current.ExcludedCalendarSourceIds != null
+                ? new HashSet<int>(current.ExcludedCalendarSourceIds)
+                : new HashSet<int>();
+
+            if (!excluded.Add(sourceId))
+            {
+                excluded.Remove(sourceId);
+            }
+
+            return current with
+            {
+                ExcludedCalendarSourceIds = excluded.Count == 0 ? null : excluded
+            };
+        });
     }
 }

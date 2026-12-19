@@ -1,0 +1,478 @@
+@page "/calendar/sources"
+@page "/kalender/kallor"
+@implements IDisposable
+@inject CalendarAndMenuClient ApiClient
+@inject ConnectivityService Connectivity
+@inject RealtimeEventService RealtimeEvents
+
+<PageTitle>Kalendrar &amp; källor — PHEW!</PageTitle>
+
+<div class="settings-page-container calendar-sources-page">
+    <div class="page-header calendar-sources-header">
+        <a href="/calendar" class="calendar-sources-back-link" aria-label="Tillbaka till kalendern">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            <span>Tillbaka till kalendern</span>
+        </a>
+        <h1 class="page-title">Kalendrar &amp; källor</h1>
+        <p class="settings-section-desc">
+            Hantera hushållets gemensamma kalender, personliga PHEW!-kalendrar och förberedda externa integrationer.
+        </p>
+    </div>
+
+    <ContextualFeedback State="feedback" Floating="@feedback.IsSuccess" CssClass="weekly-feedback-banner" />
+
+    @if (!Connectivity.IsEffectivelyOnline)
+    {
+        <section class="detail-card settings-card" role="status">
+            <p class="settings-empty-state">Hantering av kalenderkällor kräver serveranslutning.</p>
+        </section>
+    }
+    else if (isLoading)
+    {
+        <div class="calendar-loading-state">
+            <FluentProgressRing />
+        </div>
+    }
+    else
+    {
+        <div class="settings-sections-grid">
+            <section class="detail-card settings-card" aria-label="Gemensam familjekalender">
+                <div class="settings-card-header">
+                    <h2 class="detail-card-title">Gemensam familjekalender</h2>
+                    <p class="settings-section-desc">
+                        Hushållets delade kalender i PHEW!. Befintliga gemensamma händelser visas här.
+                    </p>
+                </div>
+
+                @if (sharedSources.Count == 0)
+                {
+                    <p class="settings-empty-state">Ingen gemensam familjekalender hittades ännu.</p>
+                }
+                else
+                {
+                    <div class="calendar-sources-list">
+                        @foreach (var source in sharedSources)
+                        {
+                            @RenderSourceCard(source)
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="detail-card settings-card" aria-label="Personliga kalendrar i PHEW!">
+                <div class="settings-card-header">
+                    <h2 class="detail-card-title">Personliga kalendrar</h2>
+                    <p class="settings-section-desc">
+                        Skapa personliga PHEW!-kalendrar vid behov för familjemedlemmar utan att ansluta ett externt konto.
+                        Synlighetsinställningar styr hur kalendervyer filtreras och presenteras — de utgör inte en inloggningsbaserad säkerhetsgräns.
+                    </p>
+                </div>
+
+                @if (personalSources.Count > 0)
+                {
+                    <div class="calendar-sources-list">
+                        @foreach (var source in personalSources)
+                        {
+                            @RenderSourceCard(source)
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="settings-empty-state">Inga personliga PHEW!-kalendrar har skapats ännu.</p>
+                }
+
+                @if (membersWithoutPersonalNativeSource.Count > 0)
+                {
+                    <div class="calendar-sources-create-personal">
+                        <h3 class="calendar-sources-subheading">Skapa personlig PHEW!-kalender</h3>
+                        <div class="calendar-sources-member-actions">
+                            @foreach (var member in membersWithoutPersonalNativeSource)
+                            {
+                                var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+                                <button type="button"
+                                        class="btn-secondary-custom calendar-sources-create-btn"
+                                        disabled="@isSaving"
+                                        @onclick="@(() => CreatePersonalSourceAsync(member.Id))">
+                                    <span class="calendar-active-member-dot"
+                                          style="@($"--member-color: {color.Hex};")"
+                                          aria-hidden="true"></span>
+                                    <span>+ Skapa för @member.Name</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+
+            <section class="detail-card settings-card" aria-label="Externa kalenderintegrationer">
+                <div class="settings-card-header">
+                    <h2 class="detail-card-title">Externa kalendrar</h2>
+                    <p class="settings-section-desc">
+                        Anslutning och synkronisering med externa kalenderleverantörer kommer i kommande versioner av PHEW!.
+                    </p>
+                </div>
+
+                <div class="calendar-external-providers-list">
+                    @foreach (var provider in externalProviders)
+                    {
+                        <div class="calendar-external-provider-row" data-provider="@provider.Provider">
+                            <div class="calendar-external-provider-info">
+                                <span class="calendar-external-provider-name">@provider.DisplayName</span>
+                                <span class="calendar-external-provider-meta">
+                                    Ej ansluten — synkronisering blir tillgänglig i en kommande fas.
+                                </span>
+                            </div>
+                            <span class="calendar-source-status-badge is-upcoming">Kommer snart</span>
+                        </div>
+                    }
+                </div>
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlyList<ColorSwatchPicker.Option> ColorOptions =
+        FamilyMemberColorPalette.Options
+            .Select(o => new ColorSwatchPicker.Option(o.Key, o.Hex, o.SwedishName))
+            .ToList();
+
+    private readonly FeedbackState feedback = new();
+    private bool isLoading = true;
+    private bool isSaving;
+    private bool _isDisposed;
+
+    private List<CalendarSourceDto> allSources = [];
+    private List<FamilyMemberSummaryDto> familyMembers = [];
+    private List<CalendarProviderSummaryDto> externalProviders = [];
+
+    private int? editingSourceId;
+    private string editDisplayName = string.Empty;
+    private string editColorKey = FamilyMemberColorPalette.DefaultKey;
+    private bool editIsEnabled = true;
+    private CalendarVisibility editDefaultVisibility = CalendarVisibility.Family;
+    private bool editRemindersEnabled = true;
+    private bool editAllowDuplicateReminders;
+
+    private List<CalendarSourceDto> sharedSources =>
+        allSources.Where(s => s.OwnershipScope == CalendarOwnershipScope.Household && !s.IsExternal).ToList();
+
+    private List<CalendarSourceDto> personalSources =>
+        allSources.Where(s => s.OwnershipScope == CalendarOwnershipScope.Personal && !s.IsExternal).ToList();
+
+    private List<FamilyMemberSummaryDto> membersWithoutPersonalNativeSource =>
+        familyMembers
+            .Where(m => !allSources.Any(s =>
+                s.OwnershipScope == CalendarOwnershipScope.Personal &&
+                s.Provider == CalendarSourceProvider.NativePhew &&
+                s.OwnerFamilyMemberId == m.Id))
+            .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        RealtimeEvents.OnModuleChanged += HandleRealtimeModuleChanged;
+        Connectivity.OnChanged += HandleConnectivityChanged;
+        await LoadSourcesAsync();
+    }
+
+    private async Task LoadSourcesAsync()
+    {
+        isLoading = true;
+        try
+        {
+            if (!Connectivity.IsEffectivelyOnline)
+                return;
+
+            var resp = await ApiClient.GetCalendarSourcesAsync();
+            if (resp != null)
+            {
+                allSources = resp.Sources;
+                familyMembers = resp.FamilyMembers;
+                externalProviders = resp.ExternalProviders;
+            }
+            else
+            {
+                feedback.ShowError("Kunde inte läsa in kalenderkällor.");
+            }
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte läsa in kalenderkällor.");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private RenderFragment RenderSourceCard(CalendarSourceDto source) => __builder =>
+    {
+        var color = FamilyMemberColorPalette.ResolveOrDefault(source.EffectiveColorKey);
+        var isEditing = editingSourceId == source.Id;
+
+        <div class="calendar-source-card @(source.IsEnabled ? "" : "is-disabled")" data-source-id="@source.Id">
+            <div class="calendar-source-card-main">
+                <div class="calendar-source-identity">
+                    <span class="calendar-active-member-dot"
+                          style="@($"--member-color: {color.Hex};")"
+                          aria-hidden="true"></span>
+                    <div class="calendar-source-text">
+                        <span class="calendar-source-name">@source.DisplayName</span>
+                        <span class="calendar-source-meta">
+                            @FormatProviderLabel(source.Provider) · @FormatOwnerLabel(source) · @FormatVisibilityLabel(source.DefaultVisibility)
+                        </span>
+                    </div>
+                </div>
+
+                <div class="calendar-source-actions">
+                    <button type="button"
+                            class="calendar-source-toggle-btn @(source.IsEnabled ? "is-enabled" : "")"
+                            disabled="@isSaving"
+                            aria-pressed="@(source.IsEnabled ? "true" : "false")"
+                            @onclick="@(() => ToggleEnabledAsync(source))">
+                        @(source.IsEnabled ? "Visas" : "Dold")
+                    </button>
+                    <button type="button"
+                            class="btn-secondary-custom calendar-source-edit-btn"
+                            disabled="@isSaving"
+                            @onclick="@(() => BeginEdit(source))">
+                        @(isEditing ? "Stäng" : "Ändra")
+                    </button>
+                </div>
+            </div>
+
+            @if (isEditing)
+            {
+                <div class="calendar-source-editor">
+                    <div class="calendar-source-field">
+                        <label class="form-label-custom" for="@($"source-name-{source.Id}")">Visningsnamn</label>
+                        <input id="@($"source-name-{source.Id}")"
+                               type="text"
+                               class="form-input-custom"
+                               maxlength="@CalendarSource.MaxDisplayNameLength"
+                               @bind="editDisplayName"
+                               disabled="@isSaving" />
+                    </div>
+
+                    <div class="calendar-source-field">
+                        <span class="form-label-custom">Färg</span>
+                        <ColorSwatchPicker Options="ColorOptions"
+                                           Label="Välj kalenderfärg"
+                                           Value="@editColorKey"
+                                           ValueChanged="@(v => editColorKey = v)"
+                                           AllowCustom="true"
+                                           Disabled="@isSaving" />
+                    </div>
+
+                    <div class="calendar-source-field">
+                        <label class="form-label-custom" for="@($"source-visibility-{source.Id}")">Standardsynlighet</label>
+                        <select id="@($"source-visibility-{source.Id}")"
+                                class="form-input-custom"
+                                @bind="editDefaultVisibility"
+                                disabled="@isSaving">
+                            <option value="@CalendarVisibility.Family">Familjen (visa detaljer)</option>
+                            <option value="@CalendarVisibility.BusyOnly">Endast upptagen för andra</option>
+                            <option value="@CalendarVisibility.OwnerOnly">Endast ägaren</option>
+                        </select>
+                    </div>
+
+                    <div class="calendar-source-checkbox-group">
+                        <label class="calendar-filter-shared-label">
+                            <input type="checkbox"
+                                   class="calendar-filter-shared-checkbox"
+                                   @bind="editRemindersEnabled"
+                                   disabled="@isSaving" />
+                            <span>Påminnelser aktiverade för denna kalender</span>
+                        </label>
+                        <label class="calendar-filter-shared-label">
+                            <input type="checkbox"
+                                   class="calendar-filter-shared-checkbox"
+                                   @bind="editAllowDuplicateReminders"
+                                   disabled="@isSaving" />
+                            <span>Tillåt påminnelser även vid dubbletter mellan kalendrar</span>
+                        </label>
+                    </div>
+
+                    <div class="calendar-source-editor-actions">
+                        <button type="button"
+                                class="btn-primary-custom btn-md"
+                                disabled="@(isSaving || string.IsNullOrWhiteSpace(editDisplayName))"
+                                @onclick="@(() => SaveEditAsync(source))">
+                            Spara ändringar
+                        </button>
+                        <button type="button"
+                                class="btn-secondary-custom btn-md"
+                                disabled="@isSaving"
+                                @onclick="CancelEdit">
+                            Avbryt
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    };
+
+    private void BeginEdit(CalendarSourceDto source)
+    {
+        if (editingSourceId == source.Id)
+        {
+            CancelEdit();
+            return;
+        }
+
+        editingSourceId = source.Id;
+        editDisplayName = source.DisplayName;
+        editColorKey = source.EffectiveColorKey;
+        editIsEnabled = source.IsEnabled;
+        editDefaultVisibility = source.DefaultVisibility;
+        editRemindersEnabled = source.RemindersEnabled;
+        editAllowDuplicateReminders = source.AllowDuplicateReminders;
+    }
+
+    private void CancelEdit() => editingSourceId = null;
+
+    private async Task SaveEditAsync(CalendarSourceDto source)
+    {
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var updated = await ApiClient.UpdateCalendarSourceAsync(source.Id, new UpdateCalendarSourceRequest
+            {
+                DisplayName = editDisplayName.Trim(),
+                ColorKey = editColorKey,
+                IsEnabled = editIsEnabled,
+                DefaultVisibility = editDefaultVisibility,
+                RemindersEnabled = editRemindersEnabled,
+                AllowDuplicateReminders = editAllowDuplicateReminders
+            });
+
+            ReplaceSourceInList(updated);
+            editingSourceId = null;
+            feedback.ShowSuccess("Kalenderinställningar sparades.");
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte spara kalenderinställningar. Försök igen.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task ToggleEnabledAsync(CalendarSourceDto source)
+    {
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var updated = await ApiClient.SetCalendarSourceEnabledAsync(source.Id, !source.IsEnabled);
+            ReplaceSourceInList(updated);
+            if (editingSourceId == source.Id)
+            {
+                editIsEnabled = updated.IsEnabled;
+            }
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte uppdatera kalenderkällan.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task CreatePersonalSourceAsync(int memberId)
+    {
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var created = await ApiClient.EnsurePersonalNativeSourceAsync(memberId);
+            ReplaceSourceInList(created);
+            feedback.ShowSuccess($"Personlig kalender \"{created.DisplayName}\" skapades.");
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte skapa personlig kalender.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void ReplaceSourceInList(CalendarSourceDto updated)
+    {
+        var idx = allSources.FindIndex(s => s.Id == updated.Id);
+        if (idx >= 0)
+        {
+            allSources[idx] = updated;
+        }
+        else
+        {
+            allSources.Add(updated);
+        }
+    }
+
+    private void HandleRealtimeModuleChanged(string module, long version)
+    {
+        if (_isDisposed) return;
+        if (module is "calendar" or "family-members")
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_isDisposed || isSaving) return;
+                await LoadSourcesAsync();
+                if (!_isDisposed) StateHasChanged();
+            });
+        }
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (_isDisposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            if (_isDisposed) return;
+            if (Connectivity.IsEffectivelyOnline && allSources.Count == 0)
+            {
+                await LoadSourcesAsync();
+            }
+            if (!_isDisposed) StateHasChanged();
+        });
+    }
+
+    private static string FormatProviderLabel(CalendarSourceProvider provider) => provider switch
+    {
+        CalendarSourceProvider.SharedFamily => "Gemensam familjekalender",
+        CalendarSourceProvider.NativePhew => "PHEW! Kalender",
+        CalendarSourceProvider.GoogleCalendar => "Google Kalender",
+        CalendarSourceProvider.MicrosoftOutlook => "Microsoft Outlook",
+        CalendarSourceProvider.AppleICloud => "Apple Kalender (iCloud)",
+        _ => provider.ToString()
+    };
+
+    private static string FormatOwnerLabel(CalendarSourceDto source) =>
+        source.OwnershipScope == CalendarOwnershipScope.Household
+            ? "Hushållet"
+            : (string.IsNullOrWhiteSpace(source.OwnerName) ? "Personlig" : source.OwnerName);
+
+    private static string FormatVisibilityLabel(CalendarVisibility visibility) => visibility switch
+    {
+        CalendarVisibility.Family => "Synlig för familjen",
+        CalendarVisibility.BusyOnly => "Endast upptagen",
+        CalendarVisibility.OwnerOnly => "Endast ägaren",
+        _ => "Synlig för familjen"
+    };
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        RealtimeEvents.OnModuleChanged -= HandleRealtimeModuleChanged;
+        Connectivity.OnChanged -= HandleConnectivityChanged;
+    }
+}

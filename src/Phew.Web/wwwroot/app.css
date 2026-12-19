@@ -15063,3 +15063,299 @@ body:has(.finance-modal-backdrop) {
   border-color: var(--rb-accent);
   color: var(--rb-accent);
 }
+
+/* ===== CAL-2.2: Active Family Member Context, Combined Filters & Calendar Sources ===== */
+
+.calendar-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.calendar-active-member-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--rb-radius-pill, 999px);
+  border: 1px solid var(--rb-border);
+  background: var(--rb-bg-surface);
+  color: var(--rb-text-primary);
+  flex: 1 1 auto;
+  max-width: 100%;
+}
+
+.calendar-active-member-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--member-color, var(--rb-accent));
+  flex-shrink: 0;
+}
+
+.calendar-active-member-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--rb-text-secondary);
+  white-space: nowrap;
+}
+
+.calendar-active-member-select {
+  border: none;
+  background: transparent;
+  color: var(--rb-text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 42px;
+  padding: 4px 4px 4px 0;
+  cursor: pointer;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.calendar-active-member-select:focus-visible {
+  outline: 2px solid var(--rb-accent);
+  outline-offset: 2px;
+  border-radius: var(--rb-radius-sm);
+}
+
+.calendar-sources-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--rb-radius-pill, 999px);
+  border: 1px solid var(--rb-border);
+  background: var(--rb-bg-surface);
+  color: var(--rb-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.calendar-sources-link-btn:hover {
+  border-color: var(--rb-accent);
+  background: var(--rb-accent-subtle);
+}
+
+.calendar-filter-advanced-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rb-border-subtle, var(--rb-border));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calendar-filter-subheading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rb-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.calendar-sources-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calendar-sources-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  width: fit-content;
+  color: var(--rb-accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.calendar-sources-list,
+.calendar-external-providers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.calendar-source-card {
+  border: 1px solid var(--rb-border);
+  border-radius: var(--rb-radius-md);
+  background: var(--rb-bg-surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.calendar-source-card.is-disabled {
+  opacity: 0.72;
+}
+
+.calendar-source-card-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.calendar-source-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.calendar-source-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-source-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--rb-text-primary);
+}
+
+.calendar-source-meta {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+}
+
+.calendar-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.calendar-source-toggle-btn,
+.calendar-source-edit-btn,
+.calendar-sources-create-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--rb-radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.calendar-source-toggle-btn {
+  border: 1px solid var(--rb-border);
+  background: var(--rb-bg-elevated, var(--rb-bg-surface));
+  color: var(--rb-text-secondary);
+}
+
+.calendar-source-toggle-btn.is-enabled {
+  border-color: var(--rb-accent);
+  background: var(--rb-accent-subtle);
+  color: var(--rb-accent);
+}
+
+.calendar-source-editor {
+  padding-top: 12px;
+  border-top: 1px solid var(--rb-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.calendar-source-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calendar-source-checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calendar-source-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calendar-sources-create-personal {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rb-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.calendar-sources-subheading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rb-text-primary);
+}
+
+.calendar-sources-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.calendar-sources-create-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.calendar-external-provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--rb-border);
+  border-radius: var(--rb-radius-md);
+  background: var(--rb-bg-surface);
+  flex-wrap: wrap;
+}
+
+.calendar-external-provider-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.calendar-external-provider-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rb-text-primary);
+}
+
+.calendar-external-provider-meta {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+}
+
+.calendar-source-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--rb-radius-pill, 999px);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--rb-accent-subtle);
+  color: var(--rb-accent);
+  border: 1px solid var(--rb-accent-border);
+}

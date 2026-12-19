@@ -317,6 +317,11 @@ namespace Phew.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AllowDuplicateReminders")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("ColorKey")
                         .HasMaxLength(32)
                         .HasColumnType("TEXT");
@@ -362,6 +367,11 @@ namespace Phew.Infrastructure.Migrations
                     b.Property<string>("ProviderAccountHint")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("RemindersEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
 
                     b.Property<string>("SyncMetadataJson")
                         .HasMaxLength(4000)

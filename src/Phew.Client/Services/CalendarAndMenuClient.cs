@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using Microsoft.JSInterop;
 using Phew.Core.Models;
+using Phew.Core.Services;
 
 namespace Phew.Client.Services;
 
@@ -622,6 +623,109 @@ public sealed class CalendarAndMenuClient
         {
             return new();
         }
+    }
+
+    /// <summary>
+    /// Online-only unified timeline query backed by GET /api/v1/calendar/timeline.
+    /// Returns null gracefully when offline or unavailable so the existing weekly offline flow remains intact.
+    /// </summary>
+    public async Task<CalendarTimelineResponseDto?> GetCalendarTimelineAsync(
+        DateOnly rangeStart,
+        DateOnly rangeEnd,
+        CalendarFilterCriteria? criteria = null,
+        CancellationToken ct = default)
+    {
+        var c = criteria ?? CalendarFilterCriteria.All();
+        var query = new List<string>
+        {
+            $"startDate={rangeStart:yyyy-MM-dd}",
+            $"endDate={rangeEnd:yyyy-MM-dd}"
+        };
+
+        if (c.ActiveFamilyMemberId.HasValue)
+            query.Add($"activeFamilyMemberId={c.ActiveFamilyMemberId.Value}");
+        if (!c.IncludeMyEvents)
+            query.Add("includeMyEvents=false");
+        if (!c.IncludeOtherMembersEvents)
+            query.Add("includeOtherMembersEvents=false");
+        if (!c.IncludeSharedFamilyEvents)
+            query.Add("includeSharedFamilyEvents=false");
+        if (!c.IncludeParticipatingEvents)
+            query.Add("includeParticipatingEvents=false");
+        if (!c.IncludeNativeEvents)
+            query.Add("includeNativeEvents=false");
+        if (!c.IncludeExternalEvents)
+            query.Add("includeExternalEvents=false");
+        if (c.IncludeDisabledSources)
+            query.Add("includeDisabledSources=true");
+        if (c.IncludedCalendarSourceIds is { Count: > 0 })
+            query.Add($"includedSourceIds={string.Join(",", c.IncludedCalendarSourceIds.OrderBy(id => id))}");
+        if (c.ExcludedCalendarSourceIds is { Count: > 0 })
+            query.Add($"excludedSourceIds={string.Join(",", c.ExcludedCalendarSourceIds.OrderBy(id => id))}");
+        if (c.IncludedFamilyMemberIds is { Count: > 0 })
+            query.Add($"includedMemberIds={string.Join(",", c.IncludedFamilyMemberIds.OrderBy(id => id))}");
+
+        try
+        {
+            using var resp = await _http.GetAsync($"/api/v1/calendar/timeline?{string.Join("&", query)}", ct);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            return await resp.Content.ReadFromJsonAsync<CalendarTimelineResponseDto>(ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<CalendarSourcesResponseDto?> GetCalendarSourcesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var resp = await _http.GetAsync("/api/v1/calendar/sources", ct);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            return await resp.Content.ReadFromJsonAsync<CalendarSourcesResponseDto>(ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<CalendarSourceDto> EnsurePersonalNativeSourceAsync(int familyMemberId, CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsync($"/api/v1/calendar/sources/personal/{familyMemberId}", null, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadFromJsonAsync<CalendarSourceDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
+    }
+
+    public async Task<CalendarSourceDto> UpdateCalendarSourceAsync(
+        int sourceId,
+        UpdateCalendarSourceRequest request,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync($"/api/v1/calendar/sources/{sourceId}", request, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadFromJsonAsync<CalendarSourceDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
+    }
+
+    public async Task<CalendarSourceDto> SetCalendarSourceEnabledAsync(
+        int sourceId,
+        bool isEnabled,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync(
+            $"/api/v1/calendar/sources/{sourceId}/enabled",
+            new SetCalendarSourceEnabledRequest { IsEnabled = isEnabled },
+            ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadFromJsonAsync<CalendarSourceDto>(ct)
+            ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
     }
 
     private Task<T?> GetCachedAsync<T>(string key) =>

@@ -36,6 +36,67 @@ public sealed class CalendarEventDetailDto
     public string? LegacyFamilyMembersCsv { get; set; }
 }
 
+public sealed class CalendarSourceDto
+{
+    public int Id { get; set; }
+    public CalendarSourceProvider Provider { get; set; }
+    public CalendarOwnershipScope OwnershipScope { get; set; }
+    public int? OwnerFamilyMemberId { get; set; }
+    public string? OwnerName { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public string? ColorKey { get; set; }
+    public string EffectiveColorKey { get; set; } = FamilyMemberColorPalette.DefaultKey;
+    public bool IsEnabled { get; set; } = true;
+    public CalendarVisibility DefaultVisibility { get; set; } = CalendarVisibility.Family;
+    public bool RemindersEnabled { get; set; } = true;
+    public bool AllowDuplicateReminders { get; set; }
+    public CalendarSyncStatus SyncStatus { get; set; } = CalendarSyncStatus.NotApplicable;
+    public DateTimeOffset? LastSyncedAtUtc { get; set; }
+    public string? ProviderAccountHint { get; set; }
+    public bool IsExternal { get; set; }
+}
+
+public sealed class CalendarProviderSummaryDto
+{
+    public CalendarSourceProvider Provider { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public bool IsExternal { get; set; }
+    public bool SupportsIncrementalSync { get; set; }
+    public bool RequiresServerSideCredentials { get; set; }
+}
+
+public sealed class CalendarSourcesResponseDto
+{
+    public List<CalendarSourceDto> Sources { get; set; } = new();
+    public List<FamilyMemberSummaryDto> FamilyMembers { get; set; } = new();
+    public List<CalendarProviderSummaryDto> ExternalProviders { get; set; } = new();
+}
+
+public sealed class UpdateCalendarSourceRequest
+{
+    public string DisplayName { get; set; } = string.Empty;
+    public string? ColorKey { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public CalendarVisibility DefaultVisibility { get; set; } = CalendarVisibility.Family;
+    public bool RemindersEnabled { get; set; } = true;
+    public bool AllowDuplicateReminders { get; set; }
+}
+
+public sealed class SetCalendarSourceEnabledRequest
+{
+    public bool IsEnabled { get; set; }
+}
+
+public sealed class CalendarTimelineResponseDto
+{
+    public DateOnly RangeStart { get; set; }
+    public DateOnly RangeEnd { get; set; }
+    public int? ActiveFamilyMemberId { get; set; }
+    public List<CalendarTimelineItem> Items { get; set; } = new();
+    public List<CalendarSourceDto> Sources { get; set; } = new();
+    public List<FamilyMemberSummaryDto> FamilyMembers { get; set; } = new();
+}
+
 public sealed class WeeklyMenuDayDto
 {
     public int DayIndex { get; set; }

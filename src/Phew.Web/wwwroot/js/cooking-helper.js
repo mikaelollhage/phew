@@ -2493,6 +2493,35 @@ window.phew = {
         return false;
     },
 
+    _activeCalendarMemberStorageKey: 'phew.calendar.activeFamilyMember.v1',
+
+    getActiveCalendarMember: function () {
+        try {
+            if (window.localStorage) {
+                return window.localStorage.getItem(this._activeCalendarMemberStorageKey);
+            }
+        } catch (err) {
+            console.debug('Kunde inte läsa aktiv familjemedlem från localStorage:', err);
+        }
+        return null;
+    },
+
+    setActiveCalendarMember: function (serializedState) {
+        try {
+            if (window.localStorage) {
+                if (serializedState === null || serializedState === undefined) {
+                    window.localStorage.removeItem(this._activeCalendarMemberStorageKey);
+                } else {
+                    window.localStorage.setItem(this._activeCalendarMemberStorageKey, String(serializedState));
+                }
+                return true;
+            }
+        } catch (err) {
+            console.debug('Kunde inte spara aktiv familjemedlem i localStorage:', err);
+        }
+        return false;
+    },
+
     _contextualMenuObserver: null,
     _contextualMenuRepositionHandler: null,
 

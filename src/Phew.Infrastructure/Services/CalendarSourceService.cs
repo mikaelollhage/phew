@@ -12,6 +12,8 @@ namespace Phew.Infrastructure.Services;
 /// </summary>
 public class CalendarSourceService
 {
+    public const string DefaultSharedCalendarName = "Familjekalender";
+
     private readonly IDbContextFactory<AppDbContext> _dbFactory;
     private readonly CalendarNotifier _notifier;
     private readonly ILogger<CalendarSourceService> _logger;
@@ -137,6 +139,7 @@ public class CalendarSourceService
         var initialSyncStatus = !isExternal
             ? CalendarSyncStatus.NotApplicable
             : (normalized.IsEnabled ? CalendarSyncStatus.Pending : CalendarSyncStatus.Disabled);
+        var remindersEnabled = normalized.RemindersEnabled ?? !isExternal;
 
         var entity = new CalendarSource
         {
@@ -148,6 +151,8 @@ public class CalendarSourceService
             ColorKey = normalized.ColorKey,
             IsEnabled = normalized.IsEnabled,
             DefaultVisibility = normalized.DefaultVisibility,
+            RemindersEnabled = remindersEnabled,
+            AllowDuplicateReminders = normalized.AllowDuplicateReminders,
             SyncStatus = initialSyncStatus,
             SyncMetadataJson = normalized.SyncMetadataJson,
             ProviderAccountHint = normalized.ProviderAccountHint,
@@ -208,6 +213,11 @@ public class CalendarSourceService
         entity.ColorKey = normalized.ColorKey;
         entity.IsEnabled = normalized.IsEnabled;
         entity.DefaultVisibility = normalized.DefaultVisibility;
+        if (normalized.RemindersEnabled.HasValue)
+        {
+            entity.RemindersEnabled = normalized.RemindersEnabled.Value;
+        }
+        entity.AllowDuplicateReminders = normalized.AllowDuplicateReminders;
         entity.SyncMetadataJson = normalized.SyncMetadataJson;
         entity.ProviderAccountHint = normalized.ProviderAccountHint;
 
@@ -311,6 +321,141 @@ public class CalendarSourceService
         return true;
     }
 
+    /// <summary>
+    /// Ensures the household has a single shared native PHEW! calendar source and safely associates
+    /// existing unowned native events (<c>CalendarSourceId == null &amp;&amp; OwnerFamilyMemberId == null</c>)
+    /// with it without modifying historical ownership or participant data.
+    /// Safe and idempotent across repeated application startups.
+    /// </summary>
+    public static async Task<CalendarSource> EnsureSharedHouseholdSourceAsync(
+        AppDbContext db,
+        ILogger? logger = null,
+        TimeProvider? timeProvider = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        var existing = await db.CalendarSources
+            .Where(s => s.Provider == CalendarSourceProvider.SharedFamily &&
+                        s.OwnershipScope == CalendarOwnershipScope.Household &&
+                        s.OwnerFamilyMemberId == null)
+            .OrderBy(s => s.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var createdNew = false;
+        if (existing == null)
+        {
+            var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+            existing = new CalendarSource
+            {
+                Provider = CalendarSourceProvider.SharedFamily,
+                OwnershipScope = CalendarOwnershipScope.Household,
+                OwnerFamilyMemberId = null,
+                DisplayName = DefaultSharedCalendarName,
+                ColorKey = FamilyMemberColorPalette.DefaultKey,
+                IsEnabled = true,
+                DefaultVisibility = CalendarVisibility.Family,
+                RemindersEnabled = true,
+                AllowDuplicateReminders = false,
+                SyncStatus = CalendarSyncStatus.NotApplicable,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+
+            db.CalendarSources.Add(existing);
+            await db.SaveChangesAsync(cancellationToken);
+            createdNew = true;
+            logger?.LogInformation("Initierade gemensam familjekalenderkälla {SourceId} ('{DisplayName}').", existing.Id, existing.DisplayName);
+        }
+
+        // Safely associate existing unowned native events that have no CalendarSourceId yet.
+        // Historical ownership (OwnerFamilyMemberId) and participants are never modified.
+        var linkedCount = await db.CalendarEvents
+            .Where(e => e.CalendarSourceId == null && e.OwnerFamilyMemberId == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(e => e.CalendarSourceId, existing.Id),
+                cancellationToken);
+
+        if (createdNew || linkedCount > 0)
+        {
+            logger?.LogInformation("Kopplade {Count} befintliga kalenderhändelser till gemensam familjekalender {SourceId}.", linkedCount, existing.Id);
+        }
+
+        return existing;
+    }
+
+    public async Task<CalendarSource> EnsureSharedHouseholdSourceAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        return await EnsureSharedHouseholdSourceAsync(db, _logger, _timeProvider, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lazily ensures a personal native PHEW! calendar source exists for <paramref name="ownerFamilyMemberId"/>.
+    /// Does not create duplicates if one already exists.
+    /// </summary>
+    public async Task<CalendarSource> EnsurePersonalNativeSourceAsync(
+        int ownerFamilyMemberId,
+        CancellationToken cancellationToken = default)
+    {
+        if (ownerFamilyMemberId <= 0)
+            throw new ArgumentException("Ogiltigt familjemedlems-ID.", nameof(ownerFamilyMemberId));
+
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+
+        var member = await db.FamilyMembers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.Id == ownerFamilyMemberId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Familjemedlem med ID {ownerFamilyMemberId} hittades inte.");
+
+        var existing = await db.CalendarSources
+            .Include(s => s.OwnerFamilyMember)
+            .Where(s => s.Provider == CalendarSourceProvider.NativePhew &&
+                        s.OwnershipScope == CalendarOwnershipScope.Personal &&
+                        s.OwnerFamilyMemberId == ownerFamilyMemberId)
+            .OrderBy(s => s.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (existing != null)
+            return existing;
+
+        var now = _timeProvider.GetUtcNow();
+        var displayName = member.Name.EndsWith("s", StringComparison.OrdinalIgnoreCase)
+            ? $"{member.Name} kalender"
+            : $"{member.Name}s kalender";
+        if (displayName.Length > CalendarSource.MaxDisplayNameLength)
+        {
+            displayName = displayName[..CalendarSource.MaxDisplayNameLength];
+        }
+
+        var created = new CalendarSource
+        {
+            Provider = CalendarSourceProvider.NativePhew,
+            OwnershipScope = CalendarOwnershipScope.Personal,
+            OwnerFamilyMemberId = member.Id,
+            DisplayName = displayName,
+            ColorKey = null, // Inherits FamilyMember.ColorKey unless customized
+            IsEnabled = true,
+            DefaultVisibility = member.DefaultCalendarVisibility,
+            RemindersEnabled = true,
+            AllowDuplicateReminders = false,
+            SyncStatus = CalendarSyncStatus.NotApplicable,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        db.CalendarSources.Add(created);
+        await db.SaveChangesAsync(cancellationToken);
+        created.OwnerFamilyMember = member;
+
+        _notifier.NotifyChanged();
+        _logger.LogInformation(
+            "Skapade personlig PHEW!-kalenderkälla {SourceId} för familjemedlem {MemberId} ('{MemberName}').",
+            created.Id, member.Id, member.Name);
+
+        return created;
+    }
+
     private static NormalizedSourceInput ValidateAndNormalizeInput(CalendarSourceInput input)
     {
         if (!Enum.IsDefined(input.Provider))
@@ -363,6 +508,8 @@ public class CalendarSourceService
             normalizedColorKey,
             input.IsEnabled,
             input.DefaultVisibility,
+            input.RemindersEnabled,
+            input.AllowDuplicateReminders,
             syncMetadata,
             accountHint);
     }
@@ -388,6 +535,8 @@ public class CalendarSourceService
         string? ColorKey,
         bool IsEnabled,
         CalendarVisibility DefaultVisibility,
+        bool? RemindersEnabled,
+        bool AllowDuplicateReminders,
         string? SyncMetadataJson,
         string? ProviderAccountHint);
 }

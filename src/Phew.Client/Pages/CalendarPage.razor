@@ -6,6 +6,7 @@
 @inject LocalDateSyncService LocalDateSyncService
 @inject RealtimeEventService RealtimeEvents
 @inject IJSRuntime JSRuntime
+@inject IServiceProvider ServiceProvider
 
 <PageTitle>Kalender — Vecka @currentWeek.IsoWeek — PHEW!</PageTitle>
 
@@ -100,11 +101,20 @@
     }
     else
     {
+        <ActiveFamilyMemberSelector Members="availableFamilyMemberDtos"
+                                    ActiveFamilyMemberId="@activeMemberContext.ActiveFamilyMemberId"
+                                    Disabled="@isLoading"
+                                    OnActiveMemberChanged="HandleActiveMemberChangedAsync" />
+
         <CalendarMemberFilterBar Members="availableFamilyMemberDtos"
                                  State="filterState"
                                  FilteredCount="filteredOccurrencesCount"
                                  TotalCount="allWeekOccurrences.Count"
                                  @bind-IsExpanded="isFilterExpanded"
+                                 ActiveFamilyMemberId="@activeMemberContext.ActiveFamilyMemberId"
+                                 TimelineCriteria="timelineCriteria"
+                                 CalendarSources="calendarSources"
+                                 OnTimelineCriteriaChanged="HandleTimelineCriteriaChangedAsync"
                                  OnSelectAll="HandleSelectAllAsync"
                                  OnReset="HandleResetFilterAsync"
                                  OnToggleMember="HandleToggleMemberAsync"
@@ -180,7 +190,11 @@
     private Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> occurrencesByDate = new();
     private int filteredOccurrencesCount;
     private CalendarMemberFilterState filterState = new();
+    private CalendarFilterCriteria timelineCriteria = CalendarFilterCriteria.All();
+    private ActiveFamilyMemberContext activeMemberContext = new();
+    private List<CalendarSourceDto> calendarSources = [];
     private bool isFilterExpanded;
+    private bool _hasLoadedStoredActiveMember;
     private List<FamilyMemberSummaryDto> availableFamilyMemberDtos = [];
     private List<FamilyMember> availableFamilyMembers = [];
     private List<CalendarAndMenuClient.RejectedOfflineCalendarEvent> rejectedOfflineEvents = [];
@@ -209,6 +223,9 @@
 
     protected override async Task OnInitializedAsync()
     {
+        activeMemberContext = ServiceProvider.GetService<ActiveFamilyMemberContext>() ?? new ActiveFamilyMemberContext();
+        timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+
         localToday = LocalDateSyncService.CurrentDate;
         var initialDate = ParseQueryDateOrDefault(DateQuery, localToday);
         currentWeek = CalendarWeek.FromDate(initialDate);
@@ -271,6 +288,34 @@
                 _hasLoadedStoredFilter = true;
             }
 
+            if (!_hasLoadedStoredActiveMember)
+            {
+                try
+                {
+                    var storedActiveJson = await JSRuntime.InvokeAsync<string?>("phew.getActiveCalendarMember");
+                    if (activeIds.Count > 0 || string.IsNullOrWhiteSpace(storedActiveJson))
+                    {
+                        _hasLoadedStoredActiveMember = true;
+                    }
+
+                    if (!activeMemberContext.HasActiveMember && !string.IsNullOrWhiteSpace(storedActiveJson) && activeIds.Count > 0)
+                    {
+                        var parsedActiveId = ActiveFamilyMemberContext.ParsePreference(storedActiveJson, activeIds);
+                        if (parsedActiveId.HasValue)
+                        {
+                            activeMemberContext.SetActiveMember(parsedActiveId);
+                            timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = parsedActiveId };
+                            ApplyFilter();
+                            needsStateHasChanged = true;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+                {
+                    _hasLoadedStoredActiveMember = true;
+                }
+            }
+
             if (needsStateHasChanged && !_isDisposed)
             {
                 StateHasChanged();
@@ -325,7 +370,22 @@
             expandedOccurrenceKeys.IntersectWith(validKeys);
 
             availableFamilyMembers = members;
-            filterState = CalendarMemberFilter.Reconcile(filterState, GetActiveMemberIds());
+            var activeIds = GetActiveMemberIds();
+            if (activeMemberContext.Reconcile(activeIds))
+            {
+                timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+            }
+
+            if (Connectivity.IsEffectivelyOnline)
+            {
+                var sourcesResponse = await ApiClient.GetCalendarSourcesAsync();
+                if (sourcesResponse != null)
+                {
+                    calendarSources = sourcesResponse.Sources;
+                }
+            }
+
+            filterState = CalendarMemberFilter.Reconcile(filterState, activeIds);
             ApplyFilter();
         }
         catch
@@ -379,10 +439,69 @@
 
     private void ApplyFilter()
     {
-        var filtered = CalendarMemberFilter.FilterOccurrences(
+        var activeIds = GetActiveMemberIds();
+        var memberFiltered = CalendarMemberFilter.FilterOccurrences(
             allWeekOccurrences,
             filterState,
-            GetActiveMemberIds());
+            activeIds);
+
+        var sourcesById = calendarSources.ToDictionary(s => s.Id);
+        var effectiveCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+
+        var filtered = new List<CalendarOccurrenceDto>(memberFiltered.Count);
+        foreach (var occ in memberFiltered)
+        {
+            CalendarSourceDto? source = null;
+            if (occ.CalendarSourceId.HasValue)
+            {
+                sourcesById.TryGetValue(occ.CalendarSourceId.Value, out source);
+            }
+
+            var ownerId = occ.OwnerFamilyMemberId ?? source?.OwnerFamilyMemberId;
+            var ownershipScope = ownerId.HasValue
+                ? CalendarOwnershipScope.Personal
+                : (source?.OwnershipScope ?? CalendarOwnershipScope.Household);
+
+            var effectiveVisibility = CalendarVisibilityPolicy.ResolveEffectiveVisibility(
+                eventVisibilityOverride: occ.Visibility != CalendarVisibility.Family ? occ.Visibility : null,
+                sourceDefaultVisibility: source?.DefaultVisibility,
+                ownerDefaultVisibility: null,
+                isProviderPrivate: false);
+
+            var item = new CalendarTimelineItem
+            {
+                Origin = CalendarEventOrigin.Native,
+                NativeCalendarEventId = occ.CalendarEventId,
+                CalendarSourceId = occ.CalendarSourceId,
+                SourceProvider = source?.Provider ?? CalendarSourceProvider.NativePhew,
+                IsSourceEnabled = source?.IsEnabled ?? true,
+                OwnershipScope = ownershipScope,
+                OwnerFamilyMemberId = ownerId,
+                ParticipantMemberIds = occ.ParticipantMemberIds,
+                LegacyFamilyMemberNames = occ.FamilyMembers,
+                EffectiveVisibility = effectiveVisibility,
+                Date = occ.Date,
+                IsAllDay = occ.IsAllDay,
+                StartTime = occ.StartTime,
+                EndTime = occ.EndTime,
+                Title = occ.Title,
+                Location = occ.Location,
+                Notes = occ.Notes
+            };
+
+            var evaluated = CalendarFilterEngine.EvaluateItem(item, effectiveCriteria);
+            if (evaluated == null)
+                continue;
+
+            filtered.Add(evaluated.IsDetailsRedacted
+                ? occ with
+                {
+                    Title = evaluated.Title,
+                    Location = null,
+                    Notes = null
+                }
+                : occ);
+        }
 
         filteredOccurrencesCount = filtered.Count;
         occurrencesByDate = filtered
@@ -409,8 +528,32 @@
     {
         var activeIds = GetActiveMemberIds();
         filterState = CalendarMemberFilterState.CreateDefault(activeIds);
+        timelineCriteria = CalendarFilterCriteria.All(activeMemberContext.ActiveFamilyMemberId);
         ApplyFilter();
         await PersistFilterPreferenceAsync(activeIds);
+    }
+
+    private async Task HandleActiveMemberChangedAsync(int? memberId)
+    {
+        activeMemberContext.SetActiveMember(memberId);
+        timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+        ApplyFilter();
+
+        try
+        {
+            var json = ActiveFamilyMemberContext.SerializePreference(activeMemberContext.ActiveFamilyMemberId);
+            await JSRuntime.InvokeAsync<bool>("phew.setActiveCalendarMember", json);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private Task HandleTimelineCriteriaChangedAsync(CalendarFilterCriteria updatedCriteria)
+    {
+        timelineCriteria = updatedCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+        ApplyFilter();
+        return Task.CompletedTask;
     }
 
     private async Task HandleToggleMemberAsync(int memberId)

@@ -120,6 +120,20 @@ public class CalendarSource
 
     public CalendarVisibility DefaultVisibility { get; set; } = CalendarVisibility.Family;
 
+    /// <summary>
+    /// Prepared reminder preference for CAL-2.6.
+    /// Defaults to true for native/shared PHEW! sources and false for external sources until explicitly enabled.
+    /// External reminder scheduling is not implemented in CAL-2.2; existing native reminders are preserved unchanged.
+    /// </summary>
+    public bool RemindersEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Prepared duplicate-reminder preference for CAL-2.6.
+    /// When false (default), future multi-source reminder scheduling will avoid duplicate reminders for the same activity.
+    /// When true, users intentionally opt in to reminders from this source even if duplicates may occur.
+    /// </summary>
+    public bool AllowDuplicateReminders { get; set; }
+
     public CalendarSyncStatus SyncStatus { get; set; } = CalendarSyncStatus.NotApplicable;
 
     public DateTimeOffset? LastSyncedAtUtc { get; set; }
@@ -270,6 +284,8 @@ public sealed class CalendarSourceInput
     public string? ColorKey { get; set; }
     public bool IsEnabled { get; set; } = true;
     public CalendarVisibility DefaultVisibility { get; set; } = CalendarVisibility.Family;
+    public bool? RemindersEnabled { get; set; }
+    public bool AllowDuplicateReminders { get; set; }
     public string? SyncMetadataJson { get; set; }
     public string? ProviderAccountHint { get; set; }
 }

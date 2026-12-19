@@ -160,6 +160,205 @@ public static class CalendarAndMenuApiEndpoints
             }
         }).RequireSameOrigin();
 
+        cal.MapGet("/timeline", async (
+            DateOnly? startDate,
+            DateOnly? endDate,
+            int? activeFamilyMemberId,
+            bool? includeMyEvents,
+            bool? includeOtherMembersEvents,
+            bool? includeSharedFamilyEvents,
+            bool? includeParticipatingEvents,
+            bool? includeNativeEvents,
+            bool? includeExternalEvents,
+            bool? includeDisabledSources,
+            string? includedSourceIds,
+            string? excludedSourceIds,
+            string? includedMemberIds,
+            HttpContext httpContext,
+            CalendarQueryService queryService,
+            CalendarSourceService sourceService,
+            FamilyMemberService familyService,
+            ILocalDateProvider localDateProvider,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+
+            var defaultWeek = CalendarWeek.FromDate(localDateProvider.GetLocalToday());
+            var rangeStart = startDate ?? defaultWeek.WeekStartDate;
+            var rangeEnd = endDate ?? (startDate.HasValue ? startDate.Value.AddDays(6) : defaultWeek.WeekEndDate);
+
+            if (rangeEnd < rangeStart)
+            {
+                return Results.BadRequest(new { error = "Slutdatum måste vara samma som eller senare än startdatum." });
+            }
+
+            if (rangeEnd.DayNumber - rangeStart.DayNumber > 366)
+            {
+                return Results.BadRequest(new { error = "Datumintervallet får inte överstiga 366 dagar." });
+            }
+
+            if (activeFamilyMemberId is <= 0)
+            {
+                return Results.BadRequest(new { error = "Ogiltigt familjemedlems-ID för aktiv profil." });
+            }
+
+            if (!TryParsePositiveIdSet(includedSourceIds, out var parsedIncludedSourceIds, out var sourceIncludeError))
+            {
+                return Results.BadRequest(new { error = sourceIncludeError });
+            }
+
+            if (!TryParsePositiveIdSet(excludedSourceIds, out var parsedExcludedSourceIds, out var sourceExcludeError))
+            {
+                return Results.BadRequest(new { error = sourceExcludeError });
+            }
+
+            if (!TryParsePositiveIdSet(includedMemberIds, out var parsedIncludedMemberIds, out var memberIncludeError))
+            {
+                return Results.BadRequest(new { error = memberIncludeError });
+            }
+
+            var criteria = new CalendarFilterCriteria
+            {
+                ActiveFamilyMemberId = activeFamilyMemberId,
+                IncludeMyEvents = includeMyEvents ?? true,
+                IncludeOtherMembersEvents = includeOtherMembersEvents ?? true,
+                IncludeSharedFamilyEvents = includeSharedFamilyEvents ?? true,
+                IncludeParticipatingEvents = includeParticipatingEvents ?? true,
+                IncludeNativeEvents = includeNativeEvents ?? true,
+                IncludeExternalEvents = includeExternalEvents ?? true,
+                IncludeDisabledSources = includeDisabledSources ?? false,
+                IncludedCalendarSourceIds = parsedIncludedSourceIds,
+                ExcludedCalendarSourceIds = parsedExcludedSourceIds,
+                IncludedFamilyMemberIds = parsedIncludedMemberIds,
+                ApplyVisibilityRules = true
+            };
+
+            var items = await queryService.GetTimelineItemsAsync(rangeStart, rangeEnd, criteria, ct);
+            var sources = await sourceService.GetAllAsync(includeDisabled: true, ct);
+            var members = await familyService.GetAllAsync(includeInactive: false, ct);
+
+            return Results.Ok(new CalendarTimelineResponseDto
+            {
+                RangeStart = rangeStart,
+                RangeEnd = rangeEnd,
+                ActiveFamilyMemberId = activeFamilyMemberId,
+                Items = items.ToList(),
+                Sources = sources.Select(MapCalendarSource).ToList(),
+                FamilyMembers = members.Select(MapFamilyMemberSummary).ToList()
+            });
+        });
+
+        cal.MapGet("/sources", async (
+            HttpContext httpContext,
+            CalendarSourceService sourceService,
+            FamilyMemberService familyService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var sources = await sourceService.GetAllAsync(includeDisabled: true, ct);
+            var members = await familyService.GetAllAsync(includeInactive: false, ct);
+
+            return Results.Ok(new CalendarSourcesResponseDto
+            {
+                Sources = sources.Select(MapCalendarSource).ToList(),
+                FamilyMembers = members.Select(MapFamilyMemberSummary).ToList(),
+                ExternalProviders = CalendarProviderCatalog.All
+                    .Where(p => p.IsExternal)
+                    .Select(p => new CalendarProviderSummaryDto
+                    {
+                        Provider = p.Provider,
+                        DisplayName = p.DisplayName,
+                        IsExternal = p.IsExternal,
+                        SupportsIncrementalSync = p.SupportsIncrementalSync,
+                        RequiresServerSideCredentials = p.RequiresServerSideCredentials
+                    })
+                    .ToList()
+            });
+        });
+
+        cal.MapPost("/sources/personal/{familyMemberId:int}", async (
+            int familyMemberId,
+            CalendarSourceService sourceService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var source = await sourceService.EnsurePersonalNativeSourceAsync(familyMemberId, ct);
+                return Results.Ok(MapCalendarSource(source));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        cal.MapPut("/sources/{id:int}", async (
+            int id,
+            UpdateCalendarSourceRequest request,
+            CalendarSourceService sourceService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var existing = await sourceService.GetByIdAsync(id, ct);
+                if (existing == null)
+                    return Results.NotFound(new { error = $"Kalenderkälla med ID {id} hittades inte." });
+
+                var updated = await sourceService.UpdateSourceAsync(id, new CalendarSourceInput
+                {
+                    Provider = existing.Provider,
+                    OwnershipScope = existing.OwnershipScope,
+                    OwnerFamilyMemberId = existing.OwnerFamilyMemberId,
+                    ExternalCalendarId = existing.ExternalCalendarId,
+                    DisplayName = request.DisplayName,
+                    ColorKey = request.ColorKey,
+                    IsEnabled = request.IsEnabled,
+                    DefaultVisibility = request.DefaultVisibility,
+                    RemindersEnabled = request.RemindersEnabled,
+                    AllowDuplicateReminders = request.AllowDuplicateReminders,
+                    SyncMetadataJson = existing.SyncMetadataJson,
+                    ProviderAccountHint = existing.ProviderAccountHint
+                }, ct);
+
+                var reloaded = await sourceService.GetByIdAsync(updated.Id, ct) ?? updated;
+                return Results.Ok(MapCalendarSource(reloaded));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
+        cal.MapPut("/sources/{id:int}/enabled", async (
+            int id,
+            SetCalendarSourceEnabledRequest request,
+            CalendarSourceService sourceService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await sourceService.SetEnabledAsync(id, request.IsEnabled, ct);
+                var reloaded = await sourceService.GetByIdAsync(updated.Id, ct) ?? updated;
+                return Results.Ok(MapCalendarSource(reloaded));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
+
         var menu = app.MapGroup("/api/v1/weekly-menu");
 
         menu.MapGet("/week", async (
@@ -300,5 +499,64 @@ public static class CalendarAndMenuApiEndpoints
                 };
             }).ToList()
         };
+    }
+
+    private static FamilyMemberSummaryDto MapFamilyMemberSummary(FamilyMember m) => new()
+    {
+        Id = m.Id,
+        Name = m.Name,
+        ColorKey = m.ColorKey,
+        IsActive = m.IsActive,
+        SortOrder = m.SortOrder
+    };
+
+    private static CalendarSourceDto MapCalendarSource(CalendarSource s) => new()
+    {
+        Id = s.Id,
+        Provider = s.Provider,
+        OwnershipScope = s.OwnershipScope,
+        OwnerFamilyMemberId = s.OwnerFamilyMemberId,
+        OwnerName = s.OwnerFamilyMember?.Name,
+        DisplayName = s.DisplayName,
+        ColorKey = s.ColorKey,
+        EffectiveColorKey = s.ColorKey ?? s.OwnerFamilyMember?.ColorKey ?? FamilyMemberColorPalette.DefaultKey,
+        IsEnabled = s.IsEnabled,
+        DefaultVisibility = s.DefaultVisibility,
+        RemindersEnabled = s.RemindersEnabled,
+        AllowDuplicateReminders = s.AllowDuplicateReminders,
+        SyncStatus = s.SyncStatus,
+        LastSyncedAtUtc = s.LastSyncedAtUtc,
+        ProviderAccountHint = s.ProviderAccountHint,
+        IsExternal = s.IsExternalProvider
+    };
+
+    private static bool TryParsePositiveIdSet(
+        string? rawCsv,
+        out IReadOnlySet<int>? result,
+        out string? error)
+    {
+        result = null;
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(rawCsv))
+            return true;
+
+        var set = new HashSet<int>();
+        foreach (var part in rawCsv.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!int.TryParse(part.Trim(), out var id) || id <= 0)
+            {
+                error = $"Ogiltigt ID i filterparameter: \"{part.Trim()}\".";
+                return false;
+            }
+            set.Add(id);
+        }
+
+        if (set.Count > 0)
+        {
+            result = set;
+        }
+
+        return true;
     }
 }
