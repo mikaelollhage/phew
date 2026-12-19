@@ -112,6 +112,8 @@
                                  TotalCount="allWeekOccurrences.Count"
                                  @bind-IsExpanded="isFilterExpanded"
                                  ActiveFamilyMemberId="@activeMemberContext.ActiveFamilyMemberId"
+                                 ActivePreset="activeFilterPreset"
+                                 OnPresetSelected="HandlePresetSelectedAsync"
                                  TimelineCriteria="timelineCriteria"
                                  CalendarSources="calendarSources"
                                  OnTimelineCriteriaChanged="HandleTimelineCriteriaChangedAsync"
@@ -190,6 +192,8 @@
     private Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> occurrencesByDate = new();
     private int filteredOccurrencesCount;
     private CalendarMemberFilterState filterState = new();
+    private CalendarFilterPreset activeFilterPreset = CalendarFilterPreset.All;
+    private bool hasCustomFilterOverride;
     private CalendarFilterCriteria timelineCriteria = CalendarFilterCriteria.All();
     private ActiveFamilyMemberContext activeMemberContext = new();
     private List<CalendarSourceDto> calendarSources = [];
@@ -224,7 +228,8 @@
     protected override async Task OnInitializedAsync()
     {
         activeMemberContext = ServiceProvider.GetService<ActiveFamilyMemberContext>() ?? new ActiveFamilyMemberContext();
-        timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+        activeFilterPreset = CalendarFilterPresets.GetDefaultPreset(activeMemberContext.ActiveFamilyMemberId);
+        timelineCriteria = CalendarFilterPresets.BuildCriteria(activeFilterPreset, activeMemberContext.ActiveFamilyMemberId);
 
         localToday = LocalDateSyncService.CurrentDate;
         var initialDate = ParseQueryDateOrDefault(DateQuery, localToday);
@@ -304,7 +309,13 @@
                         if (parsedActiveId.HasValue)
                         {
                             activeMemberContext.SetActiveMember(parsedActiveId);
-                            timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = parsedActiveId };
+                            var resolved = CalendarFilterPresets.ResolveOnProfileSwitch(
+                                activeFilterPreset,
+                                hasCustomFilterOverride,
+                                parsedActiveId,
+                                timelineCriteria);
+                            activeFilterPreset = resolved.Preset;
+                            timelineCriteria = resolved.Criteria;
                             ApplyFilter();
                             needsStateHasChanged = true;
                         }
@@ -373,7 +384,13 @@
             var activeIds = GetActiveMemberIds();
             if (activeMemberContext.Reconcile(activeIds))
             {
-                timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+                var resolved = CalendarFilterPresets.ResolveOnProfileSwitch(
+                    activeFilterPreset,
+                    hasCustomFilterOverride,
+                    activeMemberContext.ActiveFamilyMemberId,
+                    timelineCriteria);
+                activeFilterPreset = resolved.Preset;
+                timelineCriteria = resolved.Criteria;
             }
 
             if (Connectivity.IsEffectivelyOnline)
@@ -528,15 +545,39 @@
     {
         var activeIds = GetActiveMemberIds();
         filterState = CalendarMemberFilterState.CreateDefault(activeIds);
-        timelineCriteria = CalendarFilterCriteria.All(activeMemberContext.ActiveFamilyMemberId);
+        hasCustomFilterOverride = false;
+        activeFilterPreset = CalendarFilterPresets.GetDefaultPreset(activeMemberContext.ActiveFamilyMemberId);
+        timelineCriteria = CalendarFilterPresets.BuildCriteria(activeFilterPreset, activeMemberContext.ActiveFamilyMemberId);
         ApplyFilter();
         await PersistFilterPreferenceAsync(activeIds);
+    }
+
+    private Task HandlePresetSelectedAsync(CalendarFilterPreset preset)
+    {
+        var activeIds = GetActiveMemberIds();
+        activeFilterPreset = preset;
+        hasCustomFilterOverride = preset != CalendarFilterPresets.GetDefaultPreset(activeMemberContext.ActiveFamilyMemberId);
+
+        if (preset != CalendarFilterPreset.Custom)
+        {
+            filterState = CalendarMemberFilterState.CreateDefault(activeIds);
+        }
+
+        timelineCriteria = CalendarFilterPresets.BuildCriteria(preset, activeMemberContext.ActiveFamilyMemberId, timelineCriteria);
+        ApplyFilter();
+        return Task.CompletedTask;
     }
 
     private async Task HandleActiveMemberChangedAsync(int? memberId)
     {
         activeMemberContext.SetActiveMember(memberId);
-        timelineCriteria = timelineCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
+        var resolved = CalendarFilterPresets.ResolveOnProfileSwitch(
+            activeFilterPreset,
+            hasCustomFilterOverride,
+            activeMemberContext.ActiveFamilyMemberId,
+            timelineCriteria);
+        activeFilterPreset = resolved.Preset;
+        timelineCriteria = resolved.Criteria;
         ApplyFilter();
 
         try
@@ -551,6 +592,8 @@
 
     private Task HandleTimelineCriteriaChangedAsync(CalendarFilterCriteria updatedCriteria)
     {
+        activeFilterPreset = CalendarFilterPreset.Custom;
+        hasCustomFilterOverride = true;
         timelineCriteria = updatedCriteria with { ActiveFamilyMemberId = activeMemberContext.ActiveFamilyMemberId };
         ApplyFilter();
         return Task.CompletedTask;
@@ -560,6 +603,8 @@
     {
         var activeIds = GetActiveMemberIds();
         filterState = CalendarMemberFilter.ToggleMember(filterState, memberId, activeIds);
+        activeFilterPreset = CalendarFilterPreset.Custom;
+        hasCustomFilterOverride = true;
         ApplyFilter();
         await PersistFilterPreferenceAsync(activeIds);
     }
@@ -568,6 +613,8 @@
     {
         var activeIds = GetActiveMemberIds();
         filterState = CalendarMemberFilter.SetShowShared(filterState, showShared, activeIds);
+        activeFilterPreset = CalendarFilterPreset.Custom;
+        hasCustomFilterOverride = true;
         ApplyFilter();
         await PersistFilterPreferenceAsync(activeIds);
     }

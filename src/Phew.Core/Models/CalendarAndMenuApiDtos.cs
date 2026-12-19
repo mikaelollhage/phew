@@ -54,6 +54,34 @@ public sealed class CalendarSourceDto
     public DateTimeOffset? LastSyncedAtUtc { get; set; }
     public string? ProviderAccountHint { get; set; }
     public bool IsExternal { get; set; }
+    public int EventCount { get; set; }
+    public bool CanDelete { get; set; }
+}
+
+public sealed class CalendarSourceTargetOptionDto
+{
+    public int Id { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public CalendarOwnershipScope OwnershipScope { get; set; }
+    public string? OwnerName { get; set; }
+}
+
+public sealed class CalendarSourceDeletePreviewDto
+{
+    public int SourceId { get; set; }
+    public string DisplayName { get; set; } = string.Empty;
+    public int EventCount { get; set; }
+    public bool CanDelete { get; set; }
+    public string? BlockReason { get; set; }
+    public List<CalendarSourceTargetOptionDto> AvailableMoveTargets { get; set; } = new();
+}
+
+public sealed class CalendarSourceDeleteResultDto
+{
+    public bool Deleted { get; set; }
+    public int DeletedSourceId { get; set; }
+    public int MovedEventCount { get; set; }
+    public int? MovedToSourceId { get; set; }
 }
 
 public sealed class CalendarProviderSummaryDto

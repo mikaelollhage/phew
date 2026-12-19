@@ -728,6 +728,53 @@ public sealed class CalendarAndMenuClient
             ?? throw new InvalidOperationException("Kunde inte läsa svaret från servern.");
     }
 
+    public async Task<CalendarSourceDeletePreviewDto?> GetCalendarSourceDeletePreviewAsync(
+        int sourceId,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync($"/api/v1/calendar/sources/{sourceId}/delete-preview", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadFromJsonAsync<CalendarSourceDeletePreviewDto>(ct);
+    }
+
+    public async Task<CalendarSourceDeleteResultDto> DeletePersonalCalendarSourceAsync(
+        int sourceId,
+        int? moveEventsToSourceId = null,
+        CancellationToken ct = default)
+    {
+        var url = moveEventsToSourceId.HasValue
+            ? $"/api/v1/calendar/sources/{sourceId}?moveEventsToSourceId={moveEventsToSourceId.Value}"
+            : $"/api/v1/calendar/sources/{sourceId}";
+
+        using var resp = await _http.DeleteAsync(url, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = await ReadApiErrorAsync(resp, "Kunde inte ta bort kalendern.");
+            throw new InvalidOperationException(err);
+        }
+
+        return await resp.Content.ReadFromJsonAsync<CalendarSourceDeleteResultDto>(ct)
+            ?? new CalendarSourceDeleteResultDto { Deleted = true, DeletedSourceId = sourceId };
+    }
+
+    private static async Task<string> ReadApiErrorAsync(HttpResponseMessage resp, string fallback)
+    {
+        try
+        {
+            var body = await resp.Content.ReadFromJsonAsync<ApiErrorPayload>();
+            if (!string.IsNullOrWhiteSpace(body?.Error))
+                return body.Error;
+        }
+        catch
+        {
+        }
+
+        return fallback;
+    }
+
     private Task<T?> GetCachedAsync<T>(string key) =>
         Tier2SnapshotHelper.GetSnapshotAsync<T>(_jsRuntime, key);
 

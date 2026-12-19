@@ -243,7 +243,7 @@ public static class CalendarAndMenuApiEndpoints
                 RangeEnd = rangeEnd,
                 ActiveFamilyMemberId = activeFamilyMemberId,
                 Items = items.ToList(),
-                Sources = sources.Select(MapCalendarSource).ToList(),
+                Sources = sources.Select(s => MapCalendarSource(s)).ToList(),
                 FamilyMembers = members.Select(MapFamilyMemberSummary).ToList()
             });
         });
@@ -256,11 +256,12 @@ public static class CalendarAndMenuApiEndpoints
         {
             ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
             var sources = await sourceService.GetAllAsync(includeDisabled: true, ct);
+            var eventCounts = await sourceService.GetNativeEventCountsBySourceAsync(ct);
             var members = await familyService.GetAllAsync(includeInactive: false, ct);
 
             return Results.Ok(new CalendarSourcesResponseDto
             {
-                Sources = sources.Select(MapCalendarSource).ToList(),
+                Sources = sources.Select(s => MapCalendarSource(s, eventCounts.GetValueOrDefault(s.Id))).ToList(),
                 FamilyMembers = members.Select(MapFamilyMemberSummary).ToList(),
                 ExternalProviders = CalendarProviderCatalog.All
                     .Where(p => p.IsExternal)
@@ -275,6 +276,44 @@ public static class CalendarAndMenuApiEndpoints
                     .ToList()
             });
         });
+
+        cal.MapGet("/sources/{id:int}/delete-preview", async (
+            int id,
+            HttpContext httpContext,
+            CalendarSourceService sourceService,
+            CancellationToken ct) =>
+        {
+            ApiSecurityHelpers.SetNoStoreHeaders(httpContext.Response);
+            var preview = await sourceService.GetDeletePreviewAsync(id, ct);
+            return preview == null
+                ? Results.NotFound(new { error = $"Kalenderkälla med ID {id} hittades inte." })
+                : Results.Ok(preview);
+        });
+
+        cal.MapDelete("/sources/{id:int}", async (
+            int id,
+            int? moveEventsToSourceId,
+            CalendarSourceService sourceService,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var result = await sourceService.DeletePersonalNativeSourceSafelyAsync(id, moveEventsToSourceId, ct);
+                return Results.Ok(result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireSameOrigin();
 
         cal.MapPost("/sources/personal/{familyMemberId:int}", async (
             int familyMemberId,
@@ -510,7 +549,10 @@ public static class CalendarAndMenuApiEndpoints
         SortOrder = m.SortOrder
     };
 
-    private static CalendarSourceDto MapCalendarSource(CalendarSource s) => new()
+    private static CalendarSourceDto MapCalendarSource(CalendarSource s) =>
+        MapCalendarSource(s, eventCount: 0);
+
+    private static CalendarSourceDto MapCalendarSource(CalendarSource s, int eventCount) => new()
     {
         Id = s.Id,
         Provider = s.Provider,
@@ -527,7 +569,9 @@ public static class CalendarAndMenuApiEndpoints
         SyncStatus = s.SyncStatus,
         LastSyncedAtUtc = s.LastSyncedAtUtc,
         ProviderAccountHint = s.ProviderAccountHint,
-        IsExternal = s.IsExternalProvider
+        IsExternal = s.IsExternalProvider,
+        EventCount = eventCount,
+        CanDelete = CalendarSourceService.CanDeletePersonalSource(s)
     };
 
     private static bool TryParsePositiveIdSet(

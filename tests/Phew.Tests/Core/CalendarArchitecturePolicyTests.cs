@@ -266,4 +266,44 @@ public class CalendarArchitecturePolicyTests
         ActiveFamilyMemberContext.ParsePreference(json, [1]).Should().BeNull();
         ActiveFamilyMemberContext.ParsePreference("not-valid-json", [1, 2]).Should().BeNull();
     }
+
+    [Fact]
+    public void FilterPresets_ShouldApplyProfileDefaultsAndPreserveExplicitUserOverridesOnSwitch()
+    {
+        CalendarFilterPresets.GetDefaultPreset(null).Should().Be(CalendarFilterPreset.All);
+        CalendarFilterPresets.GetDefaultPreset(1).Should().Be(CalendarFilterPreset.MineAndShared);
+
+        // Switching from household -> Pappa (1) without manual override switches to MineAndShared
+        var toPappa = CalendarFilterPresets.ResolveOnProfileSwitch(
+            CalendarFilterPreset.All,
+            hasUserOverride: false,
+            nextActiveFamilyMemberId: 1,
+            CalendarFilterCriteria.All(null));
+        toPappa.Preset.Should().Be(CalendarFilterPreset.MineAndShared);
+        toPappa.Criteria.ActiveFamilyMemberId.Should().Be(1);
+        toPappa.Criteria.IncludeMyEvents.Should().BeTrue();
+        toPappa.Criteria.IncludeParticipatingEvents.Should().BeTrue();
+        toPappa.Criteria.IncludeSharedFamilyEvents.Should().BeTrue();
+        toPappa.Criteria.IncludeOtherMembersEvents.Should().BeFalse();
+
+        // Switching Pappa (1) -> Mamma (2) when user manually picked "Mine" preserves "Mine" for Mamma
+        var userMineCriteria = CalendarFilterPresets.BuildCriteria(CalendarFilterPreset.Mine, 1);
+        var toMamma = CalendarFilterPresets.ResolveOnProfileSwitch(
+            CalendarFilterPreset.Mine,
+            hasUserOverride: true,
+            nextActiveFamilyMemberId: 2,
+            userMineCriteria);
+        toMamma.Preset.Should().Be(CalendarFilterPreset.Mine);
+        toMamma.Criteria.ActiveFamilyMemberId.Should().Be(2);
+        toMamma.Criteria.IncludeSharedFamilyEvents.Should().BeFalse();
+
+        // Switching from personal-only "Mine" back to household (null) falls back safely to All
+        var toHousehold = CalendarFilterPresets.ResolveOnProfileSwitch(
+            CalendarFilterPreset.Mine,
+            hasUserOverride: true,
+            nextActiveFamilyMemberId: null,
+            toMamma.Criteria);
+        toHousehold.Preset.Should().Be(CalendarFilterPreset.All);
+        toHousehold.Criteria.ActiveFamilyMemberId.Should().BeNull();
+    }
 }

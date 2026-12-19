@@ -7,7 +7,7 @@
 
 <PageTitle>Kalendrar &amp; källor — PHEW!</PageTitle>
 
-<div class="settings-page-container calendar-sources-page">
+<div class="settings-page-container calendar-sources-page" @onclick="CloseOverflowMenu">
     <div class="page-header calendar-sources-header">
         <a href="/calendar" class="calendar-sources-back-link" aria-label="Tillbaka till kalendern">
             <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
@@ -15,7 +15,7 @@
         </a>
         <h1 class="page-title">Kalendrar &amp; källor</h1>
         <p class="settings-section-desc">
-            Hantera hushållets gemensamma kalender, personliga PHEW!-kalendrar och förberedda externa integrationer.
+            Välj vilka kalendrar som visas och hantera familjens kalendrar.
         </p>
     </div>
 
@@ -35,18 +35,12 @@
     }
     else
     {
-        <div class="settings-sections-grid">
-            <section class="detail-card settings-card" aria-label="Gemensam familjekalender">
-                <div class="settings-card-header">
-                    <h2 class="detail-card-title">Gemensam familjekalender</h2>
-                    <p class="settings-section-desc">
-                        Hushållets delade kalender i PHEW!. Befintliga gemensamma händelser visas här.
-                    </p>
-                </div>
-
+        <div class="calendar-sources-sections">
+            <section class="calendar-sources-group" aria-label="Gemensam kalender">
+                <h2 class="calendar-sources-group-title">Gemensam kalender</h2>
                 @if (sharedSources.Count == 0)
                 {
-                    <p class="settings-empty-state">Ingen gemensam familjekalender hittades ännu.</p>
+                    <p class="settings-empty-state">Ingen gemensam familjekalender hittades.</p>
                 }
                 else
                 {
@@ -59,14 +53,8 @@
                 }
             </section>
 
-            <section class="detail-card settings-card" aria-label="Personliga kalendrar i PHEW!">
-                <div class="settings-card-header">
-                    <h2 class="detail-card-title">Personliga kalendrar</h2>
-                    <p class="settings-section-desc">
-                        Skapa personliga PHEW!-kalendrar vid behov för familjemedlemmar utan att ansluta ett externt konto.
-                        Synlighetsinställningar styr hur kalendervyer filtreras och presenteras — de utgör inte en inloggningsbaserad säkerhetsgräns.
-                    </p>
-                </div>
+            <section class="calendar-sources-group" aria-label="Personliga kalendrar">
+                <h2 class="calendar-sources-group-title">Personliga kalendrar</h2>
 
                 @if (personalSources.Count > 0)
                 {
@@ -79,13 +67,13 @@
                 }
                 else
                 {
-                    <p class="settings-empty-state">Inga personliga PHEW!-kalendrar har skapats ännu.</p>
+                    <p class="settings-empty-state">Inga personliga kalendrar har skapats ännu.</p>
                 }
 
                 @if (membersWithoutPersonalNativeSource.Count > 0)
                 {
                     <div class="calendar-sources-create-personal">
-                        <h3 class="calendar-sources-subheading">Skapa personlig PHEW!-kalender</h3>
+                        <span class="calendar-filter-subheading">Skapa personlig kalender</span>
                         <div class="calendar-sources-member-actions">
                             @foreach (var member in membersWithoutPersonalNativeSource)
                             {
@@ -97,31 +85,27 @@
                                     <span class="calendar-active-member-dot"
                                           style="@($"--member-color: {color.Hex};")"
                                           aria-hidden="true"></span>
-                                    <span>+ Skapa för @member.Name</span>
+                                    <span>+ @member.Name</span>
                                 </button>
                             }
                         </div>
                     </div>
                 }
+
+                <p class="calendar-sources-privacy-note">
+                    Synlighetsval styr vad som visas i kalendern och utgör inte en inloggningsbaserad säkerhetsgräns.
+                </p>
             </section>
 
-            <section class="detail-card settings-card" aria-label="Externa kalenderintegrationer">
-                <div class="settings-card-header">
-                    <h2 class="detail-card-title">Externa kalendrar</h2>
-                    <p class="settings-section-desc">
-                        Anslutning och synkronisering med externa kalenderleverantörer kommer i kommande versioner av PHEW!.
-                    </p>
-                </div>
-
+            <section class="calendar-sources-group" aria-label="Externa kalendrar">
+                <h2 class="calendar-sources-group-title">Externa kalendrar</h2>
                 <div class="calendar-external-providers-list">
                     @foreach (var provider in externalProviders)
                     {
                         <div class="calendar-external-provider-row" data-provider="@provider.Provider">
                             <div class="calendar-external-provider-info">
                                 <span class="calendar-external-provider-name">@provider.DisplayName</span>
-                                <span class="calendar-external-provider-meta">
-                                    Ej ansluten — synkronisering blir tillgänglig i en kommande fas.
-                                </span>
+                                <span class="calendar-external-provider-meta">Ej ansluten — kommer i en kommande version</span>
                             </div>
                             <span class="calendar-source-status-badge is-upcoming">Kommer snart</span>
                         </div>
@@ -131,6 +115,75 @@
         </div>
     }
 </div>
+
+@if (deleteDialogPreview != null)
+{
+    <div class="modal-backdrop-custom" @onclick="CloseDeleteDialog">
+        <div class="modal-dialog-custom calendar-delete-dialog"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleDeleteDialogKeyDown"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="calendar-delete-dialog-title">
+            <h3 id="calendar-delete-dialog-title" class="calendar-delete-dialog-title">
+                Ta bort @deleteDialogPreview.DisplayName?
+            </h3>
+
+            @if (!deleteDialogPreview.CanDelete)
+            {
+                <p class="calendar-delete-dialog-text">
+                    @deleteDialogPreview.BlockReason
+                </p>
+            }
+            else if (deleteDialogPreview.EventCount == 0)
+            {
+                <p class="calendar-delete-dialog-text">
+                    Kalendern är tom och innehåller inga händelser. Vill du ta bort den?
+                </p>
+            }
+            else
+            {
+                <p class="calendar-delete-dialog-text">
+                    Kalendern innehåller <strong>@deleteDialogPreview.EventCount @(deleteDialogPreview.EventCount == 1 ? "händelse" : "händelser")</strong>.
+                    Välj vilken kalender som händelserna ska flyttas till innan kalendern tas bort. Inga händelser raderas.
+                </p>
+
+                <div class="calendar-source-field">
+                    <label class="form-label-custom" for="calendar-delete-move-target">Flytta händelser till</label>
+                    <select id="calendar-delete-move-target"
+                            class="form-input-custom"
+                            @bind="selectedMoveTargetSourceId"
+                            disabled="@isSaving">
+                        @foreach (var target in deleteDialogPreview.AvailableMoveTargets)
+                        {
+                            <option value="@target.Id">
+                                @target.DisplayName @(target.OwnershipScope == CalendarOwnershipScope.Household ? "(Gemensam)" : "")
+                            </option>
+                        }
+                    </select>
+                </div>
+            }
+
+            <div class="calendar-delete-dialog-actions">
+                <button type="button"
+                        class="btn-secondary-custom btn-md"
+                        disabled="@isSaving"
+                        @onclick="CloseDeleteDialog">
+                    Avbryt
+                </button>
+                @if (deleteDialogPreview.CanDelete)
+                {
+                    <button type="button"
+                            class="btn-danger-custom btn-md"
+                            disabled="@(isSaving || (deleteDialogPreview.EventCount > 0 && selectedMoveTargetSourceId is not > 0))"
+                            @onclick="ConfirmDeleteSourceAsync">
+                        @(deleteDialogPreview.EventCount > 0 ? "Flytta & ta bort" : "Ta bort kalender")
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+}
 
 @code {
     private static readonly IReadOnlyList<ColorSwatchPicker.Option> ColorOptions =
@@ -147,6 +200,7 @@
     private List<FamilyMemberSummaryDto> familyMembers = [];
     private List<CalendarProviderSummaryDto> externalProviders = [];
 
+    private int? openMenuSourceId;
     private int? editingSourceId;
     private string editDisplayName = string.Empty;
     private string editColorKey = FamilyMemberColorPalette.DefaultKey;
@@ -154,6 +208,9 @@
     private CalendarVisibility editDefaultVisibility = CalendarVisibility.Family;
     private bool editRemindersEnabled = true;
     private bool editAllowDuplicateReminders;
+
+    private CalendarSourceDeletePreviewDto? deleteDialogPreview;
+    private int? selectedMoveTargetSourceId;
 
     private List<CalendarSourceDto> sharedSources =>
         allSources.Where(s => s.OwnershipScope == CalendarOwnershipScope.Household && !s.IsExternal).ToList();
@@ -210,36 +267,82 @@
     {
         var color = FamilyMemberColorPalette.ResolveOrDefault(source.EffectiveColorKey);
         var isEditing = editingSourceId == source.Id;
+        var isMenuOpen = openMenuSourceId == source.Id;
 
-        <div class="calendar-source-card @(source.IsEnabled ? "" : "is-disabled")" data-source-id="@source.Id">
-            <div class="calendar-source-card-main">
+        <article class="calendar-source-card @(source.IsEnabled ? "" : "is-disabled")" data-source-id="@source.Id">
+            <div class="calendar-source-card-header">
                 <div class="calendar-source-identity">
                     <span class="calendar-active-member-dot"
                           style="@($"--member-color: {color.Hex};")"
                           aria-hidden="true"></span>
                     <div class="calendar-source-text">
                         <span class="calendar-source-name">@source.DisplayName</span>
-                        <span class="calendar-source-meta">
-                            @FormatProviderLabel(source.Provider) · @FormatOwnerLabel(source) · @FormatVisibilityLabel(source.DefaultVisibility)
-                        </span>
+                        <span class="calendar-source-meta">@FormatSourceSubtitle(source)</span>
                     </div>
                 </div>
 
-                <div class="calendar-source-actions">
+                <div class="calendar-source-menu-host" @onclick:stopPropagation="true">
                     <button type="button"
-                            class="calendar-source-toggle-btn @(source.IsEnabled ? "is-enabled" : "")"
+                            class="calendar-source-overflow-btn"
+                            aria-label="@($"Fler åtgärder för {source.DisplayName}")"
+                            aria-haspopup="menu"
+                            aria-expanded="@(isMenuOpen ? "true" : "false")"
                             disabled="@isSaving"
-                            aria-pressed="@(source.IsEnabled ? "true" : "false")"
-                            @onclick="@(() => ToggleEnabledAsync(source))">
-                        @(source.IsEnabled ? "Visas" : "Dold")
+                            @onclick="@(() => ToggleOverflowMenu(source.Id))">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.MoreVertical())" Color="Color.Custom" CustomColor="currentColor" />
                     </button>
-                    <button type="button"
-                            class="btn-secondary-custom calendar-source-edit-btn"
-                            disabled="@isSaving"
-                            @onclick="@(() => BeginEdit(source))">
-                        @(isEditing ? "Stäng" : "Ändra")
-                    </button>
+
+                    @if (isMenuOpen)
+                    {
+                        <div class="calendar-source-menu" role="menu" aria-label="@($"Åtgärder för {source.DisplayName}")">
+                            <button type="button"
+                                    class="calendar-source-menu-item"
+                                    role="menuitem"
+                                    @onclick="@(() => { CloseOverflowMenu(); BeginEdit(source); })">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Color="Color.Custom" CustomColor="currentColor" />
+                                <span>Ändra kalender</span>
+                            </button>
+                            <button type="button"
+                                    class="calendar-source-menu-item"
+                                    role="menuitem"
+                                    @onclick="@(() => { CloseOverflowMenu(); return ToggleEnabledAsync(source); })">
+                                @if (source.IsEnabled)
+                                {
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.EyeOff())" Color="Color.Custom" CustomColor="currentColor" />
+                                }
+                                else
+                                {
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Eye())" Color="Color.Custom" CustomColor="currentColor" />
+                                }
+                                <span>@(source.IsEnabled ? "Dölj kalender" : "Visa kalender")</span>
+                            </button>
+                            @if (source.CanDelete)
+                            {
+                                <div class="calendar-source-menu-divider" role="separator"></div>
+                                <button type="button"
+                                        class="calendar-source-menu-item is-danger"
+                                        role="menuitem"
+                                        @onclick="@(() => { CloseOverflowMenu(); return OpenDeleteDialogAsync(source); })">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="currentColor" />
+                                    <span>Ta bort kalender</span>
+                                </button>
+                            }
+                        </div>
+                    }
                 </div>
+            </div>
+
+            <div class="calendar-source-switch-row">
+                <span class="calendar-source-switch-label" id="@($"source-switch-label-{source.Id}")">Visas i kalendern</span>
+                <button type="button"
+                        role="switch"
+                        aria-checked="@(source.IsEnabled ? "true" : "false")"
+                        aria-labelledby="@($"source-switch-label-{source.Id}")"
+                        class="calendar-toggle-switch @(source.IsEnabled ? "is-on" : "")"
+                        disabled="@isSaving"
+                        @onclick="@(() => ToggleEnabledAsync(source))">
+                    <span class="calendar-toggle-switch-thumb" aria-hidden="true"></span>
+                </button>
             </div>
 
             @if (isEditing)
@@ -283,14 +386,14 @@
                                    class="calendar-filter-shared-checkbox"
                                    @bind="editRemindersEnabled"
                                    disabled="@isSaving" />
-                            <span>Påminnelser aktiverade för denna kalender</span>
+                            <span>Påminnelser aktiverade</span>
                         </label>
                         <label class="calendar-filter-shared-label">
                             <input type="checkbox"
                                    class="calendar-filter-shared-checkbox"
                                    @bind="editAllowDuplicateReminders"
                                    disabled="@isSaving" />
-                            <span>Tillåt påminnelser även vid dubbletter mellan kalendrar</span>
+                            <span>Tillåt påminnelser även vid dubbletter</span>
                         </label>
                     </div>
 
@@ -299,7 +402,7 @@
                                 class="btn-primary-custom btn-md"
                                 disabled="@(isSaving || string.IsNullOrWhiteSpace(editDisplayName))"
                                 @onclick="@(() => SaveEditAsync(source))">
-                            Spara ändringar
+                            Spara
                         </button>
                         <button type="button"
                                 class="btn-secondary-custom btn-md"
@@ -310,8 +413,13 @@
                     </div>
                 </div>
             }
-        </div>
+        </article>
     };
+
+    private void ToggleOverflowMenu(int sourceId) =>
+        openMenuSourceId = openMenuSourceId == sourceId ? null : sourceId;
+
+    private void CloseOverflowMenu() => openMenuSourceId = null;
 
     private void BeginEdit(CalendarSourceDto source)
     {
@@ -331,6 +439,95 @@
     }
 
     private void CancelEdit() => editingSourceId = null;
+
+    private async Task OpenDeleteDialogAsync(CalendarSourceDto source)
+    {
+        if (!source.CanDelete)
+            return;
+
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var preview = await ApiClient.GetCalendarSourceDeletePreviewAsync(source.Id);
+            if (preview == null)
+            {
+                feedback.ShowError("Kalendern hittades inte.");
+                return;
+            }
+
+            deleteDialogPreview = preview;
+            selectedMoveTargetSourceId = preview.AvailableMoveTargets
+                .OrderBy(t => t.OwnershipScope)
+                .Select(t => (int?)t.Id)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte förbereda borttagning av kalendern.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void CloseDeleteDialog()
+    {
+        if (isSaving) return;
+        deleteDialogPreview = null;
+        selectedMoveTargetSourceId = null;
+    }
+
+    private void HandleDeleteDialogKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseDeleteDialog();
+        }
+    }
+
+    private async Task ConfirmDeleteSourceAsync()
+    {
+        if (deleteDialogPreview == null || !deleteDialogPreview.CanDelete)
+            return;
+
+        isSaving = true;
+        feedback.Clear();
+        try
+        {
+            var targetId = deleteDialogPreview.EventCount > 0 ? selectedMoveTargetSourceId : null;
+            var result = await ApiClient.DeletePersonalCalendarSourceAsync(deleteDialogPreview.SourceId, targetId);
+            var deletedName = deleteDialogPreview.DisplayName;
+
+            allSources.RemoveAll(s => s.Id == result.DeletedSourceId);
+            if (editingSourceId == result.DeletedSourceId)
+            {
+                editingSourceId = null;
+            }
+
+            deleteDialogPreview = null;
+            selectedMoveTargetSourceId = null;
+
+            await LoadSourcesAsync();
+
+            feedback.ShowSuccess(result.MovedEventCount > 0
+                ? $"\"{deletedName}\" togs bort och {result.MovedEventCount} {(result.MovedEventCount == 1 ? "händelse" : "händelser")} flyttades."
+                : $"\"{deletedName}\" togs bort.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            feedback.ShowError(ex.Message);
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte ta bort kalendern. Försök igen.");
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
 
     private async Task SaveEditAsync(CalendarSourceDto source)
     {
@@ -446,28 +643,28 @@
         });
     }
 
-    private static string FormatProviderLabel(CalendarSourceProvider provider) => provider switch
+    private static string FormatSourceSubtitle(CalendarSourceDto source)
     {
-        CalendarSourceProvider.SharedFamily => "Gemensam familjekalender",
-        CalendarSourceProvider.NativePhew => "PHEW! Kalender",
-        CalendarSourceProvider.GoogleCalendar => "Google Kalender",
-        CalendarSourceProvider.MicrosoftOutlook => "Microsoft Outlook",
-        CalendarSourceProvider.AppleICloud => "Apple Kalender (iCloud)",
-        _ => provider.ToString()
-    };
+        var scopeLabel = source.OwnershipScope == CalendarOwnershipScope.Household
+            ? "Gemensam"
+            : (string.IsNullOrWhiteSpace(source.OwnerName) ? "Personlig" : $"Personlig · {source.OwnerName}");
 
-    private static string FormatOwnerLabel(CalendarSourceDto source) =>
-        source.OwnershipScope == CalendarOwnershipScope.Household
-            ? "Hushållet"
-            : (string.IsNullOrWhiteSpace(source.OwnerName) ? "Personlig" : source.OwnerName);
+        var visibilityLabel = source.DefaultVisibility switch
+        {
+            CalendarVisibility.Family => "Synlig för familjen",
+            CalendarVisibility.BusyOnly => "Endast upptagen",
+            CalendarVisibility.OwnerOnly => "Endast ägaren",
+            _ => "Synlig för familjen"
+        };
 
-    private static string FormatVisibilityLabel(CalendarVisibility visibility) => visibility switch
-    {
-        CalendarVisibility.Family => "Synlig för familjen",
-        CalendarVisibility.BusyOnly => "Endast upptagen",
-        CalendarVisibility.OwnerOnly => "Endast ägaren",
-        _ => "Synlig för familjen"
-    };
+        var baseText = $"{scopeLabel} · {visibilityLabel}";
+        if (source.EventCount > 0)
+        {
+            baseText += $" · {source.EventCount} {(source.EventCount == 1 ? "händelse" : "händelser")}";
+        }
+
+        return baseText;
+    }
 
     public void Dispose()
     {

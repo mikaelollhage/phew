@@ -60,7 +60,7 @@ public class CalendarPersonalExperienceTests : TestContext
     }
 
     [Fact]
-    public void CalendarMemberFilterBar_ShouldRenderCombinableActiveProfileOriginAndSourceFilters()
+    public void CalendarMemberFilterBar_ShouldRenderSimplifiedPresetsAndCollapsedAdvancedFilters()
     {
         var members = new List<FamilyMemberSummaryDto>
         {
@@ -73,34 +73,44 @@ public class CalendarPersonalExperienceTests : TestContext
             new() { Id = 11, DisplayName = "Annas kalender", EffectiveColorKey = "lavender", IsEnabled = true }
         };
 
-        var criteria = CalendarFilterCriteria.All(1);
+        var activePreset = CalendarFilterPreset.MineAndShared;
+        var criteria = CalendarFilterPresets.BuildCriteria(activePreset, 1);
 
         var cut = RenderComponent<CalendarMemberFilterBar>(p => p
             .Add(x => x.Members, members)
             .Add(x => x.State, CalendarMemberFilterState.CreateDefault([1, 2]))
             .Add(x => x.ActiveFamilyMemberId, 1)
+            .Add(x => x.ActivePreset, activePreset)
+            .Add(x => x.OnPresetSelected, preset => activePreset = preset)
             .Add(x => x.TimelineCriteria, criteria)
             .Add(x => x.CalendarSources, sources)
             .Add(x => x.OnTimelineCriteriaChanged, updated => criteria = updated));
 
-        cut.Find("button.calendar-filter-toggle-btn").Click();
-
+        // Simplified presets visible by default; advanced filters collapsed
+        cut.Markup.Should().Contain("Visa aktiviteter");
+        cut.Markup.Should().Contain("Alla aktiviteter");
         cut.Markup.Should().Contain("Mina aktiviteter");
-        cut.Markup.Should().Contain("Där jag deltar");
-        cut.Markup.Should().Contain("Andras aktiviteter");
+        cut.Markup.Should().Contain("Mina och gemensamma aktiviteter");
+        cut.Markup.Should().Contain("Anpassat urval");
+        cut.Markup.Should().Contain("Avancerade filter");
+        cut.Markup.Should().NotContain("Källtyper");
+
+        // Expanding Avancerade filter reveals members, source types, and individual calendar sources
+        cut.Find("button.calendar-advanced-toggle-btn").Click();
+        cut.Markup.Should().Contain("Familjemedlemmar");
         cut.Markup.Should().Contain("PHEW!-händelser");
         cut.Markup.Should().Contain("Externa kalendrar");
         cut.Markup.Should().Contain("Familjekalender");
         cut.Markup.Should().Contain("Annas kalender");
 
-        // Toggle "Andras aktiviteter" off
-        var othersBtn = cut.FindAll("button.calendar-filter-chip").Single(b => b.TextContent.Contains("Andras aktiviteter"));
-        othersBtn.Click();
-        criteria.IncludeOtherMembersEvents.Should().BeFalse();
+        // Toggle "Externa kalendrar" off
+        var externalBtn = cut.FindAll("button.calendar-filter-chip").Single(b => b.TextContent.Contains("Externa kalendrar"));
+        externalBtn.Click();
+        criteria.IncludeExternalEvents.Should().BeFalse();
     }
 
     [Fact]
-    public void CalendarSourcesPage_ShouldDisplaySharedSourceLazyPersonalCreateButtonsAndUpcomingExternalProviders()
+    public void CalendarSourcesPage_ShouldRenderSwitchOverflowMenuAndSafeDeleteDialogForPersonalCalendarOnly()
     {
         _httpHandler.MapGet("/api/v1/calendar/sources", () => new CalendarSourcesResponseDto
         {
@@ -115,7 +125,23 @@ public class CalendarPersonalExperienceTests : TestContext
                     EffectiveColorKey = "sage",
                     IsEnabled = true,
                     DefaultVisibility = CalendarVisibility.Family,
-                    RemindersEnabled = true
+                    RemindersEnabled = true,
+                    CanDelete = false
+                },
+                new CalendarSourceDto
+                {
+                    Id = 2,
+                    Provider = CalendarSourceProvider.NativePhew,
+                    OwnershipScope = CalendarOwnershipScope.Personal,
+                    OwnerFamilyMemberId = 1,
+                    OwnerName = "Anna",
+                    DisplayName = "Annas kalender",
+                    EffectiveColorKey = "lavender",
+                    IsEnabled = true,
+                    DefaultVisibility = CalendarVisibility.Family,
+                    RemindersEnabled = true,
+                    EventCount = 3,
+                    CanDelete = true
                 }
             ],
             FamilyMembers =
@@ -131,17 +157,49 @@ public class CalendarPersonalExperienceTests : TestContext
             ]
         });
 
+        _httpHandler.MapGet("/api/v1/calendar/sources/2/delete-preview", () => new CalendarSourceDeletePreviewDto
+        {
+            SourceId = 2,
+            DisplayName = "Annas kalender",
+            EventCount = 3,
+            CanDelete = true,
+            AvailableMoveTargets =
+            [
+                new CalendarSourceTargetOptionDto
+                {
+                    Id = 1,
+                    DisplayName = "Familjekalender",
+                    OwnershipScope = CalendarOwnershipScope.Household
+                }
+            ]
+        });
+
         var cut = RenderComponent<CalendarSourcesPage>();
 
         cut.WaitForAssertion(() =>
         {
             cut.Markup.Should().Contain("Familjekalender");
-            cut.Markup.Should().Contain("+ Skapa för Anna");
-            cut.Markup.Should().Contain("+ Skapa för Erik");
-            cut.Markup.Should().Contain("Google Kalender");
-            cut.Markup.Should().Contain("Microsoft Outlook");
-            cut.Markup.Should().Contain("Apple Kalender (iCloud)");
+            cut.Markup.Should().Contain("Annas kalender");
+            cut.Markup.Should().Contain("+ Erik");
+            cut.Markup.Should().Contain("Visas i kalendern");
+            cut.FindAll("button[role='switch']").Should().HaveCount(2);
             cut.Markup.Should().Contain("Kommer snart");
+        });
+
+        // Shared calendar overflow menu MUST NOT show "Ta bort kalender"
+        cut.Find("article[data-source-id='1'] button.calendar-source-overflow-btn").Click();
+        cut.Find("article[data-source-id='1'] .calendar-source-menu").TextContent.Should().Contain("Ändra kalender");
+        cut.Find("article[data-source-id='1'] .calendar-source-menu").TextContent.Should().NotContain("Ta bort kalender");
+
+        // Personal calendar overflow menu shows "Ta bort kalender" and opens safe delete dialog with move target
+        cut.Find("article[data-source-id='2'] button.calendar-source-overflow-btn").Click();
+        cut.Find("article[data-source-id='2'] button.calendar-source-menu-item.is-danger").Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Markup.Should().Contain("Ta bort Annas kalender?");
+            cut.Markup.Should().Contain("3 händelser");
+            cut.Find("select#calendar-delete-move-target").TextContent.Should().Contain("Familjekalender");
         });
     }
 

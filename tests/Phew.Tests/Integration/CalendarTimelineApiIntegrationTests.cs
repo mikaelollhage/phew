@@ -250,4 +250,119 @@ public class CalendarTimelineApiIntegrationTests : IDisposable
         weekResp!.Occurrences.Should().ContainSingle(o => o.Title == "Julmiddag");
         weekResp.FamilyMembers.Select(m => m.Name).Should().Contain(["Anna", "Erik"]);
     }
+
+    [Fact]
+    public async Task PersonalCalendarDeletionApi_ShouldProtectSharedAndExternalSourcesAndMoveEventsSafely()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        var initialSources = await client.GetFromJsonAsync<CalendarSourcesResponseDto>("/api/v1/calendar/sources");
+        var sharedSourceId = initialSources!.Sources.Single(s => s.Provider == CalendarSourceProvider.SharedFamily).Id;
+
+        // 1. Shared family calendar MUST NOT be deletable via API
+        var sharedPreview = await client.GetFromJsonAsync<CalendarSourceDeletePreviewDto>(
+            $"/api/v1/calendar/sources/{sharedSourceId}/delete-preview");
+        sharedPreview!.CanDelete.Should().BeFalse();
+        sharedPreview.BlockReason.Should().NotBeNullOrWhiteSpace();
+
+        var deleteSharedResp = await client.DeleteAsync($"/api/v1/calendar/sources/{sharedSourceId}");
+        deleteSharedResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        int pappaId;
+        int mammaId;
+        int externalSourceId;
+        int pappaPersonalEventId;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var familyService = scope.ServiceProvider.GetRequiredService<FamilyMemberService>();
+            var sourceService = scope.ServiceProvider.GetRequiredService<CalendarSourceService>();
+            var calendarService = scope.ServiceProvider.GetRequiredService<CalendarService>();
+
+            var pappa = await familyService.CreateAsync("Pappa");
+            var mamma = await familyService.CreateAsync("Mamma");
+            pappaId = pappa.Id;
+            mammaId = mamma.Id;
+
+            var ext = await sourceService.CreateSourceAsync(new CalendarSourceInput
+            {
+                Provider = CalendarSourceProvider.GoogleCalendar,
+                OwnershipScope = CalendarOwnershipScope.Personal,
+                OwnerFamilyMemberId = pappaId,
+                ExternalCalendarId = "pappa-google",
+                DisplayName = "Pappas Google"
+            });
+            externalSourceId = ext.Id;
+
+            var pappaPersonal = await sourceService.EnsurePersonalNativeSourceAsync(pappaId);
+            var ev = await calendarService.CreateEventAsync(new CalendarEventInput
+            {
+                Title = "Pappas löprunda",
+                StartDate = new DateOnly(2026, 12, 26),
+                IsAllDay = false,
+                StartTime = new TimeOnly(8, 0),
+                EndTime = new TimeOnly(9, 0),
+                CalendarSourceId = pappaPersonal.Id,
+                OwnerFamilyMemberId = pappaId,
+                ParticipantMemberIds = [pappaId]
+            });
+            pappaPersonalEventId = ev.Id;
+        }
+
+        // 2. External calendar deletion is blocked via personal delete endpoint
+        var deleteExternalResp = await client.DeleteAsync($"/api/v1/calendar/sources/{externalSourceId}");
+        deleteExternalResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // 3. Create empty personal calendar for Mamma and delete directly
+        var mammaPersonalResp = await client.PostAsync($"/api/v1/calendar/sources/personal/{mammaId}", null);
+        var mammaPersonal = await mammaPersonalResp.Content.ReadFromJsonAsync<CalendarSourceDto>();
+
+        var deleteEmptyResp = await client.DeleteAsync($"/api/v1/calendar/sources/{mammaPersonal!.Id}");
+        deleteEmptyResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var emptyResult = await deleteEmptyResp.Content.ReadFromJsonAsync<CalendarSourceDeleteResultDto>();
+        emptyResult!.Deleted.Should().BeTrue();
+        emptyResult.MovedEventCount.Should().Be(0);
+
+        // 4. Personal calendar WITH events: preview reports event count + move targets
+        var allSources = await client.GetFromJsonAsync<CalendarSourcesResponseDto>("/api/v1/calendar/sources");
+        var pappaSource = allSources!.Sources.Single(s =>
+            s.Provider == CalendarSourceProvider.NativePhew && s.OwnerFamilyMemberId == pappaId);
+        pappaSource.EventCount.Should().Be(1);
+        pappaSource.CanDelete.Should().BeTrue();
+
+        var preview = await client.GetFromJsonAsync<CalendarSourceDeletePreviewDto>(
+            $"/api/v1/calendar/sources/{pappaSource.Id}/delete-preview");
+        preview!.CanDelete.Should().BeTrue();
+        preview.EventCount.Should().Be(1);
+        preview.AvailableMoveTargets.Should().Contain(t => t.Id == sharedSourceId);
+
+        // Deleting WITHOUT move target is blocked (never silently deletes or orphans events!)
+        var blockedNoTargetResp = await client.DeleteAsync($"/api/v1/calendar/sources/{pappaSource.Id}");
+        blockedNoTargetResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Moving to an external source is blocked
+        var blockedExternalTargetResp = await client.DeleteAsync(
+            $"/api/v1/calendar/sources/{pappaSource.Id}?moveEventsToSourceId={externalSourceId}");
+        blockedExternalTargetResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Deleting WITH valid move target (shared household calendar) succeeds and preserves event!
+        var moveDeleteResp = await client.DeleteAsync(
+            $"/api/v1/calendar/sources/{pappaSource.Id}?moveEventsToSourceId={sharedSourceId}");
+        moveDeleteResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var moveResult = await moveDeleteResp.Content.ReadFromJsonAsync<CalendarSourceDeleteResultDto>();
+        moveResult!.Deleted.Should().BeTrue();
+        moveResult.MovedEventCount.Should().Be(1);
+        moveResult.MovedToSourceId.Should().Be(sharedSourceId);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var calendarService = scope.ServiceProvider.GetRequiredService<CalendarService>();
+            var movedEvent = await calendarService.GetEventByIdAsync(pappaPersonalEventId);
+            movedEvent.Should().NotBeNull();
+            movedEvent!.Title.Should().Be("Pappas löprunda");
+            movedEvent.CalendarSourceId.Should().Be(sharedSourceId);
+            movedEvent.OwnerFamilyMemberId.Should().Be(pappaId);
+        }
+    }
 }

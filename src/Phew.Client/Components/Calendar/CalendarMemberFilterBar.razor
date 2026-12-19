@@ -1,40 +1,85 @@
 @using Phew.Core.Models
 @using Phew.Core.Services
 
-<section class="calendar-filter-section @(EffectiveExpanded ? "is-expanded" : "")" aria-label="Filtrera kalenderaktiviteter">
-    <button type="button"
-            class="calendar-filter-toggle-btn @(isDefaultState ? "" : "is-filtered") @(EffectiveExpanded ? "is-expanded" : "")"
-            aria-expanded="@(EffectiveExpanded ? "true" : "false")"
-            aria-controls="calendar-filter-panel"
-            @onclick="ToggleExpandedAsync">
-        <span class="calendar-filter-summary-group">
-            @if (Members.Count > 0)
-            {
-                <span class="calendar-filter-dots" aria-hidden="true">
-                    @foreach (var member in Members.Take(MaxVisibleSummaryDots))
-                    {
-                        var isMemberSelected = State.IsAllMode || State.SelectedMemberIds.Contains(member.Id);
-                        var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
-                        <span class="calendar-filter-dot @(isMemberSelected ? "is-selected" : "is-unselected")"
-                              data-member-id="@member.Id"
-                              data-color-key="@color.Key"
-                              style="@($"--member-color: {color.Hex};")"></span>
-                    }
-                    @if (Members.Count > MaxVisibleSummaryDots)
-                    {
-                        <span class="calendar-filter-dots-overflow">+@(Members.Count - MaxVisibleSummaryDots)</span>
-                    }
-                </span>
-            }
-            <span class="calendar-filter-summary-text">@summaryText</span>
-        </span>
+@if (TimelineCriteria != null)
+{
+    <section class="calendar-simple-filter-card" aria-label="Visa aktiviteter">
+        <div class="calendar-simple-filter-header">
+            <div class="calendar-simple-filter-title-row">
+                <h2 class="calendar-simple-filter-title" id="calendar-simple-filter-heading">Visa aktiviteter</h2>
+                @if (!isAtProfileDefault && TotalCount > 0)
+                {
+                    <span class="calendar-filter-count" aria-live="polite">
+                        Visar @FilteredCount av @TotalCount
+                    </span>
+                }
+            </div>
 
-        <span class="calendar-filter-toggle-action" aria-hidden="true">
-            <span class="calendar-filter-icon">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Filter())" Color="Color.Custom" CustomColor="currentColor" />
-            </span>
-            <span class="calendar-filter-toggle-label">Filter</span>
-            <span class="calendar-filter-chevron">
+            <div class="calendar-simple-filter-header-actions">
+                @if (!isAtProfileDefault)
+                {
+                    <button type="button"
+                            class="calendar-filter-reset-btn"
+                            aria-label="Återställ kalenderfilter"
+                            @onclick="HandleResetClicked">
+                        Återställ
+                    </button>
+                }
+                <span class="calendar-filter-icon" aria-hidden="true">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Filter())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+            </div>
+        </div>
+
+        <div class="calendar-preset-list" role="radiogroup" aria-labelledby="calendar-simple-filter-heading">
+            <label class="calendar-preset-option @(ActivePreset == CalendarFilterPreset.All ? "is-selected" : "")">
+                <input type="radio"
+                       name="calendar-filter-preset"
+                       class="calendar-preset-radio"
+                       checked="@(ActivePreset == CalendarFilterPreset.All)"
+                       @onchange="@(() => HandlePresetSelectedAsync(CalendarFilterPreset.All))" />
+                <span class="calendar-preset-text">Alla aktiviteter</span>
+            </label>
+
+            <label class="calendar-preset-option @(ActivePreset == CalendarFilterPreset.Mine ? "is-selected" : "") @(!ActiveFamilyMemberId.HasValue ? "is-disabled" : "")">
+                <input type="radio"
+                       name="calendar-filter-preset"
+                       class="calendar-preset-radio"
+                       disabled="@(!ActiveFamilyMemberId.HasValue)"
+                       checked="@(ActivePreset == CalendarFilterPreset.Mine)"
+                       @onchange="@(() => HandlePresetSelectedAsync(CalendarFilterPreset.Mine))" />
+                <span class="calendar-preset-text">Mina aktiviteter</span>
+            </label>
+
+            <label class="calendar-preset-option @(ActivePreset == CalendarFilterPreset.MineAndShared ? "is-selected" : "") @(!ActiveFamilyMemberId.HasValue ? "is-disabled" : "")">
+                <input type="radio"
+                       name="calendar-filter-preset"
+                       class="calendar-preset-radio"
+                       disabled="@(!ActiveFamilyMemberId.HasValue)"
+                       checked="@(ActivePreset == CalendarFilterPreset.MineAndShared)"
+                       @onchange="@(() => HandlePresetSelectedAsync(CalendarFilterPreset.MineAndShared))" />
+                <span class="calendar-preset-text">Mina och gemensamma aktiviteter</span>
+            </label>
+
+            <label class="calendar-preset-option @(ActivePreset == CalendarFilterPreset.Custom ? "is-selected" : "")">
+                <input type="radio"
+                       name="calendar-filter-preset"
+                       class="calendar-preset-radio"
+                       checked="@(ActivePreset == CalendarFilterPreset.Custom)"
+                       @onchange="@(() => HandlePresetSelectedAsync(CalendarFilterPreset.Custom))" />
+                <span class="calendar-preset-text">Anpassat urval</span>
+            </label>
+        </div>
+
+        <div class="calendar-advanced-divider"></div>
+
+        <button type="button"
+                class="calendar-advanced-toggle-btn @(EffectiveExpanded ? "is-expanded" : "")"
+                aria-expanded="@(EffectiveExpanded ? "true" : "false")"
+                aria-controls="calendar-filter-panel"
+                @onclick="ToggleExpandedAsync">
+            <span>Avancerade filter</span>
+            <span class="calendar-filter-chevron" aria-hidden="true">
                 @if (EffectiveExpanded)
                 {
                     <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
@@ -44,107 +89,52 @@
                     <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
                 }
             </span>
-        </span>
-    </button>
+        </button>
 
-    @if (EffectiveExpanded)
-    {
-        <div id="calendar-filter-panel" class="calendar-filter-panel">
-            <div class="calendar-filter-header">
-                <div class="calendar-filter-title-group">
-                    <span class="calendar-filter-heading" id="calendar-filter-heading">Visa aktiviteter för</span>
-                </div>
-
-                <div class="calendar-filter-meta-actions">
-                    @if (!isDefaultState && TotalCount > 0)
-                    {
-                        <span class="calendar-filter-count" aria-live="polite">
-                            Visar @FilteredCount av @TotalCount
-                        </span>
-                    }
-
-                    <button type="button"
-                            class="calendar-filter-reset-btn"
-                            disabled="@isDefaultState"
-                            aria-label="Återställ kalenderfilter"
-                            @onclick="HandleResetClicked">
-                        Återställ
-                    </button>
-                </div>
-            </div>
-
-            <div class="calendar-filter-chips"
-                 role="group"
-                 aria-labelledby="calendar-filter-heading">
-                <button type="button"
-                        class="calendar-filter-chip calendar-filter-all-chip @(isDefaultState ? "is-selected" : "")"
-                        aria-pressed="@(isDefaultState ? "true" : "false")"
-                        @onclick="HandleAllClicked">
-                    Alla
-                </button>
-
-                @foreach (var member in Members)
+        @if (EffectiveExpanded)
+        {
+            <div id="calendar-filter-panel" class="calendar-advanced-panel">
+                @if (Members.Count > 0)
                 {
-                    var isSelected = State.IsAllMode || State.SelectedMemberIds.Contains(member.Id);
-                    var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
-                    <button type="button"
-                            class="calendar-filter-chip calendar-filter-member-chip @(isSelected ? "is-selected" : "")"
-                            data-member-id="@member.Id"
-                            aria-pressed="@(isSelected ? "true" : "false")"
-                            @onclick="@(() => HandleMemberClicked(member.Id))">
-                        <span class="calendar-filter-member-dot @(isSelected ? "is-selected" : "is-unselected")"
-                              data-color-key="@color.Key"
-                              style="@($"--member-color: {color.Hex};")"
-                              aria-hidden="true"></span>
-                        <span>@member.Name</span>
-                    </button>
-                }
-            </div>
+                    <div class="calendar-filter-advanced-group is-first">
+                        <span class="calendar-filter-subheading" id="calendar-filter-heading">Familjemedlemmar</span>
+                        <div class="calendar-filter-chips" role="group" aria-labelledby="calendar-filter-heading">
+                            <button type="button"
+                                    class="calendar-filter-chip calendar-filter-all-chip @(State.IsDefaultState(Members.Select(m => m.Id).ToList()) ? "is-selected" : "")"
+                                    aria-pressed="@(State.IsDefaultState(Members.Select(m => m.Id).ToList()) ? "true" : "false")"
+                                    @onclick="HandleAllClicked">
+                                Alla
+                            </button>
 
-            <div class="calendar-filter-shared-row">
-                <label class="calendar-filter-shared-label">
-                    <input type="checkbox"
-                           class="calendar-filter-shared-checkbox"
-                           checked="@State.ShowShared"
-                           @onchange="HandleSharedCheckboxChanged" />
-                    <span>Visa gemensamma händelser</span>
-                </label>
-            </div>
-
-            @if (TimelineCriteria != null)
-            {
-                @if (ActiveFamilyMemberId.HasValue)
-                {
-                    <div class="calendar-filter-advanced-group">
-                        <span class="calendar-filter-subheading">Aktiv profil</span>
-                        <div class="calendar-filter-chips" role="group" aria-label="Filtrera utifrån aktiv profil">
-                            <button type="button"
-                                    class="calendar-filter-chip @(TimelineCriteria.IncludeMyEvents ? "is-selected" : "")"
-                                    aria-pressed="@(TimelineCriteria.IncludeMyEvents ? "true" : "false")"
-                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeMyEvents = !c.IncludeMyEvents }))">
-                                Mina aktiviteter
-                            </button>
-                            <button type="button"
-                                    class="calendar-filter-chip @(TimelineCriteria.IncludeParticipatingEvents ? "is-selected" : "")"
-                                    aria-pressed="@(TimelineCriteria.IncludeParticipatingEvents ? "true" : "false")"
-                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeParticipatingEvents = !c.IncludeParticipatingEvents }))">
-                                Där jag deltar
-                            </button>
-                            <button type="button"
-                                    class="calendar-filter-chip @(TimelineCriteria.IncludeOtherMembersEvents ? "is-selected" : "")"
-                                    aria-pressed="@(TimelineCriteria.IncludeOtherMembersEvents ? "true" : "false")"
-                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeOtherMembersEvents = !c.IncludeOtherMembersEvents }))">
-                                Andras aktiviteter
-                            </button>
-                            <button type="button"
-                                    class="calendar-filter-chip @(TimelineCriteria.IncludeSharedFamilyEvents ? "is-selected" : "")"
-                                    aria-pressed="@(TimelineCriteria.IncludeSharedFamilyEvents ? "true" : "false")"
-                                    @onclick="@(() => ToggleTimelineCriteriaAsync(c => c with { IncludeSharedFamilyEvents = !c.IncludeSharedFamilyEvents }))">
-                                Gemensamma
-                            </button>
+                            @foreach (var member in Members)
+                            {
+                                var isSelected = State.IsAllMode || State.SelectedMemberIds.Contains(member.Id);
+                                var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+                                <button type="button"
+                                        class="calendar-filter-chip calendar-filter-member-chip @(isSelected ? "is-selected" : "")"
+                                        data-member-id="@member.Id"
+                                        aria-pressed="@(isSelected ? "true" : "false")"
+                                        @onclick="@(() => HandleMemberClicked(member.Id))">
+                                    <span class="calendar-filter-member-dot @(isSelected ? "is-selected" : "is-unselected")"
+                                          data-color-key="@color.Key"
+                                          style="@($"--member-color: {color.Hex};")"
+                                          aria-hidden="true"></span>
+                                    <span>@member.Name</span>
+                                </button>
+                            }
                         </div>
                     </div>
                 }
+
+                <div class="calendar-filter-advanced-group">
+                    <label class="calendar-filter-shared-label">
+                        <input type="checkbox"
+                               class="calendar-filter-shared-checkbox"
+                               checked="@(State.ShowShared && TimelineCriteria.IncludeSharedFamilyEvents)"
+                               @onchange="HandleAdvancedSharedChanged" />
+                        <span>Visa gemensamma aktiviteter</span>
+                    </label>
+                </div>
 
                 <div class="calendar-filter-advanced-group">
                     <span class="calendar-filter-subheading">Källtyper</span>
@@ -186,10 +176,125 @@
                         </div>
                     </div>
                 }
-            }
-        </div>
-    }
-</section>
+            </div>
+        }
+    </section>
+}
+else
+{
+    <section class="calendar-filter-section @(EffectiveExpanded ? "is-expanded" : "")" aria-label="Filtrera kalenderaktiviteter">
+        <button type="button"
+                class="calendar-filter-toggle-btn @(isDefaultState ? "" : "is-filtered") @(EffectiveExpanded ? "is-expanded" : "")"
+                aria-expanded="@(EffectiveExpanded ? "true" : "false")"
+                aria-controls="calendar-filter-panel"
+                @onclick="ToggleExpandedAsync">
+            <span class="calendar-filter-summary-group">
+                @if (Members.Count > 0)
+                {
+                    <span class="calendar-filter-dots" aria-hidden="true">
+                        @foreach (var member in Members.Take(MaxVisibleSummaryDots))
+                        {
+                            var isMemberSelected = State.IsAllMode || State.SelectedMemberIds.Contains(member.Id);
+                            var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+                            <span class="calendar-filter-dot @(isMemberSelected ? "is-selected" : "is-unselected")"
+                                  data-member-id="@member.Id"
+                                  data-color-key="@color.Key"
+                                  style="@($"--member-color: {color.Hex};")"></span>
+                        }
+                        @if (Members.Count > MaxVisibleSummaryDots)
+                        {
+                            <span class="calendar-filter-dots-overflow">+@(Members.Count - MaxVisibleSummaryDots)</span>
+                        }
+                    </span>
+                }
+                <span class="calendar-filter-summary-text">@summaryText</span>
+            </span>
+
+            <span class="calendar-filter-toggle-action" aria-hidden="true">
+                <span class="calendar-filter-icon">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Filter())" Color="Color.Custom" CustomColor="currentColor" />
+                </span>
+                <span class="calendar-filter-toggle-label">Filter</span>
+                <span class="calendar-filter-chevron">
+                    @if (EffectiveExpanded)
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronUp())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                    else
+                    {
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" Color="Color.Custom" CustomColor="currentColor" />
+                    }
+                </span>
+            </span>
+        </button>
+
+        @if (EffectiveExpanded)
+        {
+            <div id="calendar-filter-panel" class="calendar-filter-panel">
+                <div class="calendar-filter-header">
+                    <div class="calendar-filter-title-group">
+                        <span class="calendar-filter-heading" id="calendar-filter-heading">Visa aktiviteter för</span>
+                    </div>
+
+                    <div class="calendar-filter-meta-actions">
+                        @if (!isDefaultState && TotalCount > 0)
+                        {
+                            <span class="calendar-filter-count" aria-live="polite">
+                                Visar @FilteredCount av @TotalCount
+                            </span>
+                        }
+
+                        <button type="button"
+                                class="calendar-filter-reset-btn"
+                                disabled="@isDefaultState"
+                                aria-label="Återställ kalenderfilter"
+                                @onclick="HandleResetClicked">
+                            Återställ
+                        </button>
+                    </div>
+                </div>
+
+                <div class="calendar-filter-chips"
+                     role="group"
+                     aria-labelledby="calendar-filter-heading">
+                    <button type="button"
+                            class="calendar-filter-chip calendar-filter-all-chip @(isDefaultState ? "is-selected" : "")"
+                            aria-pressed="@(isDefaultState ? "true" : "false")"
+                            @onclick="HandleAllClicked">
+                        Alla
+                    </button>
+
+                    @foreach (var member in Members)
+                    {
+                        var isSelected = State.IsAllMode || State.SelectedMemberIds.Contains(member.Id);
+                        var color = FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey);
+                        <button type="button"
+                                class="calendar-filter-chip calendar-filter-member-chip @(isSelected ? "is-selected" : "")"
+                                data-member-id="@member.Id"
+                                aria-pressed="@(isSelected ? "true" : "false")"
+                                @onclick="@(() => HandleMemberClicked(member.Id))">
+                            <span class="calendar-filter-member-dot @(isSelected ? "is-selected" : "is-unselected")"
+                                  data-color-key="@color.Key"
+                                  style="@($"--member-color: {color.Hex};")"
+                                  aria-hidden="true"></span>
+                            <span>@member.Name</span>
+                        </button>
+                    }
+                </div>
+
+                <div class="calendar-filter-shared-row">
+                    <label class="calendar-filter-shared-label">
+                        <input type="checkbox"
+                               class="calendar-filter-shared-checkbox"
+                               checked="@State.ShowShared"
+                               @onchange="HandleSharedCheckboxChanged" />
+                        <span>Visa gemensamma händelser</span>
+                    </label>
+                </div>
+            </div>
+        }
+    </section>
+}
 
 @code {
     private const int MaxVisibleSummaryDots = 6;
@@ -206,15 +311,20 @@
     [Parameter] public EventCallback OnReset { get; set; }
     [Parameter] public EventCallback<int> OnToggleMember { get; set; }
     [Parameter] public EventCallback<bool> OnToggleShared { get; set; }
+
     [Parameter] public int? ActiveFamilyMemberId { get; set; }
+    [Parameter] public CalendarFilterPreset ActivePreset { get; set; } = CalendarFilterPreset.All;
+    [Parameter] public EventCallback<CalendarFilterPreset> OnPresetSelected { get; set; }
     [Parameter] public CalendarFilterCriteria? TimelineCriteria { get; set; }
     [Parameter] public IReadOnlyList<CalendarSourceDto> CalendarSources { get; set; } = [];
     [Parameter] public EventCallback<CalendarFilterCriteria> OnTimelineCriteriaChanged { get; set; }
 
     private bool EffectiveExpanded => IsExpandedChanged.HasDelegate ? IsExpanded : _localExpanded;
-    private bool isDefaultState =>
-        State.IsDefaultState(Members.Select(m => m.Id).ToList()) &&
-        IsDefaultTimelineCriteria(TimelineCriteria);
+    private bool isDefaultState => State.IsDefaultState(Members.Select(m => m.Id).ToList());
+    private bool isAtProfileDefault =>
+        ActivePreset == CalendarFilterPresets.GetDefaultPreset(ActiveFamilyMemberId) &&
+        isDefaultState &&
+        IsDefaultAdvancedCriteria(TimelineCriteria);
     private string summaryText => CalendarDisplayHelper.FormatFilterSummary(Members, State);
 
     private async Task ToggleExpandedAsync()
@@ -224,6 +334,19 @@
         if (IsExpandedChanged.HasDelegate)
         {
             await IsExpandedChanged.InvokeAsync(next);
+        }
+    }
+
+    private async Task HandlePresetSelectedAsync(CalendarFilterPreset preset)
+    {
+        if (preset == CalendarFilterPreset.Custom && !EffectiveExpanded)
+        {
+            await ToggleExpandedAsync();
+        }
+
+        if (OnPresetSelected.HasDelegate)
+        {
+            await OnPresetSelected.InvokeAsync(preset);
         }
     }
 
@@ -238,25 +361,33 @@
 
     private Task HandleSharedCheckboxChanged(ChangeEventArgs e)
     {
-        var isChecked = e.Value switch
-        {
-            bool b => b,
-            string s when bool.TryParse(s, out var parsed) => parsed,
-            _ => !State.ShowShared
-        };
+        var isChecked = ParseCheckbox(e, !State.ShowShared);
         return OnToggleShared.HasDelegate ? OnToggleShared.InvokeAsync(isChecked) : Task.CompletedTask;
     }
 
-    private static bool IsDefaultTimelineCriteria(CalendarFilterCriteria? criteria)
+    private async Task HandleAdvancedSharedChanged(ChangeEventArgs e)
+    {
+        var isChecked = ParseCheckbox(e, !(State.ShowShared && (TimelineCriteria?.IncludeSharedFamilyEvents ?? true)));
+        if (OnToggleShared.HasDelegate)
+        {
+            await OnToggleShared.InvokeAsync(isChecked);
+        }
+        await ToggleTimelineCriteriaAsync(c => c with { IncludeSharedFamilyEvents = isChecked });
+    }
+
+    private static bool ParseCheckbox(ChangeEventArgs e, bool fallback) => e.Value switch
+    {
+        bool b => b,
+        string s when bool.TryParse(s, out var parsed) => parsed,
+        _ => fallback
+    };
+
+    private static bool IsDefaultAdvancedCriteria(CalendarFilterCriteria? criteria)
     {
         if (criteria == null)
             return true;
 
-        return criteria.IncludeMyEvents &&
-               criteria.IncludeOtherMembersEvents &&
-               criteria.IncludeSharedFamilyEvents &&
-               criteria.IncludeParticipatingEvents &&
-               criteria.IncludeNativeEvents &&
+        return criteria.IncludeNativeEvents &&
                criteria.IncludeExternalEvents &&
                (criteria.ExcludedCalendarSourceIds == null || criteria.ExcludedCalendarSourceIds.Count == 0) &&
                (criteria.IncludedCalendarSourceIds == null || criteria.IncludedCalendarSourceIds.Count == 0);

@@ -321,6 +321,177 @@ public class CalendarSourceService
         return true;
     }
 
+    public async Task<Dictionary<int, int>> GetNativeEventCountsBySourceAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        return await db.CalendarEvents
+            .AsNoTracking()
+            .Where(e => e.CalendarSourceId != null)
+            .GroupBy(e => e.CalendarSourceId!.Value)
+            .Select(g => new { SourceId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.SourceId, x => x.Count, cancellationToken);
+    }
+
+    public async Task<CalendarSourceDeletePreviewDto?> GetDeletePreviewAsync(
+        int sourceId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+
+        var source = await db.CalendarSources
+            .AsNoTracking()
+            .Include(s => s.OwnerFamilyMember)
+            .FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken);
+
+        if (source == null)
+            return null;
+
+        var eventCount = await db.CalendarEvents
+            .AsNoTracking()
+            .CountAsync(e => e.CalendarSourceId == sourceId, cancellationToken);
+
+        var blockReason = GetPersonalSourceDeleteBlockReason(source);
+        var targets = new List<CalendarSourceTargetOptionDto>();
+
+        if (blockReason == null)
+        {
+            var eligibleTargets = await db.CalendarSources
+                .AsNoTracking()
+                .Include(s => s.OwnerFamilyMember)
+                .Where(s => s.Id != sourceId &&
+                            (s.Provider == CalendarSourceProvider.SharedFamily ||
+                             s.Provider == CalendarSourceProvider.NativePhew))
+                .ToListAsync(cancellationToken);
+
+            targets = eligibleTargets
+                .OrderBy(s => s.OwnershipScope)
+                .ThenBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .Select(s => new CalendarSourceTargetOptionDto
+                {
+                    Id = s.Id,
+                    DisplayName = s.DisplayName,
+                    OwnershipScope = s.OwnershipScope,
+                    OwnerName = s.OwnerFamilyMember?.Name
+                })
+                .ToList();
+
+            if (eventCount > 0 && targets.Count == 0)
+            {
+                blockReason = "Det finns ingen annan kalender att flytta händelserna till. Borttagning är blockerad för att skydda dina händelser.";
+            }
+        }
+
+        return new CalendarSourceDeletePreviewDto
+        {
+            SourceId = source.Id,
+            DisplayName = source.DisplayName,
+            EventCount = eventCount,
+            CanDelete = blockReason == null,
+            BlockReason = blockReason,
+            AvailableMoveTargets = targets
+        };
+    }
+
+    /// <summary>
+    /// Safely deletes a personal native PHEW! calendar source.
+    /// Blocks deletion of the shared household calendar and external calendar sources.
+    /// When the personal source contains events, requires a valid native/shared <paramref name="moveEventsToSourceId"/>
+    /// target and atomically moves all events to it without losing history or deleting any events.
+    /// </summary>
+    public async Task<CalendarSourceDeleteResultDto> DeletePersonalNativeSourceSafelyAsync(
+        int sourceId,
+        int? moveEventsToSourceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var source = await db.CalendarSources
+            .FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Kalenderkälla med ID {sourceId} hittades inte.");
+
+        var blockReason = GetPersonalSourceDeleteBlockReason(source);
+        if (blockReason != null)
+            throw new InvalidOperationException(blockReason);
+
+        var eventCount = await db.CalendarEvents
+            .CountAsync(e => e.CalendarSourceId == sourceId, cancellationToken);
+
+        int movedCount = 0;
+        int? targetIdUsed = null;
+
+        if (eventCount > 0)
+        {
+            if (moveEventsToSourceId is not > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Kalendern \"{source.DisplayName}\" innehåller {eventCount} händelser. Välj en kalender att flytta händelserna till innan borttagning.");
+            }
+
+            if (moveEventsToSourceId.Value == sourceId)
+            {
+                throw new InvalidOperationException("Händelser kan inte flyttas till kalendern som ska tas bort.");
+            }
+
+            var target = await db.CalendarSources
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == moveEventsToSourceId.Value, cancellationToken)
+                ?? throw new InvalidOperationException("Vald målkalender hittades inte.");
+
+            if (target.IsExternalProvider)
+            {
+                throw new InvalidOperationException("Händelser kan endast flyttas till en inbyggd eller gemensam PHEW!-kalender.");
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            movedCount = await db.CalendarEvents
+                .Where(e => e.CalendarSourceId == sourceId)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(e => e.CalendarSourceId, target.Id)
+                        .SetProperty(e => e.UpdatedAt, now),
+                    cancellationToken);
+
+            targetIdUsed = target.Id;
+        }
+
+        db.CalendarSources.Remove(source);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        _notifier.NotifyChanged();
+        _logger.LogInformation(
+            "Tog bort personlig kalenderkälla {SourceId} ('{DisplayName}'). Flyttade {MovedCount} händelser till källa {TargetSourceId}.",
+            sourceId, source.DisplayName, movedCount, targetIdUsed);
+
+        return new CalendarSourceDeleteResultDto
+        {
+            Deleted = true,
+            DeletedSourceId = sourceId,
+            MovedEventCount = movedCount,
+            MovedToSourceId = targetIdUsed
+        };
+    }
+
+    public static bool CanDeletePersonalSource(CalendarSource source) =>
+        GetPersonalSourceDeleteBlockReason(source) == null;
+
+    private static string? GetPersonalSourceDeleteBlockReason(CalendarSource source)
+    {
+        if (source.Provider == CalendarSourceProvider.SharedFamily ||
+            source.OwnershipScope == CalendarOwnershipScope.Household)
+        {
+            return "Den gemensamma familjekalendern får inte tas bort.";
+        }
+
+        if (source.IsExternalProvider)
+        {
+            return "Externa kalendrar hanteras via framtida frånkoppling och kan inte tas bort här.";
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Ensures the household has a single shared native PHEW! calendar source and safely associates
     /// existing unowned native events (<c>CalendarSourceId == null &amp;&amp; OwnerFamilyMemberId == null</c>)
