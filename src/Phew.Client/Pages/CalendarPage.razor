@@ -8,7 +8,7 @@
 @inject IJSRuntime JSRuntime
 @inject IServiceProvider ServiceProvider
 
-<PageTitle>Kalender — Vecka @currentWeek.IsoWeek — PHEW!</PageTitle>
+<PageTitle>@GetPageTitle()</PageTitle>
 
 <div class="calendar-page">
     <header class="calendar-page-header">
@@ -23,40 +23,44 @@
             </button>
         </div>
 
-        <nav class="calendar-week-nav" aria-label="Veckonavigering">
+        <CalendarViewSwitcher CurrentView="currentView"
+                              Disabled="@isLoading"
+                              OnViewChanged="HandleViewChangedAsync" />
+
+        <nav class="calendar-week-nav" aria-label="Kalendernavigering">
             <button type="button"
                     class="calendar-week-nav-btn calendar-prev-week-btn"
                     disabled="@isLoading"
-                    aria-label="Föregående vecka"
-                    title="Föregående vecka"
-                    @onclick="LoadPreviousWeekAsync">
+                    aria-label="@GetPreviousNavLabel()"
+                    title="@GetPreviousNavLabel()"
+                    @onclick="LoadPreviousPeriodAsync">
                 <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
 
             <div class="calendar-week-summary">
-                <span class="calendar-week-label">Vecka @currentWeek.IsoWeek, @currentWeek.IsoYear</span>
-                <span class="calendar-week-range">@CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)</span>
+                <span class="calendar-week-label">@GetPeriodHeading()</span>
+                <span class="calendar-week-range">@GetPeriodSubheading()</span>
             </div>
 
             <button type="button"
                     class="calendar-week-nav-btn calendar-next-week-btn"
                     disabled="@isLoading"
-                    aria-label="Nästa vecka"
-                    title="Nästa vecka"
-                    @onclick="LoadNextWeekAsync">
+                    aria-label="@GetNextNavLabel()"
+                    title="@GetNextNavLabel()"
+                    @onclick="LoadNextPeriodAsync">
                 <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
             </button>
         </nav>
 
-        @if (currentWeek.WeekStartDate != CalendarWeek.FromDate(localToday).WeekStartDate)
+        @if (!IsCurrentPeriodToday())
         {
             <div class="calendar-week-today-row">
                 <button type="button"
                         class="calendar-today-week-btn"
                         disabled="@isLoading"
-                        @onclick="LoadCurrentWeekAsync">
+                        @onclick="LoadTodayPeriodAsync">
                     <FluentIcon Value="@(new Icons.Regular.Size16.CalendarLtr())" Color="Color.Custom" CustomColor="currentColor" />
-                    <span>Gå till aktuell vecka</span>
+                    <span>@GetReturnToTodayLabel()</span>
                 </button>
             </div>
         }
@@ -129,30 +133,79 @@
             </div>
         }
 
-        <div class="calendar-days-list" @ref="calendarDaysListRef">
-            @foreach (var date in currentWeek.GetDates())
-            {
-                var dayOccurrences = occurrencesByDate.TryGetValue(date, out var list) ? list : (IReadOnlyList<CalendarOccurrenceDto>)[];
+        @if (currentView == CalendarViewMode.Week)
+        {
+            <div class="calendar-days-list" @ref="calendarDaysListRef">
+                @foreach (var date in currentWeek.GetDates())
+                {
+                    var dayOccurrences = occurrencesByDate.TryGetValue(date, out var list) ? list : (IReadOnlyList<CalendarOccurrenceDto>)[];
 
-                <CalendarDayCard @key="@date.ToString("yyyy-MM-dd")"
-                                 Date="date"
-                                 IsToday="@(date == localToday)"
-                                 DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
-                                 Occurrences="dayOccurrences"
-                                 FamilyMembers="availableFamilyMemberDtos"
-                                 EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
-                                 ExpandedOccurrenceKeys="expandedOccurrenceKeys"
-                                 OnToggleEventExpanded="ToggleEventExpanded"
-                                 OnAddEvent="OpenNewEventForDate"
-                                 OnEditEvent="HandleEditEventRequestedAsync"
-                                 OnDeleteEvent="HandleDeleteEventRequested" />
-            }
-        </div>
+                    <CalendarDayCard @key="@date.ToString("yyyy-MM-dd")"
+                                     Date="date"
+                                     IsToday="@(date == localToday)"
+                                     DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
+                                     Occurrences="dayOccurrences"
+                                     FamilyMembers="availableFamilyMemberDtos"
+                                     EmptyMessage="@GetDayEmptyMessage(date, dayOccurrences.Count)"
+                                     ExpandedOccurrenceKeys="expandedOccurrenceKeys"
+                                     OnToggleEventExpanded="ToggleEventExpanded"
+                                     OnAddEvent="OpenNewEventForDate"
+                                     OnEditEvent="HandleEditEventRequestedAsync"
+                                     OnDeleteEvent="HandleDeleteEventRequested" />
+                }
+            </div>
+        }
+        else if (currentView == CalendarViewMode.Month)
+        {
+            <CalendarMonthView Year="selectedDate.Year"
+                               Month="selectedDate.Month"
+                               Today="localToday"
+                               SelectedDate="selectedDate"
+                               OccurrencesByDate="occurrencesByDate"
+                               FamilyMembers="availableFamilyMemberDtos"
+                               ExpandedOccurrenceKeys="expandedOccurrenceKeys"
+                               DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
+                               EmptyMessage="@GetDayEmptyMessage(selectedDate, occurrencesByDate.TryGetValue(selectedDate, out var selList) ? selList.Count : 0)"
+                               OnSelectDate="HandleMonthDateSelected"
+                               OnAddEvent="OpenNewEventForDate"
+                               OnToggleEventExpanded="ToggleEventExpanded"
+                               OnEditEvent="HandleEditEventRequestedAsync"
+                               OnDeleteEvent="HandleDeleteEventRequested" />
+        }
+        else if (currentView == CalendarViewMode.Day)
+        {
+            var dayOccurrences = occurrencesByDate.TryGetValue(selectedDate, out var dayList) ? dayList : (IReadOnlyList<CalendarOccurrenceDto>)[];
+            <CalendarDayView Date="selectedDate"
+                             Occurrences="dayOccurrences"
+                             FamilyMembers="availableFamilyMemberDtos"
+                             ExpandedOccurrenceKeys="expandedOccurrenceKeys"
+                             DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
+                             OnAddEventAtTime="OpenNewEventForDateAndTime"
+                             OnToggleEventExpanded="ToggleEventExpanded"
+                             OnEditEvent="HandleEditEventRequestedAsync"
+                             OnDeleteEvent="HandleDeleteEventRequested" />
+        }
+        else if (currentView == CalendarViewMode.Agenda)
+        {
+            var (agendaStart, agendaEnd) = GetAgendaPeriodBounds();
+            <CalendarAgendaView PeriodStart="agendaStart"
+                                PeriodEnd="agendaEnd"
+                                Today="localToday"
+                                OccurrencesByDate="occurrencesByDate"
+                                FamilyMembers="availableFamilyMemberDtos"
+                                ExpandedOccurrenceKeys="expandedOccurrenceKeys"
+                                DisableServerMutations="@(!Connectivity.IsEffectivelyOnline)"
+                                OnAddEvent="OpenNewEventForDate"
+                                OnToggleEventExpanded="ToggleEventExpanded"
+                                OnEditEvent="HandleEditEventRequestedAsync"
+                                OnDeleteEvent="HandleDeleteEventRequested" />
+        }
     }
 </div>
 
 <CalendarEventFormModal IsVisible="showEventFormModal"
                         InitialDate="formInitialDate"
+                        InitialStartTime="formInitialStartTime"
                         EditScope="formEditScope"
                         OccurrenceToEdit="formOccurrenceToEdit"
                         SeriesEventToEdit="formSeriesEventToEdit"
@@ -182,6 +235,8 @@
     [SupplyParameterFromQuery(Name = "datum")] public string? DateQuery { get; set; }
 
     private DateOnly localToday;
+    private DateOnly selectedDate;
+    private CalendarViewMode currentView = CalendarViewMode.Week;
     private CalendarWeek currentWeek;
     private bool isLoading = true;
     private bool isOfflineUncachedWeek;
@@ -206,6 +261,7 @@
 
     private bool showEventFormModal;
     private DateOnly formInitialDate;
+    private TimeOnly? formInitialStartTime;
     private CalendarEditScope formEditScope = CalendarEditScope.NewEvent;
     private CalendarOccurrenceDto? formOccurrenceToEdit;
     private CalendarEventDetailDto? formSeriesEventToEdit;
@@ -233,6 +289,7 @@
 
         localToday = LocalDateSyncService.CurrentDate;
         var initialDate = ParseQueryDateOrDefault(DateQuery, localToday);
+        selectedDate = initialDate;
         currentWeek = CalendarWeek.FromDate(initialDate);
 
         LocalDateSyncService.OnDateChanged += HandleLocalDateChanged;
@@ -254,10 +311,11 @@
             DateOnly.TryParseExact(DateQuery.Trim(), "yyyy-MM-dd", out var queriedDate))
         {
             var requestedWeek = CalendarWeek.FromDate(queriedDate);
-            if (requestedWeek.WeekStartDate != currentWeek.WeekStartDate && !isLoading)
+            if (queriedDate != selectedDate && !isLoading)
             {
+                selectedDate = queriedDate;
                 currentWeek = requestedWeek;
-                await LoadWeekAsync(currentWeek.WeekStartDate);
+                await LoadActiveViewAsync(selectedDate);
             }
         }
     }
@@ -415,9 +473,221 @@
         }
     }
 
-    private Task LoadPreviousWeekAsync() => LoadWeekAsync(currentWeek.PreviousWeek().WeekStartDate);
-    private Task LoadNextWeekAsync() => LoadWeekAsync(currentWeek.NextWeek().WeekStartDate);
-    private Task LoadCurrentWeekAsync() => LoadWeekAsync(localToday);
+    private Task LoadPreviousPeriodAsync() => currentView switch
+    {
+        CalendarViewMode.Day => LoadActiveViewAsync(selectedDate.AddDays(-1)),
+        CalendarViewMode.Month => LoadActiveViewAsync(CalendarMonthGrid.AddMonthsClamped(selectedDate, -1)),
+        CalendarViewMode.Agenda => LoadActiveViewAsync(selectedDate.AddDays(-28)),
+        _ => LoadActiveViewAsync(currentWeek.PreviousWeek().WeekStartDate)
+    };
+
+    private Task LoadNextPeriodAsync() => currentView switch
+    {
+        CalendarViewMode.Day => LoadActiveViewAsync(selectedDate.AddDays(1)),
+        CalendarViewMode.Month => LoadActiveViewAsync(CalendarMonthGrid.AddMonthsClamped(selectedDate, 1)),
+        CalendarViewMode.Agenda => LoadActiveViewAsync(selectedDate.AddDays(28)),
+        _ => LoadActiveViewAsync(currentWeek.NextWeek().WeekStartDate)
+    };
+
+    private Task LoadTodayPeriodAsync() => LoadActiveViewAsync(localToday);
+
+    private async Task HandleViewChangedAsync(CalendarViewMode nextView)
+    {
+        if (nextView == currentView)
+            return;
+
+        currentView = nextView;
+        await LoadActiveViewAsync(selectedDate, preserveFeedback: true);
+    }
+
+    private void HandleMonthDateSelected(DateOnly date)
+    {
+        var monthChanged = date.Year != selectedDate.Year || date.Month != selectedDate.Month;
+        selectedDate = date;
+        currentWeek = CalendarWeek.FromDate(date);
+        if (monthChanged)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadActiveViewAsync(selectedDate, preserveFeedback: true);
+                if (!_isDisposed) StateHasChanged();
+            });
+        }
+    }
+
+    private async Task LoadActiveViewAsync(DateOnly anchorDate, bool preserveFeedback = false)
+    {
+        selectedDate = anchorDate;
+        currentWeek = CalendarWeek.FromDate(anchorDate);
+
+        if (currentView == CalendarViewMode.Week)
+        {
+            await LoadWeekAsync(anchorDate, preserveFeedback);
+            return;
+        }
+
+        await LoadRangeViewAsync(anchorDate, preserveFeedback);
+    }
+
+    private (DateOnly Start, DateOnly End) GetAgendaPeriodBounds()
+    {
+        var start = CalendarWeek.FromDate(selectedDate).WeekStartDate;
+        return (start, start.AddDays(27));
+    }
+
+    private async Task LoadRangeViewAsync(DateOnly anchorDate, bool preserveFeedback = false)
+    {
+        isLoading = true;
+        if (!preserveFeedback) feedback.Clear();
+
+        DateOnly rangeStart;
+        DateOnly rangeEnd;
+
+        switch (currentView)
+        {
+            case CalendarViewMode.Day:
+                rangeStart = anchorDate;
+                rangeEnd = anchorDate;
+                break;
+            case CalendarViewMode.Month:
+                var first = new DateOnly(anchorDate.Year, anchorDate.Month, 1);
+                var last = first.AddMonths(1).AddDays(-1);
+                rangeStart = CalendarWeek.FromDate(first).WeekStartDate;
+                rangeEnd = CalendarWeek.FromDate(last).WeekEndDate;
+                break;
+            case CalendarViewMode.Agenda:
+            default:
+                (rangeStart, rangeEnd) = GetAgendaPeriodBounds();
+                break;
+        }
+
+        try
+        {
+            var result = await ApiClient.GetCalendarRangeAsync(
+                rangeStart,
+                rangeEnd,
+                activeMemberContext.ActiveFamilyMemberId);
+
+            isOfflineUncachedWeek = result.FromCache && !result.HasAnyCachedData;
+            allWeekOccurrences = result.Occurrences;
+            unfilteredCountByDate = result.Occurrences
+                .GroupBy(o => o.Date)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            if (result.Sources.Count > 0)
+            {
+                calendarSources = result.Sources.ToList();
+            }
+            else if (Connectivity.IsEffectivelyOnline)
+            {
+                var sourcesResponse = await ApiClient.GetCalendarSourcesAsync();
+                if (sourcesResponse != null)
+                {
+                    calendarSources = sourcesResponse.Sources;
+                }
+            }
+
+            if (result.FamilyMembers.Count > 0)
+            {
+                availableFamilyMemberDtos = result.FamilyMembers.ToList();
+                availableFamilyMembers = availableFamilyMemberDtos
+                    .Select(m => new FamilyMember
+                    {
+                        Id = m.Id,
+                        Name = m.Name,
+                        ColorKey = m.ColorKey,
+                        IsActive = m.IsActive,
+                        SortOrder = m.SortOrder
+                    })
+                    .ToList();
+            }
+
+            var activeIds = GetActiveMemberIds();
+            if (activeMemberContext.Reconcile(activeIds))
+            {
+                var resolved = CalendarFilterPresets.ResolveOnProfileSwitch(
+                    activeFilterPreset,
+                    hasCustomFilterOverride,
+                    activeMemberContext.ActiveFamilyMemberId,
+                    timelineCriteria);
+                activeFilterPreset = resolved.Preset;
+                timelineCriteria = resolved.Criteria;
+            }
+
+            filterState = CalendarMemberFilter.Reconcile(filterState, activeIds);
+            ApplyFilter();
+        }
+        catch
+        {
+            feedback.ShowError("Kunde inte läsa in kalenderhändelser. Försök igen.");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private string GetPageTitle() => currentView switch
+    {
+        CalendarViewMode.Day => $"Kalender — {CalendarDisplayHelper.FormatDayHeadingSentenceCase(selectedDate)} — PHEW!",
+        CalendarViewMode.Month => $"Kalender — {CalendarMonthGrid.FormatMonthYearSwedish(selectedDate.Year, selectedDate.Month)} — PHEW!",
+        CalendarViewMode.Agenda => "Kalender — Agenda — PHEW!",
+        _ => $"Kalender — Vecka {currentWeek.IsoWeek} — PHEW!"
+    };
+
+    private string GetPeriodHeading() => currentView switch
+    {
+        CalendarViewMode.Day => $"{CalendarDisplayHelper.FormatDayHeadingSentenceCase(selectedDate)} {selectedDate.Year}",
+        CalendarViewMode.Month => CalendarMonthGrid.FormatMonthYearSwedish(selectedDate.Year, selectedDate.Month),
+        CalendarViewMode.Agenda => "Agenda",
+        _ => $"Vecka {currentWeek.IsoWeek}, {currentWeek.IsoYear}"
+    };
+
+    private string GetPeriodSubheading() => currentView switch
+    {
+        CalendarViewMode.Day => $"Vecka {currentWeek.IsoWeek}",
+        CalendarViewMode.Month => $"Vecka {CalendarWeek.FromDate(new DateOnly(selectedDate.Year, selectedDate.Month, 1)).IsoWeek}–{CalendarWeek.FromDate(new DateOnly(selectedDate.Year, selectedDate.Month, 1).AddMonths(1).AddDays(-1)).IsoWeek}",
+        CalendarViewMode.Agenda => FormatAgendaRangeLabel(),
+        _ => CalendarDisplayHelper.FormatCompactDateRangeSwedish(currentWeek)
+    };
+
+    private string FormatAgendaRangeLabel()
+    {
+        var (start, end) = GetAgendaPeriodBounds();
+        return $"{CalendarDisplayHelper.FormatShortDateSwedish(start)} – {CalendarDisplayHelper.FormatShortDateSwedish(end)}";
+    }
+
+    private string GetPreviousNavLabel() => currentView switch
+    {
+        CalendarViewMode.Day => "Föregående dag",
+        CalendarViewMode.Month => "Föregående månad",
+        CalendarViewMode.Agenda => "Föregående period",
+        _ => "Föregående vecka"
+    };
+
+    private string GetNextNavLabel() => currentView switch
+    {
+        CalendarViewMode.Day => "Nästa dag",
+        CalendarViewMode.Month => "Nästa månad",
+        CalendarViewMode.Agenda => "Nästa period",
+        _ => "Nästa vecka"
+    };
+
+    private bool IsCurrentPeriodToday() => currentView switch
+    {
+        CalendarViewMode.Day => selectedDate == localToday,
+        CalendarViewMode.Month => selectedDate.Year == localToday.Year && selectedDate.Month == localToday.Month,
+        CalendarViewMode.Agenda => CalendarWeek.FromDate(selectedDate).WeekStartDate == CalendarWeek.FromDate(localToday).WeekStartDate,
+        _ => currentWeek.WeekStartDate == CalendarWeek.FromDate(localToday).WeekStartDate
+    };
+
+    private string GetReturnToTodayLabel() => currentView switch
+    {
+        CalendarViewMode.Day => "Gå till idag",
+        CalendarViewMode.Month => "Gå till aktuell månad",
+        CalendarViewMode.Agenda => "Gå till denna vecka",
+        _ => "Gå till aktuell vecka"
+    };
 
     private async Task AttachSwipeGestureAsync()
     {
@@ -444,8 +714,8 @@
         if (_isDisposed || isLoading || showEventFormModal || showRecurringScopeDialog || showDeleteOneTimeConfirm)
             return;
 
-        if (direction > 0) await LoadNextWeekAsync();
-        else if (direction < 0) await LoadPreviousWeekAsync();
+        if (direction > 0) await LoadNextPeriodAsync();
+        else if (direction < 0) await LoadPreviousPeriodAsync();
         else return;
 
         if (!_isDisposed) StateHasChanged();
@@ -588,6 +858,11 @@
         catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
         {
         }
+
+        if (currentView != CalendarViewMode.Week && Connectivity.IsEffectivelyOnline)
+        {
+            await LoadActiveViewAsync(selectedDate, preserveFeedback: true);
+        }
     }
 
     private Task HandleTimelineCriteriaChangedAsync(CalendarFilterCriteria updatedCriteria)
@@ -633,6 +908,12 @@
 
     private void OpenNewEventForDefaultDate()
     {
+        if (currentView != CalendarViewMode.Week)
+        {
+            OpenNewEventForDate(selectedDate);
+            return;
+        }
+
         var defaultDate = currentWeek.WeekStartDate <= localToday && localToday <= currentWeek.WeekEndDate
             ? localToday
             : currentWeek.WeekStartDate;
@@ -647,9 +928,13 @@
         }
     }
 
-    private void OpenNewEventForDate(DateOnly date)
+    private void OpenNewEventForDate(DateOnly date) =>
+        OpenNewEventForDateAndTime((date, null));
+
+    private void OpenNewEventForDateAndTime((DateOnly Date, TimeOnly? StartTime) target)
     {
-        formInitialDate = date;
+        formInitialDate = target.Date;
+        formInitialStartTime = target.StartTime;
         formEditScope = CalendarEditScope.NewEvent;
         formOccurrenceToEdit = null;
         formSeriesEventToEdit = null;
@@ -859,16 +1144,16 @@
     private async Task HandleEventSavedAsync(DateOnly savedDate)
     {
         CloseEventFormModal();
-        var targetWeek = CalendarWeek.FromDate(savedDate);
         feedback.ShowSuccess(Connectivity.IsEffectivelyOnline
             ? "Händelsen sparades."
             : "Händelsen sparades lokalt och synkas när anslutningen återkommer.");
-        await LoadWeekAsync(targetWeek.WeekStartDate, preserveFeedback: true);
+        await LoadActiveViewAsync(savedDate, preserveFeedback: true);
     }
 
     private void CloseEventFormModal()
     {
         showEventFormModal = false;
+        formInitialStartTime = null;
         formOccurrenceToEdit = null;
         formSeriesEventToEdit = null;
         formPendingOpIdToEdit = null;
@@ -894,7 +1179,7 @@
         _ = InvokeAsync(async () =>
         {
             if (_isDisposed) return;
-            await LoadWeekAsync(currentWeek.WeekStartDate, preserveFeedback: true);
+            await LoadActiveViewAsync(selectedDate, preserveFeedback: true);
             StateHasChanged();
         });
     }
@@ -910,7 +1195,7 @@
             rejectedOfflineEvents = await ApiClient.GetRejectedSingleEventsAsync();
             if (flushed > 0)
             {
-                await LoadWeekAsync(currentWeek.WeekStartDate, preserveFeedback: true);
+                await LoadActiveViewAsync(selectedDate, preserveFeedback: true);
             }
             StateHasChanged();
         });

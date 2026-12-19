@@ -1,0 +1,143 @@
+@using System.Globalization
+@using Phew.Core.Models
+
+@{
+    var memberLookup = CalendarDisplayHelper.BuildMemberLookup(FamilyMembers);
+    var orderedAll = CalendarDisplayHelper.OrderOccurrences(Occurrences);
+    var allDayEvents = orderedAll.Where(o => o.IsAllDay).ToList();
+    var timedBlocks = CalendarDayTimelineLayout.LayoutTimedEvents(orderedAll);
+}
+
+<div class="calendar-day-timeline-view" data-date="@Date.ToString("yyyy-MM-dd")">
+    <section class="calendar-day-allday-section" aria-label="Heldagshändelser">
+        <div class="calendar-day-allday-header">
+            <span class="calendar-day-allday-label">Heldag</span>
+            <button type="button"
+                    class="calendar-day-add-btn"
+                    aria-label="Ny heldagshändelse"
+                    @onclick="@(() => OnAddEventAtTime.InvokeAsync((Date, null)))">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Lägg till</span>
+            </button>
+        </div>
+
+        @if (allDayEvents.Count == 0)
+        {
+            <p class="calendar-day-empty is-compact">Inga heldagshändelser</p>
+        }
+        else
+        {
+            <ul class="calendar-events-list">
+                @foreach (var occ in allDayEvents)
+                {
+                    var occKey = CalendarDisplayHelper.GetOccurrenceKey(occ);
+                    <CalendarEventCard @key="occKey"
+                                       Occurrence="occ"
+                                       MemberLookup="memberLookup"
+                                       IsExpanded="ExpandedOccurrenceKeys.Contains(occKey)"
+                                       ShowEditDeleteActions="@(!DisableServerMutations || occ.CalendarEventId < 0)"
+                                       OnToggleExpanded="OnToggleEventExpanded"
+                                       OnEdit="OnEditEvent"
+                                       OnDelete="OnDeleteEvent" />
+                }
+            </ul>
+        }
+    </section>
+
+    <div class="calendar-day-timeline-card">
+        <div class="calendar-day-timeline-grid" style="@($"height: {24 * HourHeightPx}px;")">
+            @for (var hour = 0; hour < 24; hour++)
+            {
+                var capturedHour = hour;
+                var topPx = hour * HourHeightPx;
+                <div class="calendar-day-hour-row" style="@($"top: {topPx}px; height: {HourHeightPx}px;")">
+                    <span class="calendar-day-hour-label">@($"{hour:00}:00")</span>
+                    <button type="button"
+                            class="calendar-day-hour-slot-btn"
+                            aria-label="@($"Skapa händelse kl. {hour:00}:00")"
+                            @onclick="@(() => OnAddEventAtTime.InvokeAsync((Date, new TimeOnly(capturedHour, 0))))"></button>
+                </div>
+            }
+
+            <div class="calendar-day-events-overlay">
+                @foreach (var block in timedBlocks)
+                {
+                    var occ = block.Occurrence;
+                    var occKey = CalendarDisplayHelper.GetOccurrenceKey(occ);
+                    var topPx = (block.StartMinutes / 60.0) * HourHeightPx;
+                    var heightPx = Math.Max(28.0, ((block.EndMinutes - block.StartMinutes) / 60.0) * HourHeightPx);
+                    var widthPct = 100.0 / block.TotalColumns;
+                    var leftPct = block.ColumnIndex * widthPct;
+                    var colorHex = ResolvePrimaryColorHex(occ, memberLookup);
+                    var isSelected = selectedBlockKey == occKey;
+
+                    <button type="button"
+                            data-event-id="@occ.CalendarEventId"
+                            data-occurrence-key="@occKey"
+                            class="calendar-day-timed-block @(isSelected ? "is-selected" : "")"
+                            style="@($"top: {topPx.ToString("0.##", CultureInfo.InvariantCulture)}px; height: {heightPx.ToString("0.##", CultureInfo.InvariantCulture)}px; left: calc({leftPct.ToString("0.##", CultureInfo.InvariantCulture)}% + 2px); width: calc({widthPct.ToString("0.##", CultureInfo.InvariantCulture)}% - 4px); --block-color: {colorHex};")"
+                            @onclick="@(() => ToggleBlockSelectedAsync(occKey))">
+                        <span class="calendar-day-timed-title">@occ.Title</span>
+                        <span class="calendar-day-timed-time">
+                            @CalendarDisplayHelper.FormatTimeRange(false, occ.StartTime, occ.EndTime)
+                        </span>
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(selectedBlockKey))
+    {
+        var selectedOcc = orderedAll.FirstOrDefault(o => CalendarDisplayHelper.GetOccurrenceKey(o) == selectedBlockKey);
+        if (selectedOcc != null)
+        {
+            <section class="calendar-day-selected-detail" aria-label="Vald händelse">
+                <ul class="calendar-events-list">
+                    <CalendarEventCard Occurrence="selectedOcc"
+                                       MemberLookup="memberLookup"
+                                       IsExpanded="true"
+                                       ShowEditDeleteActions="@(!DisableServerMutations || selectedOcc.CalendarEventId < 0)"
+                                       OnToggleExpanded="@(_ => { selectedBlockKey = null; return Task.CompletedTask; })"
+                                       OnEdit="OnEditEvent"
+                                       OnDelete="OnDeleteEvent" />
+                </ul>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private const int HourHeightPx = 56;
+    private string? selectedBlockKey;
+
+    [Parameter] public DateOnly Date { get; set; }
+    [Parameter] public IReadOnlyList<CalendarOccurrenceDto> Occurrences { get; set; } = [];
+    [Parameter] public IReadOnlyList<FamilyMemberSummaryDto> FamilyMembers { get; set; } = [];
+    [Parameter] public IReadOnlySet<string> ExpandedOccurrenceKeys { get; set; } = new HashSet<string>();
+    [Parameter] public bool DisableServerMutations { get; set; }
+    [Parameter] public EventCallback<(DateOnly Date, TimeOnly? StartTime)> OnAddEventAtTime { get; set; }
+    [Parameter] public EventCallback<string> OnToggleEventExpanded { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnEditEvent { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnDeleteEvent { get; set; }
+
+    private Task ToggleBlockSelectedAsync(string key)
+    {
+        selectedBlockKey = selectedBlockKey == key ? null : key;
+        return Task.CompletedTask;
+    }
+
+    private static string ResolvePrimaryColorHex(
+        CalendarOccurrenceDto occ,
+        IReadOnlyDictionary<int, FamilyMemberSummaryDto> memberLookup)
+    {
+        var participants = CalendarDisplayHelper.ResolveParticipants(occ, memberLookup);
+        if (participants.Count > 0)
+            return participants[0].ColorHex;
+
+        if (!string.IsNullOrWhiteSpace(occ.SourceColorKey))
+            return FamilyMemberColorPalette.ResolveOrDefault(occ.SourceColorKey).Hex;
+
+        return FamilyMemberColorPalette.ResolveOrDefault(FamilyMemberColorPalette.DefaultKey).Hex;
+    }
+}

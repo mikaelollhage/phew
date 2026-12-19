@@ -1,0 +1,91 @@
+@using Phew.Core.Models
+
+@{
+    var memberLookup = CalendarDisplayHelper.BuildMemberLookup(FamilyMembers);
+    var activeDates = OccurrencesByDate
+        .Where(kv => kv.Key >= PeriodStart && kv.Key <= PeriodEnd && kv.Value.Count > 0)
+        .OrderBy(kv => kv.Key)
+        .ToList();
+
+    var thisWeek = CalendarWeek.FromDate(Today);
+    var nextWeek = thisWeek.NextWeek();
+
+    var groups = activeDates
+        .GroupBy(kv =>
+        {
+            if (kv.Key >= thisWeek.WeekStartDate && kv.Key <= thisWeek.WeekEndDate)
+                return "Den här veckan";
+            if (kv.Key >= nextWeek.WeekStartDate && kv.Key <= nextWeek.WeekEndDate)
+                return "Nästa vecka";
+            return kv.Key < thisWeek.WeekStartDate ? "Tidigare" : "Senare";
+        })
+        .ToList();
+}
+
+<div class="calendar-agenda-view">
+    @if (groups.Count == 0)
+    {
+        <div class="detail-card calendar-agenda-empty-card">
+            <p class="calendar-day-empty">@EmptyMessage</p>
+            <button type="button"
+                    class="btn-secondary-custom btn-md"
+                    @onclick="@(() => OnAddEvent.InvokeAsync(PeriodStart))">
+                + Ny händelse
+            </button>
+        </div>
+    }
+    else
+    {
+        @foreach (var sectionGroup in groups)
+        {
+            <section class="calendar-agenda-section" aria-label="@sectionGroup.Key">
+                <h2 class="calendar-agenda-section-title">@sectionGroup.Key</h2>
+
+                <div class="calendar-agenda-days">
+                    @foreach (var dayEntry in sectionGroup)
+                    {
+                        var date = dayEntry.Key;
+                        var ordered = CalendarDisplayHelper.OrderOccurrences(dayEntry.Value);
+
+                        <div class="calendar-agenda-day-row" data-date="@date.ToString("yyyy-MM-dd")">
+                            <div class="calendar-agenda-date-col @(date == Today ? "is-today" : "")">
+                                <span class="calendar-agenda-weekday">@CalendarDisplayHelper.GetShortSwedishDayName(date)</span>
+                                <span class="calendar-agenda-daymonth">@CalendarDisplayHelper.FormatShortDateSwedish(date)</span>
+                            </div>
+
+                            <ul class="calendar-events-list calendar-agenda-events-col">
+                                @foreach (var occ in ordered)
+                                {
+                                    var occKey = CalendarDisplayHelper.GetOccurrenceKey(occ);
+                                    <CalendarEventCard @key="occKey"
+                                                       Occurrence="occ"
+                                                       MemberLookup="memberLookup"
+                                                       IsExpanded="ExpandedOccurrenceKeys.Contains(occKey)"
+                                                       ShowEditDeleteActions="@(!DisableServerMutations || occ.CalendarEventId < 0)"
+                                                       OnToggleExpanded="OnToggleEventExpanded"
+                                                       OnEdit="OnEditEvent"
+                                                       OnDelete="OnDeleteEvent" />
+                                }
+                            </ul>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public DateOnly PeriodStart { get; set; }
+    [Parameter] public DateOnly PeriodEnd { get; set; }
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public IReadOnlyDictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> OccurrencesByDate { get; set; } = new Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>>();
+    [Parameter] public IReadOnlyList<FamilyMemberSummaryDto> FamilyMembers { get; set; } = [];
+    [Parameter] public IReadOnlySet<string> ExpandedOccurrenceKeys { get; set; } = new HashSet<string>();
+    [Parameter] public bool DisableServerMutations { get; set; }
+    [Parameter] public string EmptyMessage { get; set; } = "Inga kommande aktiviteter under denna period.";
+    [Parameter] public EventCallback<DateOnly> OnAddEvent { get; set; }
+    [Parameter] public EventCallback<string> OnToggleEventExpanded { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnEditEvent { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnDeleteEvent { get; set; }
+}

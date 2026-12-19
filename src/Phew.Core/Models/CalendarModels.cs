@@ -27,6 +27,9 @@ public sealed record CalendarOccurrenceDto
     public int? CalendarSourceId { get; init; }
     public int? OwnerFamilyMemberId { get; init; }
     public CalendarVisibility Visibility { get; init; } = CalendarVisibility.Family;
+    public bool IsExternal { get; init; }
+    public string? SourceDisplayName { get; init; }
+    public string? SourceColorKey { get; init; }
     public string? PendingOpId { get; init; }
     public bool CanMutateLocally { get; init; }
 }

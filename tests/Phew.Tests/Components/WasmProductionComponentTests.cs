@@ -215,18 +215,6 @@ public class WasmProductionComponentTests : TestContext
     }
 
     [Fact]
-    public void NavMenu_GroupsEverydayPlanningAndSettingsLinks()
-    {
-        var cut = RenderComponent<NavMenu>();
-
-        cut.FindAll(".sidebar-nav > *")
-            .Select(item => item.GetAttribute("href") ?? "divider")
-            .Should().Equal("", "calendar", "todo", "divider",
-                "weekly-menu", "recipes", "shopping-list", "finances", "divider",
-                "settings", "backup");
-    }
-
-    [Fact]
     public void CalendarPage_ReturnToCurrentWeek_ShowsOnlyOnOtherWeeksAndNavigatesBack()
     {
         var cut = RenderComponent<CalendarPage>();

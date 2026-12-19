@@ -679,6 +679,164 @@ public sealed class CalendarAndMenuClient
         }
     }
 
+    public sealed record CalendarRangeResult(
+        IReadOnlyList<CalendarOccurrenceDto> Occurrences,
+        IReadOnlyList<CalendarSourceDto> Sources,
+        IReadOnlyList<FamilyMemberSummaryDto> FamilyMembers,
+        bool FromCache,
+        bool HasAnyCachedData);
+
+    /// <summary>
+    /// Loads occurrences for an arbitrary date range (Month, Day, Agenda) using /api/v1/calendar/timeline
+    /// when online, and gracefully falling back to cached weekly snapshots + pending local events when offline.
+    /// </summary>
+    public async Task<CalendarRangeResult> GetCalendarRangeAsync(
+        DateOnly rangeStart,
+        DateOnly rangeEnd,
+        int? activeFamilyMemberId = null,
+        CancellationToken ct = default)
+    {
+        var timeline = await GetCalendarTimelineAsync(
+            rangeStart,
+            rangeEnd,
+            CalendarFilterCriteria.All(activeFamilyMemberId),
+            ct);
+
+        var pending = await GetPendingEnvelopeAsync();
+        var rejected = await GetRejectedSingleEventsAsync();
+        _connectivity?.UpdateModuleSyncState("calendar", isSyncing: false, pendingCount: pending.Count, unresolvedConflictCount: rejected.Count);
+
+        if (timeline != null)
+        {
+            _connectivity?.UpdateServerReachable(true);
+            _connectivity?.RecordSuccessfulSync();
+
+            var members = timeline.FamilyMembers;
+            if (members.Count > 0)
+            {
+                await SaveCachedAsync(FamilyMembersCacheKey, members);
+            }
+
+            var memberLookup = members.ToDictionary(m => m.Id, m => m.Name);
+            var sourceLookup = timeline.Sources.ToDictionary(s => s.Id);
+
+            var occurrences = timeline.Items
+                .Select(item => MapTimelineItemToOccurrence(item, memberLookup, sourceLookup))
+                .ToList();
+
+            var pendingInRange = ProjectPendingOccurrences(pending, rangeStart, rangeEnd, members);
+            if (pendingInRange.Count > 0)
+            {
+                occurrences.AddRange(pendingInRange);
+            }
+
+            return new CalendarRangeResult(
+                Occurrences: occurrences,
+                Sources: timeline.Sources,
+                FamilyMembers: members,
+                FromCache: false,
+                HasAnyCachedData: true);
+        }
+
+        // Offline / fallback: assemble from cached weekly snapshots covering [rangeStart, rangeEnd]
+        var cachedMembers = await GetCachedAsync<List<FamilyMemberSummaryDto>>(FamilyMembersCacheKey) ?? new List<FamilyMemberSummaryDto>();
+        var collected = new List<CalendarOccurrenceDto>();
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        var hasAnyWeekCache = false;
+
+        var firstWeek = CalendarWeek.FromDate(rangeStart);
+        var lastWeek = CalendarWeek.FromDate(rangeEnd);
+        for (var ws = firstWeek.WeekStartDate; ws <= lastWeek.WeekStartDate; ws = ws.AddDays(7))
+        {
+            var weekCache = await GetCachedAsync<CalendarWeekResponseDto>($"calendar_week_{ws:yyyy-MM-dd}");
+            if (weekCache == null)
+                continue;
+
+            hasAnyWeekCache = true;
+            if (cachedMembers.Count == 0 && weekCache.FamilyMembers.Count > 0)
+            {
+                cachedMembers = weekCache.FamilyMembers;
+            }
+
+            foreach (var occ in weekCache.Occurrences)
+            {
+                if (occ.Date < rangeStart || occ.Date > rangeEnd)
+                    continue;
+
+                var key = $"{occ.CalendarEventId}:{occ.OriginalDate:yyyy-MM-dd}:{occ.Date:yyyy-MM-dd}";
+                if (seenKeys.Add(key))
+                {
+                    collected.Add(occ);
+                }
+            }
+        }
+
+        var pendingOffline = ProjectPendingOccurrences(pending, rangeStart, rangeEnd, cachedMembers);
+        if (pendingOffline.Count > 0)
+        {
+            collected.AddRange(pendingOffline);
+        }
+
+        return new CalendarRangeResult(
+            Occurrences: collected,
+            Sources: Array.Empty<CalendarSourceDto>(),
+            FamilyMembers: cachedMembers,
+            FromCache: true,
+            HasAnyCachedData: hasAnyWeekCache || pendingOffline.Count > 0);
+    }
+
+    private static CalendarOccurrenceDto MapTimelineItemToOccurrence(
+        CalendarTimelineItem item,
+        IReadOnlyDictionary<int, string> memberNamesById,
+        IReadOnlyDictionary<int, CalendarSourceDto> sourcesById)
+    {
+        var names = new List<string>();
+        foreach (var id in item.ParticipantMemberIds)
+        {
+            if (memberNamesById.TryGetValue(id, out var name) && !string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        if (names.Count == 0 && item.LegacyFamilyMemberNames.Count > 0)
+        {
+            names.AddRange(item.LegacyFamilyMemberNames);
+        }
+
+        CalendarSourceDto? source = null;
+        if (item.CalendarSourceId.HasValue)
+        {
+            sourcesById.TryGetValue(item.CalendarSourceId.Value, out source);
+        }
+
+        return new CalendarOccurrenceDto
+        {
+            CalendarEventId = item.Origin == CalendarEventOrigin.Native
+                ? (item.NativeCalendarEventId ?? 0)
+                : -(item.ExternalCalendarEventId ?? 1) - 100000,
+            Date = item.Date,
+            OriginalDate = item.Date,
+            IsRecurring = false,
+            IsException = false,
+            IsMoved = false,
+            Title = item.Title,
+            IsAllDay = item.IsAllDay,
+            StartTime = item.StartTime,
+            EndTime = item.EndTime,
+            Location = item.Location,
+            Notes = item.Notes,
+            FamilyMembers = names,
+            ParticipantMemberIds = item.ParticipantMemberIds,
+            CalendarSourceId = item.CalendarSourceId,
+            OwnerFamilyMemberId = item.OwnerFamilyMemberId,
+            Visibility = item.EffectiveVisibility,
+            IsExternal = item.Origin == CalendarEventOrigin.External,
+            SourceDisplayName = item.SourceDisplayName ?? source?.DisplayName,
+            SourceColorKey = item.ColorKey ?? source?.EffectiveColorKey
+        };
+    }
+
     public async Task<CalendarSourcesResponseDto?> GetCalendarSourcesAsync(CancellationToken ct = default)
     {
         try

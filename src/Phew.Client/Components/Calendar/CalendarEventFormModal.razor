@@ -363,6 +363,7 @@
 @code {
     [Parameter] public bool IsVisible { get; set; }
     [Parameter] public DateOnly InitialDate { get; set; }
+    [Parameter] public TimeOnly? InitialStartTime { get; set; }
     [Parameter] public CalendarEditScope EditScope { get; set; } = CalendarEditScope.NewEvent;
     [Parameter] public CalendarOccurrenceDto? OccurrenceToEdit { get; set; }
     [Parameter] public CalendarEventDetailDto? SeriesEventToEdit { get; set; }
@@ -511,7 +512,7 @@
             title = string.Empty;
             dateString = InitialDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             isAllDay = false;
-            startTimeString = "09:00";
+            startTimeString = InitialStartTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "09:00";
             endTimeString = string.Empty;
             location = null;
             notes = null;

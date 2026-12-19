@@ -1,0 +1,39 @@
+@using Phew.Core.Models
+
+<nav class="calendar-view-switcher" role="tablist" aria-label="Kalendervy">
+    @foreach (var option in ViewOptions)
+    {
+        var isActive = CurrentView == option.Mode;
+        <button type="button"
+                role="tab"
+                class="calendar-view-tab @(isActive ? "is-active" : "")"
+                data-view="@option.Key"
+                aria-selected="@(isActive ? "true" : "false")"
+                disabled="@Disabled"
+                @onclick="@(() => SelectViewAsync(option.Mode))">
+            @option.Label
+        </button>
+    }
+</nav>
+
+@code {
+    private static readonly (CalendarViewMode Mode, string Key, string Label)[] ViewOptions =
+    [
+        (CalendarViewMode.Day, "day", "Dag"),
+        (CalendarViewMode.Week, "week", "Vecka"),
+        (CalendarViewMode.Month, "month", "Månad"),
+        (CalendarViewMode.Agenda, "agenda", "Agenda")
+    ];
+
+    [Parameter] public CalendarViewMode CurrentView { get; set; } = CalendarViewMode.Week;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<CalendarViewMode> OnViewChanged { get; set; }
+
+    private Task SelectViewAsync(CalendarViewMode mode)
+    {
+        if (mode == CurrentView || !OnViewChanged.HasDelegate)
+            return Task.CompletedTask;
+
+        return OnViewChanged.InvokeAsync(mode);
+    }
+}

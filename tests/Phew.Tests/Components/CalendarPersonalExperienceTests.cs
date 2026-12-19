@@ -34,6 +34,134 @@ public class CalendarPersonalExperienceTests : TestContext
     }
 
     [Fact]
+    public void CalendarPage_ViewSwitcher_ShouldSwitchAcrossAllFourViewsAndPreserveDateAndFilterContext()
+    {
+        var anchorDate = new DateOnly(2026, 12, 16);
+        var week = CalendarWeek.FromDate(anchorDate);
+
+        _httpHandler.MapGet("/api/v1/calendar/week", () => new CalendarWeekResponseDto
+        {
+            WeekStartDate = week.WeekStartDate,
+            WeekEndDate = week.WeekEndDate,
+            FamilyMembers =
+            [
+                new FamilyMemberSummaryDto { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+                new FamilyMemberSummaryDto { Id = 2, Name = "Ebba", ColorKey = "lavender", IsActive = true, SortOrder = 2 }
+            ],
+            Occurrences =
+            [
+                new CalendarOccurrenceDto
+                {
+                    CalendarEventId = 101,
+                    Title = "Innebandy",
+                    Date = anchorDate,
+                    OriginalDate = anchorDate,
+                    StartTime = new TimeOnly(16, 45),
+                    EndTime = new TimeOnly(18, 0),
+                    ParticipantMemberIds = [2],
+                    FamilyMembers = ["Ebba"]
+                }
+            ]
+        });
+
+        _httpHandler.MapGet("/api/v1/calendar/sources", () => new CalendarSourcesResponseDto
+        {
+            Sources =
+            [
+                new CalendarSourceDto
+                {
+                    Id = 1,
+                    Provider = CalendarSourceProvider.SharedFamily,
+                    OwnershipScope = CalendarOwnershipScope.Household,
+                    DisplayName = "Familjekalender",
+                    EffectiveColorKey = "sage",
+                    IsEnabled = true
+                }
+            ]
+        });
+
+        _httpHandler.MapGet("/api/v1/calendar/timeline", () => new CalendarTimelineResponseDto
+        {
+            RangeStart = new DateOnly(2026, 11, 30),
+            RangeEnd = new DateOnly(2027, 1, 3),
+            FamilyMembers =
+            [
+                new FamilyMemberSummaryDto { Id = 1, Name = "Pappa", ColorKey = "dusty-blue", IsActive = true, SortOrder = 1 },
+                new FamilyMemberSummaryDto { Id = 2, Name = "Ebba", ColorKey = "lavender", IsActive = true, SortOrder = 2 }
+            ],
+            Items =
+            [
+                new CalendarTimelineItem
+                {
+                    Origin = CalendarEventOrigin.Native,
+                    NativeCalendarEventId = 101,
+                    CalendarSourceId = 1,
+                    Date = anchorDate,
+                    StartTime = new TimeOnly(16, 45),
+                    EndTime = new TimeOnly(18, 0),
+                    Title = "Innebandy",
+                    ParticipantMemberIds = [2],
+                    LegacyFamilyMemberNames = ["Ebba"]
+                },
+                new CalendarTimelineItem
+                {
+                    Origin = CalendarEventOrigin.Native,
+                    NativeCalendarEventId = 102,
+                    CalendarSourceId = 1,
+                    Date = new DateOnly(2026, 12, 19),
+                    IsAllDay = true,
+                    Title = "Lördagsutflykt",
+                    ParticipantMemberIds = []
+                }
+            ]
+        });
+
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo("http://localhost/calendar?datum=2026-12-16");
+
+        var cut = RenderComponent<CalendarPage>();
+
+        // Starts on Week view
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("button.calendar-view-tab[data-view='week']").GetAttribute("aria-selected").Should().Be("true");
+            cut.FindAll(".calendar-day-section").Should().HaveCount(7);
+        });
+
+        // Switch to Month view and select December 19
+        cut.Find("button.calendar-view-tab[data-view='month']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-month-grid-card").Should().NotBeNull();
+            cut.Find("[data-date='2026-12-19']").Click();
+            cut.Find(".calendar-month-selected-day").TextContent.Should().Contain("Lördag 19 december");
+            cut.Find(".calendar-month-selected-day").TextContent.Should().Contain("Lördagsutflykt");
+        });
+
+        // Switch to Day view -> preserves December 19!
+        cut.Find("button.calendar-view-tab[data-view='day']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-day-timeline-view").GetAttribute("data-date").Should().Be("2026-12-19");
+            cut.Find(".calendar-day-allday-section").TextContent.Should().Contain("Lördagsutflykt");
+        });
+
+        // Clicking an hour slot (e.g. 10:00) opens CalendarEventFormModal prefilled with 2026-12-19 and 10:00
+        cut.Find("button[aria-label='Skapa händelse kl. 10:00']").Click();
+        cut.Find("#calendar-event-date").GetAttribute("value").Should().Be("2026-12-19");
+        cut.Find("#calendar-event-start-time").GetAttribute("value").Should().Be("10:00");
+        cut.Find(".calendar-form-close-btn").Click();
+
+        // Switch to Agenda view -> displays chronological grouped events
+        cut.Find("button.calendar-view-tab[data-view='agenda']").Click();
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find(".calendar-agenda-view").TextContent.Should().Contain("Innebandy");
+            cut.Find(".calendar-agenda-view").TextContent.Should().Contain("Lördagsutflykt");
+        });
+    }
+
+    [Fact]
     public void ActiveFamilyMemberSelector_ShouldRenderHouseholdDefaultMembersAndSourcesLink()
     {
         int? selected = null;

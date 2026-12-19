@@ -306,4 +306,73 @@ public class CalendarArchitecturePolicyTests
         toHousehold.Preset.Should().Be(CalendarFilterPreset.All);
         toHousehold.Criteria.ActiveFamilyMemberId.Should().BeNull();
     }
+
+    [Fact]
+    public void CalendarMonthGrid_ShouldHandleYearBoundariesLeapYearAndIsoWeekNumbers()
+    {
+        // December 2026 starts on Tuesday (ISO week 49) and ends on Thursday (ISO week 53)
+        var dec2026 = CalendarMonthGrid.Build(2026, 12, new DateOnly(2026, 12, 19), new DateOnly(2026, 12, 19));
+        dec2026.Should().HaveCount(5);
+        dec2026[0].IsoWeek.Should().Be(49);
+        dec2026[0].Days[0].Date.Should().Be(new DateOnly(2026, 11, 30));
+        dec2026[0].Days[0].IsCurrentMonth.Should().BeFalse();
+        dec2026[^1].IsoWeek.Should().Be(53);
+        dec2026[^1].Days[^1].Date.Should().Be(new DateOnly(2027, 1, 3));
+
+        // Selected and today flags
+        var dec19 = dec2026.SelectMany(r => r.Days).Single(d => d.Date == new DateOnly(2026, 12, 19));
+        dec19.IsToday.Should().BeTrue();
+        dec19.IsSelected.Should().BeTrue();
+        dec19.IsCurrentMonth.Should().BeTrue();
+
+        // Leap year February 2024 includes Feb 29
+        var feb2024 = CalendarMonthGrid.Build(2024, 2, new DateOnly(2024, 2, 1), new DateOnly(2024, 2, 29));
+        feb2024.SelectMany(r => r.Days).Should().Contain(d => d.Date == new DateOnly(2024, 2, 29) && d.IsCurrentMonth);
+    }
+
+    [Fact]
+    public void CalendarDayTimelineLayout_ShouldAssignSeparateColumnsToOverlappingEvents()
+    {
+        var e1 = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 1,
+            Title = "Möte A",
+            Date = new DateOnly(2026, 12, 16),
+            OriginalDate = new DateOnly(2026, 12, 16),
+            StartTime = new TimeOnly(10, 0),
+            EndTime = new TimeOnly(11, 30)
+        };
+        var e2 = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 2,
+            Title = "Möte B",
+            Date = new DateOnly(2026, 12, 16),
+            OriginalDate = new DateOnly(2026, 12, 16),
+            StartTime = new TimeOnly(10, 30),
+            EndTime = new TimeOnly(12, 0)
+        };
+        var e3 = new CalendarOccurrenceDto
+        {
+            CalendarEventId = 3,
+            Title = "Eftermiddag",
+            Date = new DateOnly(2026, 12, 16),
+            OriginalDate = new DateOnly(2026, 12, 16),
+            StartTime = new TimeOnly(14, 0),
+            EndTime = new TimeOnly(15, 0)
+        };
+
+        var blocks = CalendarDayTimelineLayout.LayoutTimedEvents([e1, e2, e3]);
+        blocks.Should().HaveCount(3);
+
+        var b1 = blocks.Single(b => b.Occurrence.CalendarEventId == 1);
+        var b2 = blocks.Single(b => b.Occurrence.CalendarEventId == 2);
+        var b3 = blocks.Single(b => b.Occurrence.CalendarEventId == 3);
+
+        b1.TotalColumns.Should().Be(2);
+        b2.TotalColumns.Should().Be(2);
+        b1.ColumnIndex.Should().NotBe(b2.ColumnIndex);
+
+        b3.TotalColumns.Should().Be(1);
+        b3.ColumnIndex.Should().Be(0);
+    }
 }

@@ -1,0 +1,157 @@
+@using Phew.Core.Models
+
+@{
+    var memberLookup = CalendarDisplayHelper.BuildMemberLookup(FamilyMembers);
+    var weeks = CalendarMonthGrid.Build(Year, Month, Today, SelectedDate);
+    var selectedDayOccurrences = OccurrencesByDate.TryGetValue(SelectedDate, out var list)
+        ? CalendarDisplayHelper.OrderOccurrences(list)
+        : Array.Empty<CalendarOccurrenceDto>();
+}
+
+<div class="calendar-month-view">
+    <div class="calendar-month-grid-card">
+        <div class="calendar-month-weekdays" role="row">
+            <span class="calendar-month-wk-col" aria-label="Vecka">v</span>
+            @for (var d = 0; d < 7; d++)
+            {
+                <span class="calendar-month-weekday-label" role="columnheader">
+                    @CalendarDisplayHelper.GetShortSwedishDayName(d)
+                </span>
+            }
+        </div>
+
+        <div class="calendar-month-weeks" role="grid" aria-label="@CalendarMonthGrid.FormatMonthYearSwedish(Year, Month)">
+            @foreach (var row in weeks)
+            {
+                <div class="calendar-month-week-row" role="row">
+                    <span class="calendar-month-week-number" title="@($"Vecka {row.IsoWeek}")">@row.IsoWeek</span>
+
+                    @foreach (var cell in row.Days)
+                    {
+                        var cellOccurrences = OccurrencesByDate.TryGetValue(cell.Date, out var dayList)
+                            ? dayList
+                            : Array.Empty<CalendarOccurrenceDto>();
+                        var dotColors = ResolveDayDotColors(cellOccurrences, memberLookup);
+
+                        <button type="button"
+                                role="gridcell"
+                                data-date="@cell.Date.ToString("yyyy-MM-dd")"
+                                aria-selected="@(cell.IsSelected ? "true" : "false")"
+                                aria-label="@($"{CalendarDisplayHelper.FormatDayHeadingSentenceCase(cell.Date)}, {cellOccurrences.Count} aktiviteter")"
+                                class="calendar-month-day-cell @(cell.IsCurrentMonth ? "" : "is-outside-month") @(cell.IsToday ? "is-today" : "") @(cell.IsSelected ? "is-selected" : "")"
+                                @onclick="@(() => SelectDateAsync(cell.Date))">
+                            <span class="calendar-month-day-num">@cell.Date.Day</span>
+                            @if (dotColors.Count > 0)
+                            {
+                                <span class="calendar-month-day-dots" aria-hidden="true">
+                                    @foreach (var hex in dotColors.Take(3))
+                                    {
+                                        <span class="calendar-month-day-dot" style="@($"background-color: {hex};")"></span>
+                                    }
+                                    @if (dotColors.Count > 3)
+                                    {
+                                        <span class="calendar-month-day-dot-more">+</span>
+                                    }
+                                </span>
+                            }
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    <section class="calendar-month-selected-day" aria-label="Vald dag">
+        <div class="calendar-day-header">
+            <div class="calendar-day-heading-group">
+                <h2 class="calendar-day-title @(SelectedDate == Today ? "is-today" : "")">
+                    @CalendarDisplayHelper.FormatDayHeadingSentenceCase(SelectedDate)
+                </h2>
+                @if (SelectedDate == Today)
+                {
+                    <span class="calendar-today-badge">Idag</span>
+                }
+            </div>
+
+            <button type="button"
+                    class="calendar-day-add-btn"
+                    aria-label="@($"Ny händelse {CalendarDisplayHelper.FormatDayHeadingSentenceCase(SelectedDate)}")"
+                    @onclick="@(() => AddEventForSelectedDateAsync(SelectedDate))">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Lägg till</span>
+            </button>
+        </div>
+
+        @if (selectedDayOccurrences.Count == 0)
+        {
+            <p class="calendar-day-empty">@EmptyMessage</p>
+        }
+        else
+        {
+            <ul class="calendar-events-list">
+                @foreach (var occ in selectedDayOccurrences)
+                {
+                    var occKey = CalendarDisplayHelper.GetOccurrenceKey(occ);
+                    <CalendarEventCard @key="occKey"
+                                       Occurrence="occ"
+                                       MemberLookup="memberLookup"
+                                       IsExpanded="ExpandedOccurrenceKeys.Contains(occKey)"
+                                       ShowEditDeleteActions="@(!DisableServerMutations || occ.CalendarEventId < 0)"
+                                       OnToggleExpanded="OnToggleEventExpanded"
+                                       OnEdit="OnEditEvent"
+                                       OnDelete="OnDeleteEvent" />
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter] public int Year { get; set; }
+    [Parameter] public int Month { get; set; }
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public DateOnly SelectedDate { get; set; }
+    [Parameter] public IReadOnlyDictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>> OccurrencesByDate { get; set; } = new Dictionary<DateOnly, IReadOnlyList<CalendarOccurrenceDto>>();
+    [Parameter] public IReadOnlyList<FamilyMemberSummaryDto> FamilyMembers { get; set; } = [];
+    [Parameter] public IReadOnlySet<string> ExpandedOccurrenceKeys { get; set; } = new HashSet<string>();
+    [Parameter] public bool DisableServerMutations { get; set; }
+    [Parameter] public string EmptyMessage { get; set; } = "Inga aktiviteter";
+    [Parameter] public EventCallback<DateOnly> OnSelectDate { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnAddEvent { get; set; }
+    [Parameter] public EventCallback<string> OnToggleEventExpanded { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnEditEvent { get; set; }
+    [Parameter] public EventCallback<CalendarOccurrenceDto> OnDeleteEvent { get; set; }
+
+    private Task SelectDateAsync(DateOnly date) =>
+        OnSelectDate.HasDelegate ? OnSelectDate.InvokeAsync(date) : Task.CompletedTask;
+
+    private Task AddEventForSelectedDateAsync(DateOnly date) =>
+        OnAddEvent.HasDelegate ? OnAddEvent.InvokeAsync(date) : Task.CompletedTask;
+
+    private static List<string> ResolveDayDotColors(
+        IReadOnlyList<CalendarOccurrenceDto> occurrences,
+        IReadOnlyDictionary<int, FamilyMemberSummaryDto> memberLookup)
+    {
+        var colors = new List<string>();
+        foreach (var occ in occurrences)
+        {
+            var participants = CalendarDisplayHelper.ResolveParticipants(occ, memberLookup);
+            if (participants.Count > 0)
+            {
+                foreach (var p in participants)
+                {
+                    colors.Add(p.ColorHex);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(occ.SourceColorKey))
+            {
+                colors.Add(FamilyMemberColorPalette.ResolveOrDefault(occ.SourceColorKey).Hex);
+            }
+            else
+            {
+                colors.Add(FamilyMemberColorPalette.ResolveOrDefault(FamilyMemberColorPalette.DefaultKey).Hex);
+            }
+        }
+        return colors;
+    }
+}

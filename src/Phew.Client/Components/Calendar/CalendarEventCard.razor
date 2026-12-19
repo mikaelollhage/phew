@@ -46,7 +46,11 @@
         }
         else
         {
-            <span class="calendar-event-color-segment is-shared"></span>
+            var fallbackColorHex = !string.IsNullOrWhiteSpace(Occurrence.SourceColorKey)
+                ? FamilyMemberColorPalette.ResolveOrDefault(Occurrence.SourceColorKey).Hex
+                : null;
+            <span class="calendar-event-color-segment is-shared"
+                  style="@(fallbackColorHex != null ? $"background-color: {fallbackColorHex};" : null)"></span>
         }
     </div>
 
@@ -172,7 +176,15 @@
                 <p class="calendar-event-empty-details">Ingen övrig information.</p>
             }
 
-            @if (ShowEditDeleteActions)
+            @if (Occurrence.IsExternal)
+            {
+                <div class="calendar-event-details-actions">
+                    <span class="calendar-source-meta">
+                        @(string.IsNullOrWhiteSpace(Occurrence.SourceDisplayName) ? "Extern kalender (skrivskyddad)" : $"{Occurrence.SourceDisplayName} (skrivskyddad)")
+                    </span>
+                </div>
+            }
+            else if (ShowEditDeleteActions)
             {
                 <div class="calendar-event-details-actions">
                     <button type="button"
