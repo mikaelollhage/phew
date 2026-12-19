@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Bunit;
 using FluentAssertions;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Phew.Client.Components.Common;
@@ -92,7 +93,8 @@ public class SchedulePageTests : TestContext
         First().Should().Contain("Onsdag");
         await cut.InvokeAsync(() => board.Instance.OnSwipeWeekAsync(-1));
         First().Should().Contain("Tisdag");
-        cut.Find(".headers .selected").TextContent.Should().Contain("Måndag");
+        cut.Find(".headers .today").TextContent.Should().Contain("Måndag");
+        cut.FindAll(".headers .selected").Should().BeEmpty();
         cut.Find(".headers .day-heading:not(.outside-window)").Click();
         cut.Find(".period").TextContent.Should().Contain("Tisdag");
         cut.Find(".calendar-today-week-btn").TextContent.Should().Contain("Gå till idag");
@@ -327,6 +329,24 @@ public class SchedulePageTests : TestContext
         management.FindAll(".rule button").Last().Click();
         JSInterop.VerifyInvoke("confirm");
         management.FindAll(".rule").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void SelectedDateInWeekViewHasNoSelectedDecorationWhileTodayKeepsHighlight()
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo(nav.GetUriWithQueryParameter("datum", "2027-01-13"));
+        var cut = RenderComponent<SchedulePage>();
+        cut.WaitForElement(".headers .day-heading");
+        cut.FindAll(".headers .selected").Should().BeEmpty();
+        cut.Find(".headers .today").TextContent.Should().Contain("Måndag");
+
+        var cssPath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "src", "Phew.Client", "Components", "Schedule", "ScheduleBoard.razor.css"));
+        var css = File.ReadAllText(cssPath);
+        css.Should().NotContain(".day-heading.selected");
+        css.Should().NotContain("inset 0 -3px");
     }
 
     private sealed class Feed : HttpMessageHandler

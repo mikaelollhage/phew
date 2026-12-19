@@ -196,9 +196,9 @@ else
         $"{CalendarWeek.GetSwedishDayName(date)} {date.ToString("d MMM", SwedishCulture)}";
 
     private RenderFragment DayHeading(DateOnly date) => @<button
-        class="day-heading @WindowClass(date) @(date == Today ? "today" : "") @(date == Anchor ? "selected" : "")"
+        class="day-heading @WindowClass(date) @(date == Today ? "today" : "")"
         aria-current="@(date == Today ? "date" : null)"
-        aria-label="@($"{DateLabel(date)}{(date == Today ? ", idag" : "")}{(date == Anchor ? ", vald" : "")}. Visa dag")"
+        aria-label="@($"{DateLabel(date)}{(date == Today ? ", idag" : "")}. Visa dag")"
         @onclick="() => OnDay.InvokeAsync(date)">
         <span class="long-date">@DateLabel(date)</span>
         <span class="short-date">@GetShortSwedishDayName(date) @date.Day</span>

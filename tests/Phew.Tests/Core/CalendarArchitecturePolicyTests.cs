@@ -380,4 +380,82 @@ public class CalendarArchitecturePolicyTests
         b3.TotalColumns.Should().Be(1);
         b3.ColumnIndex.Should().Be(0);
     }
+
+    [Fact]
+    public void FilterEngine_MyAndSharedEvents_ShouldFilterSharedCalendarEventsByParticipantLinkWithoutChangingGlobalVisibility()
+    {
+        const int ebba = 1;
+        const int saga = 2;
+        const int mamma = 3;
+
+        var ebbaFloorball = MakeItem(
+            origin: CalendarEventOrigin.Native,
+            calendarSourceId: 1,
+            provider: CalendarSourceProvider.SharedFamily,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            participantIds: [ebba],
+            title: "Innebandy – Ebba");
+
+        var sagaF20 = MakeItem(
+            origin: CalendarEventOrigin.Native,
+            calendarSourceId: 1,
+            provider: CalendarSourceProvider.SharedFamily,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            participantIds: [saga],
+            title: "Innebandy F20 – Saga");
+
+        var sagaF19External = MakeItem(
+            origin: CalendarEventOrigin.External,
+            calendarSourceId: 2,
+            provider: CalendarSourceProvider.GoogleCalendar,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            participantIds: [saga],
+            title: "Innebandy F19 – Saga");
+
+        var sharedDinner = MakeItem(
+            origin: CalendarEventOrigin.External,
+            calendarSourceId: 2,
+            provider: CalendarSourceProvider.GoogleCalendar,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            participantIds: [],
+            title: "Fredagsmiddag");
+
+        var bothGirls = MakeItem(
+            origin: CalendarEventOrigin.Native,
+            calendarSourceId: 1,
+            provider: CalendarSourceProvider.SharedFamily,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            participantIds: [ebba, saga],
+            title: "Gemensam träning");
+
+        var allItems = new[] { ebbaFloorball, sagaF20, sagaF19External, sharedDinner, bothGirls };
+
+        // Ebba sees her own, shared family, and multi-participant events she participates in — never Saga's individual events.
+        var forEbba = CalendarFilterEngine.Filter(allItems, CalendarFilterCriteria.MyAndSharedEvents(ebba));
+        forEbba.Select(i => i.Title).Should().BeEquivalentTo(
+            "Innebandy – Ebba",
+            "Fredagsmiddag",
+            "Gemensam träning");
+
+        // Saga sees her own, shared family, and multi-participant events she participates in — never Ebba's individual events.
+        var forSaga = CalendarFilterEngine.Filter(allItems, CalendarFilterCriteria.MyAndSharedEvents(saga));
+        forSaga.Select(i => i.Title).Should().BeEquivalentTo(
+            "Innebandy F20 – Saga",
+            "Innebandy F19 – Saga",
+            "Fredagsmiddag",
+            "Gemensam träning");
+
+        // Mamma sees only shared family events.
+        var forMamma = CalendarFilterEngine.Filter(allItems, CalendarFilterCriteria.MyAndSharedEvents(mamma));
+        forMamma.Select(i => i.Title).Should().BeEquivalentTo("Fredagsmiddag");
+
+        // Ordinary global calendar visibility rules remain unchanged when viewing All.
+        var globalForEbba = CalendarFilterEngine.Filter(allItems, CalendarFilterCriteria.All(ebba));
+        globalForEbba.Should().HaveCount(5);
+    }
 }

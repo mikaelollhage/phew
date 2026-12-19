@@ -254,9 +254,8 @@ public static class CalendarFilterEngine
 
     /// <summary>
     /// Classifies whether a timeline item represents a shared household/family event.
-    /// Preserves CAL-3 legacy semantics for native events without a source or owner:
-    /// native events with no participants and no legacy CSV names are shared household events,
-    /// whereas native events assigned to specific participants are member events.
+    /// An unowned household item is shared only when it has no specific participants or legacy member names;
+    /// events in a shared calendar that are assigned to specific participants are member events.
     /// </summary>
     public static bool IsSharedFamilyItem(CalendarTimelineItem item)
     {
@@ -267,9 +266,6 @@ public static class CalendarFilterEngine
 
         if (item.OwnershipScope != CalendarOwnershipScope.Household)
             return false;
-
-        if (item.Origin == CalendarEventOrigin.External || item.CalendarSourceId.HasValue)
-            return true;
 
         return item.ParticipantMemberIds.Count == 0 && item.LegacyFamilyMemberNames.Count == 0;
     }

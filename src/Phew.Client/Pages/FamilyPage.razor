@@ -41,7 +41,7 @@
         }
         else
         {
-            <p>Vem vill du titta på?</p>
+            <p>Välj familjemedlem</p>
             <div class="profiles">
                 @foreach (var person in members.Values)
                 {
@@ -91,7 +91,7 @@
     {
         <header style="--profile:@FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey).Hex">
             <span class="avatar" aria-hidden="true">@Initial(member)</span>
-            <div><h1>@member.Name</h1>Mitt hem</div>
+            <div><h1>@member.Name</h1>Personlig översikt</div>
         </header>
         <PersonalHome @key="member.Id" Member="member" Members="members!" Today="today" Activities="activities"
                       Lessons="lessons" HasSchool="hasSchool" Reminders="reminders" CalendarAlerts="calendarAlerts"

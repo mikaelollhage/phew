@@ -1,6 +1,6 @@
 .planner { display: grid; grid-template-columns: minmax(0,1fr); gap: 0 2rem; }
 .planner > div { min-width: 0; }
-h2 { font-size: 1.14rem; margin: 1.6rem 0 .7rem; }
+h2 { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; font-size: 1.14rem; margin: 1.6rem 0 .7rem; }
 h3 { font-size: .96rem; margin: 1rem 0 .5rem; }
 small, p { display: block; color: var(--rb-text-secondary); font-weight: 400; }
 h2 small { display: inline; }

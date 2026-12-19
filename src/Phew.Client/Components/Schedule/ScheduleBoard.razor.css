@@ -49,7 +49,6 @@
     cursor: pointer;
 }
 .today, .day-heading:hover { background-color: var(--rb-accent-subtle); color: var(--rb-accent); }
-.weekly .day-heading.selected { box-shadow: inset 0 -3px var(--rb-text-primary); }
 .day-heading small { display: block; font-size: .75rem; }
 .lesson {
     position: relative;

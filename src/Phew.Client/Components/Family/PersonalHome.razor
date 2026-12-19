@@ -6,7 +6,10 @@
 
 <div class="planner">
     <div>
-        <h2>Idag <small>· @CalendarWeek.GetSwedishDayName(Today) @FormatShortDateSwedish(Today)</small></h2>
+        <h2>
+            <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Custom" CustomColor="var(--rb-text-secondary)" />
+            Idag <small>· @CalendarWeek.GetSwedishDayName(Today) @FormatShortDateSwedish(Today)</small>
+        </h2>
         <ul class="plan">
             @foreach (var entry in day)
             {
@@ -22,11 +25,14 @@
         </ul>
         @if (day.Count == 0 && Complete)
         {
-            <p>En lugn dag! Inga lektioner eller aktiviteter inplanerade.</p>
+            <p>@(HasSchool ? "En lugn dag! Inga lektioner eller aktiviteter inplanerade." : "En lugn dag! Inga aktiviteter inplanerade.")</p>
         }
         @if (HasSchool)
         {
-            <h2>Läxor och uppgifter</h2>
+            <h2>
+                <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="var(--rb-text-secondary)" />
+                Läxor och uppgifter
+            </h2>
             @if (homework.Count > 0)
             {
                 <ul class="plan">
@@ -49,7 +55,10 @@
         }
         @if (upcoming.Count > 0)
         {
-            <h2>Kommande aktiviteter</h2>
+            <h2>
+                <FluentIcon Value="@(new Icons.Regular.Size20.CalendarLtr())" Color="Color.Custom" CustomColor="var(--rb-text-secondary)" />
+                Kommande aktiviteter
+            </h2>
             @foreach (var group in upcoming.GroupBy(o => o.Date))
             {
                 <h3>@ShortDay(group.Key)</h3>
@@ -80,7 +89,10 @@
                 }
             </ul>
         }
-        <h2>Kommande sju dagar</h2>
+        <h2>
+            <FluentIcon Value="@(new Icons.Regular.Size20.CalendarWeekNumbers())" Color="Color.Custom" CustomColor="var(--rb-text-secondary)" />
+            Kommande sju dagar
+        </h2>
         <div class="panel">
             @for (int i = 0; i < 7; i++)
             {

@@ -44,7 +44,11 @@ public class FamilyPageTests : TestContext
         var cut = RenderComponent<FamilyPage>();
         cut.WaitForAssertion(() => cut.FindAll(".profiles a").Count.Should().Be(count));
         if (count == 0) cut.Markup.Should().Contain("lagt till en profil");
-        else cut.Find($".profiles a[href='family/{count}']").TextContent.Should().Contain($"Person {count}");
+        else
+        {
+            cut.Markup.Should().Contain("Välj familjemedlem").And.NotContain("Vem vill du titta på?");
+            cut.Find($".profiles a[href='family/{count}']").TextContent.Should().Contain($"Person {count}");
+        }
         feed.Paths.Should().HaveCount(2);
     }
 
@@ -96,9 +100,80 @@ public class FamilyPageTests : TestContext
         cut.Find("h1").TextContent.Should().Be("A");
         feed.FailCalendar = false;
         cut.Find(".warning button").Click();
-        cut.WaitForAssertion(() => cut.Markup.Should().Contain("En lugn dag").And.NotContain("Kunde inte"));
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("En lugn dag! Inga aktiviteter inplanerade.")
+            .And.NotContain("lektioner").And.NotContain("Kunde inte"));
         cut.SetParametersAndRender(p => p.Add(c => c.MemberId, 99));
-        cut.WaitForAssertion(() => cut.Markup.Should().Contain("inaktiv").And.NotContain("Mitt hem"));
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("inaktiv").And.NotContain("Personlig översikt").And.NotContain("Mitt hem"));
+    }
+
+    [Fact]
+    public void FiltersSharedCalendarEventsByParticipantAcrossTodayUpcomingSevenDaysAndReminders()
+    {
+        JSInterop.Setup<PushEnvironmentState>("phewPush.getEnvironmentState", true)
+            .SetResult(new() { IsSupported = true, Permission = "granted", Endpoint = "device", Auth = "auth" });
+
+        feed.People = [
+            new() { Id = 1, Name = "Ebba", IsActive = true },
+            new() { Id = 2, Name = "Saga", IsActive = true }
+        ];
+        feed.Events = [
+            new() { Origin = CalendarEventOrigin.Native, CalendarSourceId = 1, NativeCalendarEventId = 1,
+                OwnershipScope = CalendarOwnershipScope.Household, ParticipantMemberIds = [1],
+                Title = "Innebandy – Ebba", Date = Today, StartTime = new(17, 0), ReminderMinutesBefore = 15 },
+            new() { Origin = CalendarEventOrigin.Native, CalendarSourceId = 1, NativeCalendarEventId = 2,
+                OwnershipScope = CalendarOwnershipScope.Household, ParticipantMemberIds = [2],
+                Title = "Innebandy F20 – Saga", Date = Today, StartTime = new(18, 0), ReminderMinutesBefore = 15 },
+            new() { Origin = CalendarEventOrigin.External, CalendarSourceId = 2, ExternalCalendarEventId = 3,
+                OwnershipScope = CalendarOwnershipScope.Household, ParticipantMemberIds = [2],
+                Title = "Innebandy F19 – Saga", Date = Today.AddDays(2), StartTime = new(19, 0), ReminderMinutesBefore = 30 },
+            new() { Origin = CalendarEventOrigin.Native, CalendarSourceId = 1, NativeCalendarEventId = 4,
+                OwnershipScope = CalendarOwnershipScope.Household, ParticipantMemberIds = [],
+                Title = "Familjemiddag", Date = Today.AddDays(1), StartTime = new(18, 0) },
+            new() { Origin = CalendarEventOrigin.Native, CalendarSourceId = 1, NativeCalendarEventId = 5,
+                OwnershipScope = CalendarOwnershipScope.Household, ParticipantMemberIds = [1, 2],
+                Title = "Gemensam cup", Date = Today.AddDays(3), StartTime = new(10, 0) }
+        ];
+
+        var ebbaCut = RenderComponent<FamilyPage>(p => p.Add(c => c.MemberId, 1));
+        ebbaCut.WaitForAssertion(() => ebbaCut.Markup.Should().Contain("Personlig översikt"));
+        ebbaCut.Markup.Should().Contain("Innebandy – Ebba")
+            .And.Contain("Familjemiddag")
+            .And.Contain("Gemensam cup")
+            .And.NotContain("Innebandy F20 – Saga")
+            .And.NotContain("Innebandy F19 – Saga");
+        ebbaCut.FindAll(".calendar-event-item").Count.Should().Be(3);
+        ebbaCut.FindAll(".date").Select(d => d.TextContent).Should().HaveCount(3);
+        ebbaCut.Find("ul.panel").TextContent.Should().Contain("Innebandy – Ebba").And.NotContain("Innebandy F20 – Saga");
+        ebbaCut.FindAll("h2 svg").Should().NotBeEmpty();
+
+        var sagaCut = RenderComponent<FamilyPage>(p => p.Add(c => c.MemberId, 2));
+        sagaCut.WaitForAssertion(() => sagaCut.Markup.Should().Contain("Innebandy F20 – Saga"));
+        sagaCut.Markup.Should().Contain("Innebandy F19 – Saga")
+            .And.Contain("Familjemiddag")
+            .And.Contain("Gemensam cup")
+            .And.NotContain("Innebandy – Ebba");
+    }
+
+    [Fact]
+    public void AdaptsEmptyStatesAndHomeworkSectionByActualScheduleConnection()
+    {
+        feed.People = [
+            new() { Id = 1, Name = "Barn", IsActive = true },
+            new() { Id = 2, Name = "Vuxen", IsActive = true }
+        ];
+        feed.ScheduleSources = [
+            new() { CalendarSourceId = 10, OwnerFamilyMemberId = 1, IsEnabled = true, SubscriptionType = CalendarSubscriptionType.Schedule }
+        ];
+
+        // Person WITH active schedule connection (even with 0 lessons today) keeps school empty states.
+        var withSchedule = RenderComponent<FamilyPage>(p => p.Add(c => c.MemberId, 1));
+        withSchedule.WaitForAssertion(() => withSchedule.Markup.Should().Contain("Inga lektioner eller aktiviteter inplanerade."));
+        withSchedule.Markup.Should().Contain("Läxor och uppgifter").And.Contain("Inga läxor de närmaste sju dagarna.");
+
+        // Person WITHOUT active schedule connection hides homework/lesson messaging while keeping 7-day calendar overview.
+        var withoutSchedule = RenderComponent<FamilyPage>(p => p.Add(c => c.MemberId, 2));
+        withoutSchedule.WaitForAssertion(() => withoutSchedule.Markup.Should().Contain("En lugn dag! Inga aktiviteter inplanerade."));
+        withoutSchedule.Markup.Should().NotContain("lektioner").And.NotContain("Läxor och uppgifter").And.Contain("Kommande sju dagar");
     }
 
     private sealed class FixedTime : TimeProvider
@@ -114,6 +189,7 @@ public class FamilyPageTests : TestContext
             new() { Id = 2, Name = "B", IsActive = true }];
         public List<CalendarTimelineItem> Events = [];
         public List<ScheduleItemDto> School = [];
+        public List<IcsSubscriptionDto> ScheduleSources = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -124,7 +200,7 @@ public class FamilyPageTests : TestContext
             var content = path.Split('/').Last() switch
             {
                 "timeline" => JsonContent.Create(new CalendarTimelineResponseDto { FamilyMembers = People, Items = Events }),
-                "schedules" => JsonContent.Create(new ScheduleRangeResponseDto { FamilyMembers = People, Items = School }),
+                "schedules" => JsonContent.Create(new ScheduleRangeResponseDto { FamilyMembers = People, Items = School, Sources = ScheduleSources }),
                 "upcoming-reminders" => JsonContent.Create(new UpcomingScheduleReminder[] {
                     new(now.AddHours(1), "Läxa", null), new(now.AddHours(2), "Matte", null), new(now.AddHours(-1), "Passerad", null) }),
                 _ => throw new InvalidOperationException(path)
