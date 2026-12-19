@@ -65,6 +65,7 @@ export function createShoppingWasmBridge(deps = {}) {
             unit: item.unit ?? null,
             comment: item.comment ?? null,
             isChecked: Boolean(item.isChecked),
+            isUrgent: Boolean(item.isUrgent),
             checkedOrder: item.checkedOrder ?? null,
             sortOrder: item.sortOrder ?? 0,
             isLocalOnly: Boolean(item.isLocalOnly),
@@ -321,6 +322,16 @@ export function createShoppingWasmBridge(deps = {}) {
         return dto;
     }
 
+    async function enqueueSetUrgent(targetKey, isUrgent) {
+        lastError = null;
+        await store.enqueueSetUrgent({ key: targetKey, desiredUrgent: Boolean(isUrgent) });
+        const dto = await buildStateDto();
+        if (isBrowserOnline() && serverReachable) {
+            void syncNow(false);
+        }
+        return dto;
+    }
+
     async function enqueueAddItem(rawText) {
         lastError = null;
         await store.enqueueAddItem(rawText);
@@ -405,6 +416,7 @@ export function createShoppingWasmBridge(deps = {}) {
         dispose,
         getState: buildStateDto,
         enqueueSetChecked,
+        enqueueSetUrgent,
         enqueueAddItem,
         updateLocalItem,
         deleteLocalItem,

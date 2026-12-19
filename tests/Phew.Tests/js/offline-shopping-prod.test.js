@@ -1020,3 +1020,42 @@ test('SHOP-OFFLINE-1.1: sequential rename, quantity edits, check, restore, and r
     assert.equal(derived.checkedItems.some((i) => i.localItemId === addOp.op.localItemId && i.name === '3 dl testeli'), true);
     assert.equal(rawState.conflicts.length, 0);
 });
+
+test('SHOP-UX-1: enqueueSetUrgent toggles isUrgent offline, preserves across edits, and cleans up on local delete', async () => {
+    const { dbMod, storeMod, modelMod } = await loadModules();
+    const idb = createInMemoryIndexedDb();
+    const db = new dbMod.PhewOfflineDatabase(idb);
+    const store = new storeMod.ShoppingOfflineStore(db, { navigatorObj: null, broadcastChannel: null });
+    await store.saveServerSnapshot(makeSnapshot({
+        items: [
+            { id: 10, name: 'Mjölk', displayText: 'Mjölk', isChecked: false, isUrgent: false, sortOrder: 1 }
+        ]
+    }));
+
+    // Mark server item urgent offline
+    await store.enqueueSetUrgent({ key: 'srv:10', desiredUrgent: true });
+    let raw = await store.readState();
+    let derived = modelMod.deriveShoppingListState(raw.snapshot, raw.pendingOps, raw.mappings, raw.conflicts);
+    assert.equal(derived.uncheckedItems[0].isUrgent, true);
+
+    // Add local item, mark urgent, edit it (preserves isUrgent), then delete it (compacts ops)
+    const addRes = await store.enqueueAddItem('Kaffe');
+    const locKey = `loc:${addRes.op.localItemId}`;
+    await store.enqueueSetUrgent({ key: locKey, desiredUrgent: true });
+    await store.updateLocalItem(addRes.op.localItemId, '2 pkt kaffe');
+
+    raw = await store.readState();
+    derived = modelMod.deriveShoppingListState(raw.snapshot, raw.pendingOps, raw.mappings, raw.conflicts);
+    const localCoffee = derived.uncheckedItems.find((i) => i.localItemId === addRes.op.localItemId);
+    assert.equal(localCoffee.isUrgent, true);
+    assert.equal(localCoffee.name, '2 pkt kaffe');
+
+    const delRes = await store.deleteLocalItem(addRes.op.localItemId);
+    assert.equal(delRes.deleted, true);
+
+    raw = await store.readState();
+    assert.equal(raw.pendingOps.length, 1);
+    assert.equal(raw.pendingOps[0].type, 'set_urgent');
+    assert.equal(raw.pendingOps[0].targetServerItemId, 10);
+    assert.equal(raw.pendingOps[0].desiredUrgent, true);
+});

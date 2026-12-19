@@ -25,6 +25,8 @@
         <span>Familjen</span>
     </NavLink>
 
+    <div class="sidebar-divider"></div>
+
     <NavLink class="nav-link-custom" href="calendar" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Kalender</span>
@@ -38,11 +40,6 @@
     <NavLink class="nav-link-custom" href="todo" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.CheckboxChecked())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Att göra</span>
-    </NavLink>
-
-    <NavLink class="@($"nav-link-custom {(IsFinanceSectionActive ? "active" : "")}")" href="finances" aria-current="@(IsFinanceSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
-        <FluentIcon Value="@(new Icons.Regular.Size20.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
-        <span>Ekonomi</span>
     </NavLink>
 
     <div class="sidebar-divider"></div>
@@ -60,6 +57,13 @@
     <NavLink class="nav-link-custom" href="shopping-list" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.Cart())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Inköpslista</span>
+    </NavLink>
+
+    <div class="sidebar-divider"></div>
+    
+    <NavLink class="@($"nav-link-custom {(IsFinanceSectionActive ? "active" : "")}")" href="finances" aria-current="@(IsFinanceSectionActive ? "page" : null)" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Wallet())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Ekonomi</span>
     </NavLink>
 
     <div class="sidebar-divider"></div>

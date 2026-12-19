@@ -5273,4 +5273,171 @@ public class WasmProductionComponentTests : TestContext
         connectivity.BannerState.IsVisible.Should().BeTrue();
         layout.Find("#wasm-connectivity-banner").Should().NotBeNull();
     }
+
+    [Fact]
+    public void ShoppingListPage_UrgentIndicator_RendersAccessibleIndicatorAndTogglesViaRowMenu()
+    {
+        JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.init", _ => true)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                UncheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:1",
+                        ServerItemId = 1,
+                        Name = "Mjölk",
+                        DisplayText = "Mjölk",
+                        IsUrgent = false
+                    },
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:2",
+                        ServerItemId = 2,
+                        Name = "Kaffe",
+                        DisplayText = "Kaffe",
+                        IsUrgent = true
+                    }
+                ],
+                CheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:3",
+                        ServerItemId = 3,
+                        Name = "Smör",
+                        DisplayText = "Smör",
+                        IsChecked = true,
+                        IsUrgent = true
+                    }
+                ]
+            });
+
+        var markUrgentInvocation = JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.enqueueSetUrgent", "srv:1", true)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                UncheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:1",
+                        ServerItemId = 1,
+                        Name = "Mjölk",
+                        DisplayText = "Mjölk",
+                        IsUrgent = true
+                    },
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:2",
+                        ServerItemId = 2,
+                        Name = "Kaffe",
+                        DisplayText = "Kaffe",
+                        IsUrgent = true
+                    }
+                ],
+                CheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:3",
+                        ServerItemId = 3,
+                        Name = "Smör",
+                        DisplayText = "Smör",
+                        IsChecked = true,
+                        IsUrgent = true
+                    }
+                ]
+            });
+
+        var clearUrgentInvocation = JSInterop.Setup<ShoppingWasmStateDto>("phewShoppingWasm.enqueueSetUrgent", "srv:2", false)
+            .SetResult(new ShoppingWasmStateDto
+            {
+                HasSnapshot = true,
+                BrowserOnline = true,
+                ServerReachable = true,
+                UncheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:1",
+                        ServerItemId = 1,
+                        Name = "Mjölk",
+                        DisplayText = "Mjölk",
+                        IsUrgent = true
+                    },
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:2",
+                        ServerItemId = 2,
+                        Name = "Kaffe",
+                        DisplayText = "Kaffe",
+                        IsUrgent = false
+                    }
+                ],
+                CheckedItems =
+                [
+                    new ShoppingWasmItemDto
+                    {
+                        Key = "srv:3",
+                        ServerItemId = 3,
+                        Name = "Smör",
+                        DisplayText = "Smör",
+                        IsChecked = true,
+                        IsUrgent = true
+                    }
+                ]
+            });
+
+        var cut = RenderComponent<ShoppingListPage>();
+        cut.WaitForAssertion(() =>
+        {
+            var uncheckedRows = cut.FindAll(".shopping-unchecked-list .shopping-item-row");
+            uncheckedRows.Count.Should().Be(2);
+
+            // Unmarked item retains current appearance without urgent indicator
+            uncheckedRows.ElementAt(0).QuerySelectorAll(".shopping-urgent-indicator").Should().BeEmpty();
+
+            // Urgent item renders compact accessible indicator
+            var indicator = uncheckedRows.ElementAt(1).QuerySelector(".shopping-urgent-indicator");
+            indicator.Should().NotBeNull();
+            indicator!.GetAttribute("role").Should().Be("img");
+            indicator.GetAttribute("aria-label").Should().Be("Akut slut");
+            indicator.GetAttribute("title").Should().Be("Akut slut");
+
+            // Completed item does not prominently show urgent indicator
+            cut.FindAll(".shopping-checked-list .shopping-urgent-indicator").Should().BeEmpty();
+        });
+
+        // Open menu on unmarked item -> "Markera som akut slut" -> invokes enqueueSetUrgent(srv:1, true)
+        cut.FindAll(".shopping-unchecked-list .shopping-row-menu-btn").ElementAt(0).Click();
+        var markBtn = cut.Find(".shopping-menu-urgent-btn");
+        markBtn.TextContent.Should().Contain("Markera som akut slut");
+        markBtn.Click();
+        markUrgentInvocation.VerifyInvoke("phewShoppingWasm.enqueueSetUrgent");
+
+        cut.WaitForAssertion(() =>
+        {
+            var uncheckedRows = cut.FindAll(".shopping-unchecked-list .shopping-item-row");
+            uncheckedRows.ElementAt(0).QuerySelector(".shopping-urgent-indicator").Should().NotBeNull();
+        });
+
+        // Open menu on urgent item -> "Ta bort akut slut" -> invokes enqueueSetUrgent(srv:2, false)
+        cut.FindAll(".shopping-unchecked-list .shopping-row-menu-btn").ElementAt(1).Click();
+        var clearBtn = cut.Find(".shopping-menu-urgent-btn");
+        clearBtn.TextContent.Should().Contain("Ta bort akut slut");
+        clearBtn.Click();
+        clearUrgentInvocation.VerifyInvoke("phewShoppingWasm.enqueueSetUrgent");
+
+        cut.WaitForAssertion(() =>
+        {
+            var uncheckedRows = cut.FindAll(".shopping-unchecked-list .shopping-item-row");
+            uncheckedRows.ElementAt(1).QuerySelectorAll(".shopping-urgent-indicator").Should().BeEmpty();
+        });
+    }
 }

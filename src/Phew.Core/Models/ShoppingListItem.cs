@@ -12,6 +12,7 @@ public class ShoppingListItem
     public string Name { get; set; } = string.Empty;
     public string? Comment { get; set; }
     public bool IsChecked { get; set; }
+    public bool IsUrgent { get; set; }
     public long? CheckedOrder { get; set; }
     public int SortOrder { get; set; }
     public string? Department { get; set; }

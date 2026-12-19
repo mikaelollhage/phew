@@ -545,6 +545,44 @@ public partial class ShoppingListSyncService
             }, true, ShoppingListSyncOutcomes.Applied);
         }
 
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.SetUrgent, StringComparison.Ordinal))
+        {
+            var (targetItem, targetErr) = ResolveTargetItem(trackedItems, mappingsByLocalId, op, opId);
+            if (targetErr != null)
+            {
+                return (targetErr, false, targetErr.Outcome);
+            }
+
+            if (targetItem == null)
+            {
+                return (new ShoppingListSyncOperationResultDto
+                {
+                    OpId = opId,
+                    Seq = op.Seq,
+                    Outcome = ShoppingListSyncOutcomes.ConflictDeleted,
+                    ServerItemId = op.TargetServerItemId,
+                    LocalItemId = op.TargetLocalItemId?.Trim(),
+                    Message = "Target shopping item no longer exists on the server."
+                }, false, ShoppingListSyncOutcomes.ConflictDeleted);
+            }
+
+            var desiredUrgent = op.DesiredUrgent!.Value;
+            bool urgentChanged = targetItem.IsUrgent != desiredUrgent;
+            if (urgentChanged)
+            {
+                targetItem.IsUrgent = desiredUrgent;
+            }
+
+            return (new ShoppingListSyncOperationResultDto
+            {
+                OpId = opId,
+                Seq = op.Seq,
+                Outcome = ShoppingListSyncOutcomes.Applied,
+                ServerItemId = targetItem.Id,
+                LocalItemId = op.TargetLocalItemId?.Trim()
+            }, urgentChanged, ShoppingListSyncOutcomes.Applied);
+        }
+
         // set_checked
         var desiredChecked = op.DesiredChecked!.Value;
         ShoppingListItem? serverItem;
@@ -855,6 +893,17 @@ public partial class ShoppingListSyncService
             return true;
         }
 
+        if (string.Equals(op.Type, ShoppingListSyncOperationTypes.SetUrgent, StringComparison.Ordinal))
+        {
+            if (!op.DesiredUrgent.HasValue)
+            {
+                error = "desiredUrgent is required for set_urgent.";
+                return false;
+            }
+
+            return TryValidateTargetIdentifier(op, out error);
+        }
+
         if (string.Equals(op.Type, ShoppingListSyncOperationTypes.DeleteItem, StringComparison.Ordinal))
         {
             return TryValidateTargetIdentifier(op, out error);
@@ -927,6 +976,7 @@ public partial class ShoppingListSyncService
         sb.Append(op.TargetServerItemId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('|');
         sb.Append(op.TargetLocalItemId?.Trim() ?? string.Empty).Append('|');
         sb.Append(op.DesiredChecked.HasValue ? (op.DesiredChecked.Value ? "1" : "0") : string.Empty).Append('|');
+        sb.Append(op.DesiredUrgent.HasValue ? (op.DesiredUrgent.Value ? "1" : "0") : string.Empty).Append('|');
         if (op.ExpectedState != null)
         {
             sb.Append(op.ExpectedState.Quantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('|');
@@ -1008,6 +1058,7 @@ public partial class ShoppingListSyncService
                 Comment = x.Comment,
                 Department = x.Department,
                 IsChecked = x.IsChecked,
+                IsUrgent = x.IsUrgent,
                 CheckedOrder = x.CheckedOrder,
                 SortOrder = x.SortOrder,
                 CreatedAtUtc = x.CreatedAt

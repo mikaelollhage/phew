@@ -10,6 +10,7 @@ export const MAX_RAW_TEXT_LENGTH = 200;
 
 export const OP_TYPES = Object.freeze({
     SET_CHECKED: 'set_checked',
+    SET_URGENT: 'set_urgent',
     ADD_ITEM: 'add_item',
     UPDATE_ITEM: 'update_item',
     DELETE_ITEM: 'delete_item'
@@ -106,6 +107,43 @@ export function createSetCheckedOperation({
         targetLocalItemId: hasLocalId ? targetLocalItemId.trim() : null,
         desiredChecked,
         expectedState: hasServerId ? expectedState : null,
+        itemLabel: String(itemLabel || '').trim(),
+        everSubmitted: everSubmitted === true ? true : false,
+        createdAt: createdAt || new Date().toISOString()
+    };
+}
+
+export function createSetUrgentOperation({
+    targetServerItemId = null,
+    targetLocalItemId = null,
+    desiredUrgent,
+    itemLabel = '',
+    seq,
+    opId,
+    createdAt,
+    everSubmitted = false
+}) {
+    const hasServerId = Number.isInteger(targetServerItemId) && targetServerItemId > 0;
+    const hasLocalId = typeof targetLocalItemId === 'string' && targetLocalItemId.trim().length > 0;
+
+    if (hasServerId === hasLocalId) {
+        throw new Error('Exactly one of targetServerItemId or targetLocalItemId is required.');
+    }
+    if (typeof desiredUrgent !== 'boolean') {
+        throw new Error('desiredUrgent must be a boolean.');
+    }
+    if (!Number.isInteger(seq) || seq < 1) {
+        throw new Error('seq must be a positive integer.');
+    }
+
+    return {
+        opId: opId || createUniqueId('op'),
+        module: SHOPPING_MODULE,
+        seq,
+        type: OP_TYPES.SET_URGENT,
+        targetServerItemId: hasServerId ? targetServerItemId : null,
+        targetLocalItemId: hasLocalId ? targetLocalItemId.trim() : null,
+        desiredUrgent,
         itemLabel: String(itemLabel || '').trim(),
         everSubmitted: everSubmitted === true ? true : false,
         createdAt: createdAt || new Date().toISOString()
@@ -228,6 +266,16 @@ export function toSyncBatchOperation(op) {
             targetLocalItemId: op.targetLocalItemId ?? null
         };
     }
+    if (op.type === OP_TYPES.SET_URGENT) {
+        return {
+            opId: op.opId,
+            seq: op.seq,
+            type: OP_TYPES.SET_URGENT,
+            targetServerItemId: op.targetServerItemId ?? null,
+            targetLocalItemId: op.targetLocalItemId ?? null,
+            desiredUrgent: Boolean(op.desiredUrgent)
+        };
+    }
     return {
         opId: op.opId,
         seq: op.seq,
@@ -274,6 +322,7 @@ export function normalizeServerSnapshot(rawSnapshot, downloadedAt = new Date().t
                 comment: item.comment ?? null,
                 department: item.department ?? null,
                 isChecked: Boolean(item.isChecked),
+                isUrgent: Boolean(item.isUrgent),
                 checkedOrder: Number.isSafeInteger(item.checkedOrder) && item.checkedOrder > 0 ? item.checkedOrder : null,
                 sortOrder: Number.isFinite(item.sortOrder) ? item.sortOrder : 0,
                 createdAtUtc: item.createdAtUtc || null
@@ -380,6 +429,7 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
             unit: rawItem.unit ?? null,
             category: rawItem.department ? String(rawItem.department) : '',
             isChecked: Boolean(rawItem.isChecked),
+            isUrgent: Boolean(rawItem.isUrgent),
             checkedOrder,
             isLocalOnly: false,
             canMutateLocally: false
@@ -417,6 +467,7 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                 unit: null,
                 category: '',
                 isChecked: false,
+                isUrgent: false,
                 checkedOrder: null,
                 isLocalOnly: true,
                 canMutateLocally: true
@@ -431,6 +482,12 @@ export function deriveShoppingListState(snapshot, pendingOps = [], mappings = []
                     targetItem.isChecked = desired;
                     targetItem.checkedOrder = desired ? ++maxLocalCheckedOrder : null;
                 }
+            }
+        } else if (op.type === OP_TYPES.SET_URGENT) {
+            const targetKey = resolveOpTargetKey(op, mapByLocalId, serverKeyById);
+            if (targetKey && itemsByKey.has(targetKey)) {
+                const targetItem = itemsByKey.get(targetKey);
+                targetItem.isUrgent = Boolean(op.desiredUrgent);
             }
         } else if (op.type === OP_TYPES.UPDATE_ITEM) {
             const targetKey = resolveOpTargetKey(op, mapByLocalId, serverKeyById);

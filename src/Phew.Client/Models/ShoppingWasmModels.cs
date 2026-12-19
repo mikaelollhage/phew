@@ -30,6 +30,7 @@ public sealed class ShoppingWasmItemDto
     public string? Unit { get; set; }
     public string? Comment { get; set; }
     public bool IsChecked { get; set; }
+    public bool IsUrgent { get; set; }
     public long? CheckedOrder { get; set; }
     public int SortOrder { get; set; }
     public bool IsLocalOnly { get; set; }

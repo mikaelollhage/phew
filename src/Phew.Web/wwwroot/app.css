@@ -12775,6 +12775,21 @@ fluent-dialog.rating-modal-dialog::part(control) {
   font-style: italic;
 }
 
+.shopping-urgent-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 6px;
+  color: var(--rb-danger);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.shopping-urgent-indicator svg {
+  display: block;
+}
+
 .offline-readonly-notice {
   display: flex;
   align-items: center;

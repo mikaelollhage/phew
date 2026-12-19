@@ -324,4 +324,87 @@ public class ShoppingListSyncApiTests : IDisposable
         var badResp = await client.SendAsync(badPortReq);
         badResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task SetUrgent_AcrossDevices_SynchronizesAndPersists()
+    {
+        using var factory = new WebApplicationFactory<Program>();
+        using var clientA = factory.CreateClient();
+        using var clientB = factory.CreateClient();
+
+        var snapA = await (await clientA.GetAsync("/api/v1/shopping-list/sync/snapshot"))
+            .Content.ReadFromJsonAsync<ShoppingListSyncSnapshotDto>();
+        snapA.Should().NotBeNull();
+
+        // Parent A adds milk and marks it Akut slut
+        var batchA = new ShoppingListSyncBatchRequest
+        {
+            ContractVersion = 1,
+            ClientId = "parent-a-phone",
+            DatasetId = snapA!.DatasetId,
+            SyncEpoch = snapA.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "api-add-milk",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-api-milk",
+                    RawText = "Mjölk"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "api-urgent-milk",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.SetUrgent,
+                    TargetLocalItemId = "loc-api-milk",
+                    DesiredUrgent = true
+                }
+            ]
+        };
+
+        using var reqA = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations");
+        reqA.Headers.Add("Origin", clientA.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        reqA.Content = JsonContent.Create(batchA);
+        var respA = await clientA.SendAsync(reqA);
+        respA.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Parent B opens PHEW! and sees the urgent flag
+        var snapB = await (await clientB.GetAsync("/api/v1/shopping-list/sync/snapshot"))
+            .Content.ReadFromJsonAsync<ShoppingListSyncSnapshotDto>();
+        var milkOnB = snapB!.Items.Should().ContainSingle(i => i.Name == "Mjölk").Subject;
+        milkOnB.IsUrgent.Should().BeTrue();
+
+        // Parent B removes the urgent flag
+        var batchB = new ShoppingListSyncBatchRequest
+        {
+            ContractVersion = 1,
+            ClientId = "parent-b-phone",
+            DatasetId = snapB.DatasetId,
+            SyncEpoch = snapB.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "api-clear-urgent-milk",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.SetUrgent,
+                    TargetServerItemId = milkOnB.Id,
+                    DesiredUrgent = false
+                }
+            ]
+        };
+
+        using var reqB = new HttpRequestMessage(HttpMethod.Post, "/api/v1/shopping-list/sync/operations");
+        reqB.Headers.Add("Origin", clientB.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        reqB.Content = JsonContent.Create(batchB);
+        var respB = await clientB.SendAsync(reqB);
+        respB.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Parent A refreshes and sees urgent flag removed
+        var snapAAfter = await (await clientA.GetAsync("/api/v1/shopping-list/sync/snapshot"))
+            .Content.ReadFromJsonAsync<ShoppingListSyncSnapshotDto>();
+        snapAAfter!.Items.Should().ContainSingle(i => i.Id == milkOnB.Id && !i.IsUrgent);
+    }
 }

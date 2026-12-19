@@ -332,6 +332,81 @@ test('SHOP-OFFLINE-1: Android lie-fi (navigator.onLine=true, serverReachable=fal
     bridge.dispose();
 });
 
+test('SHOP-UX-1: bridge enqueueSetUrgent updates item isUrgent immediately and syncs when online', async () => {
+    const db = createFullMemoryDb();
+    const store = new storeModule.ShoppingOfflineStore(db, { navigatorObj: { onLine: true }, broadcastChannel: null });
+    await store.saveServerSnapshot({
+        contractVersion: 1,
+        datasetId: 'ds-1',
+        syncEpoch: 'ep-1',
+        serverRevision: 1,
+        items: [{ id: 1, name: 'Mjölk', displayText: 'Mjölk', isChecked: false, isUrgent: false, sortOrder: 1 }]
+    });
+
+    const sentOps = [];
+    const fetchFn = async (url, init) => {
+        if (url.includes('/sync/operations')) {
+            const body = JSON.parse(init.body);
+            sentOps.push(...body.operations);
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    status: 'ok',
+                    datasetId: 'ds-1',
+                    syncEpoch: 'ep-1',
+                    serverRevision: 2,
+                    lastAcceptedClientSeq: body.operations[body.operations.length - 1].seq,
+                    results: body.operations.map((o) => ({ opId: o.opId, seq: o.seq, outcome: 'applied', serverItemId: 1 })),
+                    snapshot: {
+                        contractVersion: 1,
+                        datasetId: 'ds-1',
+                        syncEpoch: 'ep-1',
+                        serverRevision: 2,
+                        items: [{ id: 1, name: 'Mjölk', displayText: 'Mjölk', isChecked: false, isUrgent: true, sortOrder: 1 }]
+                    }
+                })
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+                contractVersion: 1,
+                datasetId: 'ds-1',
+                syncEpoch: 'ep-1',
+                serverRevision: 1,
+                items: [{ id: 1, name: 'Mjölk', displayText: 'Mjölk', isChecked: false, isUrgent: false, sortOrder: 1 }]
+            })
+        };
+    };
+
+    const syncEngine = new engineModule.ShoppingSyncEngine(store, {
+        fetchFn,
+        navigatorObj: { onLine: true },
+        documentObj: { visibilityState: 'visible' }
+    });
+    const bridge = bridgeModule.createShoppingWasmBridge({
+        db,
+        store,
+        syncEngine,
+        navigatorObj: { onLine: true },
+        documentObj: { visibilityState: 'visible' },
+        windowObj: null
+    });
+
+    await bridge.init(null);
+    await bridge.syncNow(true);
+    const afterUrgent = await bridge.enqueueSetUrgent('srv:1', true);
+    assert.equal(afterUrgent.uncheckedItems[0].isUrgent, true);
+
+    await bridge.syncNow(false);
+    assert.equal(sentOps.length, 1);
+    assert.equal(sentOps[0].type, 'set_urgent');
+    assert.equal(sentOps[0].desiredUrgent, true);
+    bridge.dispose();
+});
+
 async function runAllTests() {
     const baseDir = path.resolve(__dirname, '../../../src/Phew.Web/wwwroot/js/offline');
     bridgeModule = await import(pathToFileURL(path.join(baseDir, 'shopping-wasm-bridge.js')).href);

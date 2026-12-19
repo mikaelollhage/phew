@@ -163,6 +163,7 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Quantity).HasPrecision(10, 2);
             entity.Property(e => e.QuantityMax).HasPrecision(10, 2);
             entity.Property(e => e.SortOrder).HasDefaultValue(0);
+            entity.Property(e => e.IsUrgent).HasDefaultValue(false);
 
             entity.HasOne(e => e.Recipe)
                 .WithMany()

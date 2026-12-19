@@ -532,6 +532,15 @@
                                                     <span class="shopping-item-unit">@($"{item.Unit.Trim()} ")</span>
                                                 }
                                                 <span class="shopping-item-name">@item.Name</span>
+                                                @if (item.IsUrgent)
+                                                {
+                                                    <span class="shopping-urgent-indicator"
+                                                          role="img"
+                                                          aria-label="Akut slut"
+                                                          title="Akut slut">
+                                                        <FluentIcon Value="@(new Icons.Filled.Size16.ErrorCircle())" Color="Color.Custom" CustomColor="var(--rb-danger)" />
+                                                    </span>
+                                                }
                                                 @if (item.IsLocalOnly)
                                                 {
                                                     <span class="shopping-local-badge" title="Väntar på synkronisering">Lokal</span>
@@ -825,6 +834,7 @@
         var isMenuOpen = openMenuItemKey == item.Key;
         var itemLabel = string.IsNullOrWhiteSpace(item.Name) ? "vara" : item.Name;
         var canEditOrDelete = canMutateServerItem || (item.IsLocalOnly && item.CanMutateLocally);
+        var canToggleUrgent = canEditOrDelete;
         var hasAnyMenuAction = canMutateServerItem || canEditOrDelete;
 
         <div class="ingredient-row-menu-anchor shopping-row-menu-anchor @(isMenuOpen ? "is-open" : "")"
@@ -848,6 +858,20 @@
                      role="menu"
                      aria-label="@($"Åtgärder för {itemLabel}")"
                      @onclick:stopPropagation="true">
+                    <button type="button"
+                            role="menuitem"
+                            class="ingredient-row-menu-item shopping-menu-urgent-btn @(item.IsUrgent ? "is-urgent-active" : "")"
+                            disabled="@(!canToggleUrgent || isMutatingServer)"
+                            aria-label="@(item.IsUrgent ? $"Ta bort akut slut för {itemLabel}" : $"Markera {itemLabel} som akut slut")"
+                            @onclick="@(() => ToggleUrgentAsync(item))">
+                        <span class="ingredient-row-menu-icon" aria-hidden="true">
+                            <FluentIcon Value="@(item.IsUrgent ? (Icon)new Icons.Filled.Size16.ErrorCircle() : new Icons.Regular.Size16.ErrorCircle())"
+                                        Color="Color.Custom"
+                                        CustomColor="@(item.IsUrgent ? "var(--rb-danger)" : "currentColor")" />
+                        </span>
+                        <span>@(item.IsUrgent ? "Ta bort akut slut" : "Markera som akut slut")</span>
+                    </button>
+                    <FluentDivider Role="DividerRole.Separator" Class="ingredient-row-menu-separator" />
                     <button type="button"
                             role="menuitem"
                             class="ingredient-row-menu-item shopping-move-up-btn"
@@ -1060,6 +1084,21 @@
         catch (Exception)
         {
             listFeedback.ShowError("Kunde inte uppdatera varan. Försök igen.");
+        }
+    }
+
+    private async Task ToggleUrgentAsync(ShoppingWasmItemDto item)
+    {
+        openMenuItemKey = null;
+        listFeedback.Clear();
+        try
+        {
+            var updated = await JSRuntime.InvokeAsync<ShoppingWasmStateDto>("phewShoppingWasm.enqueueSetUrgent", item.Key, !item.IsUrgent);
+            ApplyState(updated);
+        }
+        catch (Exception)
+        {
+            listFeedback.ShowError("Kunde inte uppdatera akutmarkeringen. Försök igen.");
         }
     }
 

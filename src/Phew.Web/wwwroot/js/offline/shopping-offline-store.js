@@ -21,6 +21,7 @@ import {
     createAddItemOperation,
     createDeleteItemOperation,
     createSetCheckedOperation,
+    createSetUrgentOperation,
     createUniqueId,
     createUpdateItemOperation,
     isTerminalOutcome,
@@ -360,6 +361,48 @@ export class ShoppingOfflineStore {
         return result;
     }
 
+    async enqueueSetUrgent({ key, desiredUrgent }) {
+        const result = await this._enqueueOperation(({ seq, snapshot, existingOps }) => {
+            if (typeof key !== 'string' || (!key.startsWith('srv:') && !key.startsWith('loc:'))) {
+                throw new Error('Ogiltig vara för akutmarkering.');
+            }
+
+            if (key.startsWith('srv:')) {
+                const serverId = Number.parseInt(key.slice(4), 10);
+                const snapshotItem = snapshot.items.find((x) => x.id === serverId);
+                if (!snapshotItem) {
+                    throw new Error('Varan finns inte i den lokala listan.');
+                }
+                return createSetUrgentOperation({
+                    targetServerItemId: serverId,
+                    desiredUrgent: Boolean(desiredUrgent),
+                    itemLabel: snapshotItem.displayText || snapshotItem.name,
+                    seq
+                });
+            }
+
+            const localItemId = key.slice(4);
+            const matchingUpdateOp = (existingOps || [])
+                .slice()
+                .sort((a, b) => (a.seq || 0) - (b.seq || 0))
+                .reverse()
+                .find((o) => o && o.type === OP_TYPES.UPDATE_ITEM && o.targetLocalItemId === localItemId);
+            const matchingAddOp = (existingOps || []).find(
+                (o) => o && o.type === OP_TYPES.ADD_ITEM && o.localItemId === localItemId
+            );
+            const resolvedLabel = matchingUpdateOp?.rawText || matchingAddOp?.rawText || matchingAddOp?.itemLabel || '';
+
+            return createSetUrgentOperation({
+                targetLocalItemId: localItemId,
+                desiredUrgent: Boolean(desiredUrgent),
+                itemLabel: resolvedLabel,
+                seq
+            });
+        });
+        this._notifyChange('outbox');
+        return result;
+    }
+
     /**
      * Atomically claims the next batch of pending operations for submission and
      * durably marks them everSubmitted = true BEFORE any network request is dispatched.
@@ -596,7 +639,7 @@ export class ShoppingOfflineStore {
                 const canCancelDirectly = Boolean(targetOp && targetOp.everSubmitted === false) &&
                     !sortedOps.some((op) => {
                         if (!op) return false;
-                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.UPDATE_ITEM) &&
+                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.SET_URGENT || op.type === OP_TYPES.UPDATE_ITEM) &&
                             op.targetLocalItemId === localItemId;
                         return (op.seq >= targetOp.seq || isDependent) && op.everSubmitted !== false;
                     });
@@ -623,7 +666,7 @@ export class ShoppingOfflineStore {
                     for (const op of sortedOps) {
                         if (!op) continue;
                         const isTarget = op.opId === targetOp.opId;
-                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.UPDATE_ITEM) &&
+                        const isDependent = (op.type === OP_TYPES.SET_CHECKED || op.type === OP_TYPES.SET_URGENT || op.type === OP_TYPES.UPDATE_ITEM) &&
                             op.targetLocalItemId === localItemId;
                         if (isTarget || isDependent) {
                             removedOps.push(op);

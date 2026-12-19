@@ -16,6 +16,7 @@ public static class ShoppingListSyncOperationTypes
 {
     public const string AddItem = "add_item";
     public const string SetChecked = "set_checked";
+    public const string SetUrgent = "set_urgent";
     public const string UpdateItem = "update_item";
     public const string DeleteItem = "delete_item";
 }
@@ -66,6 +67,7 @@ public sealed class ShoppingListSyncItemDto
     public string? Comment { get; set; }
     public string? Department { get; set; }
     public bool IsChecked { get; set; }
+    public bool IsUrgent { get; set; }
     public long? CheckedOrder { get; set; }
     public int SortOrder { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
@@ -89,6 +91,7 @@ public sealed class ShoppingListSyncOperationDto
     public int? TargetServerItemId { get; set; }
     public string? TargetLocalItemId { get; set; }
     public bool? DesiredChecked { get; set; }
+    public bool? DesiredUrgent { get; set; }
     public ShoppingListSyncExpectedItemState? ExpectedState { get; set; }
 }
 

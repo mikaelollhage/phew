@@ -1120,6 +1120,153 @@ public class ShoppingListSyncServiceTests : IDisposable
         respC.Snapshot!.Items.Should().ContainSingle(i => i.Name == "mjölk" && i.Quantity == 2m && i.Unit == "l" && i.IsChecked);
     }
 
+    [Fact]
+    public async Task SetUrgent_MarksAndClearsUrgentFlag_AndPreservesAcrossUnrelatedEdits()
+    {
+        var initial = await _syncService.GetSnapshotAsync();
+
+        // 1. New item defaults to IsUrgent = false
+        var addBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "parent-a",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "urgent-add-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-milk-urgent",
+                    RawText = "1 l mjölk"
+                }
+            ]
+        };
+
+        var addResp = await _syncService.ApplyBatchAsync(addBatch);
+        addResp.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+        var milk = addResp.Snapshot!.Items.Should().ContainSingle(i => i.Name == "mjölk").Subject;
+        milk.IsUrgent.Should().BeFalse();
+
+        // 2. Parent A marks milk as Akut slut without modifying name/quantity/unit
+        var markUrgentBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "parent-a",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "urgent-set-1",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.SetUrgent,
+                    TargetServerItemId = milk.Id,
+                    DesiredUrgent = true
+                }
+            ]
+        };
+
+        var markResp = await _syncService.ApplyBatchAsync(markUrgentBatch);
+        markResp.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+        var urgentMilk = markResp.Snapshot!.Items.Should().ContainSingle(i => i.Id == milk.Id).Subject;
+        urgentMilk.IsUrgent.Should().BeTrue();
+        urgentMilk.Quantity.Should().Be(1m);
+        urgentMilk.Unit.Should().Be("l");
+        urgentMilk.Name.Should().Be("mjölk");
+
+        // 3. Unrelated edit (Parent B changes quantity/name) preserves IsUrgent = true
+        var editBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "parent-b",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "urgent-edit-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.UpdateItem,
+                    TargetServerItemId = milk.Id,
+                    RawText = "2 l mellanmjölk"
+                }
+            ]
+        };
+
+        var editResp = await _syncService.ApplyBatchAsync(editBatch);
+        editResp.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+        var editedMilk = editResp.Snapshot!.Items.Should().ContainSingle(i => i.Id == milk.Id).Subject;
+        editedMilk.IsUrgent.Should().BeTrue();
+        editedMilk.Quantity.Should().Be(2m);
+        editedMilk.Name.Should().Be("mellanmjölk");
+
+        // 4. Parent B removes urgent flag
+        var clearUrgentBatch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "parent-b",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "urgent-clear-1",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.SetUrgent,
+                    TargetServerItemId = milk.Id,
+                    DesiredUrgent = false
+                }
+            ]
+        };
+
+        var clearResp = await _syncService.ApplyBatchAsync(clearUrgentBatch);
+        clearResp.Results[0].Outcome.Should().Be(ShoppingListSyncOutcomes.Applied);
+        var clearedMilk = clearResp.Snapshot!.Items.Should().ContainSingle(i => i.Id == milk.Id).Subject;
+        clearedMilk.IsUrgent.Should().BeFalse();
+        clearedMilk.Name.Should().Be("mellanmjölk");
+    }
+
+    [Fact]
+    public async Task SetUrgent_LocalItemInSameBatch_ResolvesAndPersistsAcrossReload()
+    {
+        var initial = await _syncService.GetSnapshotAsync();
+
+        var batch = new ShoppingListSyncBatchRequest
+        {
+            ClientId = "offline-device",
+            DatasetId = initial.DatasetId,
+            SyncEpoch = initial.SyncEpoch,
+            Operations =
+            [
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "off-add-1",
+                    Seq = 1,
+                    Type = ShoppingListSyncOperationTypes.AddItem,
+                    LocalItemId = "loc-bread",
+                    RawText = "Bröd"
+                },
+                new ShoppingListSyncOperationDto
+                {
+                    OpId = "off-urgent-1",
+                    Seq = 2,
+                    Type = ShoppingListSyncOperationTypes.SetUrgent,
+                    TargetLocalItemId = "loc-bread",
+                    DesiredUrgent = true
+                }
+            ]
+        };
+
+        var resp = await _syncService.ApplyBatchAsync(batch);
+        resp.Results.Select(r => r.Outcome).Should().AllBe(ShoppingListSyncOutcomes.Applied);
+
+        // Fresh snapshot query verifies persistence
+        var reloaded = await _syncService.GetSnapshotAsync();
+        reloaded.Items.Should().ContainSingle(i => i.Name == "Bröd" && i.IsUrgent);
+    }
+
     public void Dispose()
     {
         _dbFactory.Dispose();
