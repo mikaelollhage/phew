@@ -16,6 +16,9 @@ public sealed record ScheduleReminderDto(long Id, ScheduleReminderTiming Timing,
 
 public sealed record ScheduleReminderList(bool Active, string Zone, List<ScheduleReminderDto> Items);
 
+public sealed record UpcomingScheduleRequest(int OwnerId, string Endpoint, string Auth);
+public sealed record UpcomingScheduleReminder(DateTimeOffset TriggerUtc, string Title, string? Message);
+
 public static class ScheduleAssignment
 {
     public static bool Matches(string title) => Regex.IsMatch(title.Split('\n')[0],

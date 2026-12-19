@@ -170,6 +170,7 @@ public class CalendarTimelineApiIntegrationTests : IDisposable
             {
                 Title = "Julmiddag",
                 StartDate = new DateOnly(2026, 12, 24),
+                ReminderMinutesBefore = CalendarReminderOptions.Minutes15,
                 IsAllDay = false,
                 StartTime = new TimeOnly(17, 0),
                 EndTime = new TimeOnly(20, 0)
@@ -265,6 +266,7 @@ public class CalendarTimelineApiIntegrationTests : IDisposable
             $"/api/v1/calendar/timeline?startDate=2026-12-24&endDate=2026-12-24&activeFamilyMemberId={annaId}");
         asAnna.Should().NotBeNull();
         asAnna!.Items.Should().HaveCount(2);
+        asAnna.Items.Single(i => i.Title == "Julmiddag").ReminderMinutesBefore.Should().Be(15);
         asAnna.Items.Should().Contain(i => i.Title == "Julmiddag" && i.Origin == CalendarEventOrigin.Native);
         asAnna.Items.Should().Contain(i =>
             i.Title == CalendarVisibilityPolicy.BusyOnlyRedactedTitle &&

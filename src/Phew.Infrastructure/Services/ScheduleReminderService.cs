@@ -54,6 +54,27 @@ public sealed class ScheduleReminderService(IDbContextFactory<AppDbContext> fact
         row.LastHttpStatusCode = null;
     }
 
+    public async Task<List<UpcomingScheduleReminder>> UpcomingAsync(UpcomingScheduleRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Auth) || string.IsNullOrWhiteSpace(request.Endpoint))
+            return [];
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var devices = db.PushSubscriptions.Where(s => s.IsActive && s.Endpoint == request.Endpoint &&
+            s.Auth == request.Auth).Select(s => s.Id);
+        var now = clock.GetUtcNow();
+        var until = now.AddDays(8);
+        var rows = await db.CalendarReminderDeliveries.AsNoTracking()
+            .Include(d => d.ScheduleEvent).ThenInclude(e => e!.CalendarSource).ThenInclude(s => s!.OwnerFamilyMember)
+            .Where(d => d.ScheduleOwnerId == request.OwnerId && devices.Contains(d.PushSubscriptionId) &&
+                d.Status == CalendarReminderDeliveryStatus.Pending &&
+                d.ScheduledTriggerUtc > now && d.ScheduledTriggerUtc < until)
+            .OrderBy(d => d.ScheduledTriggerUtc).ToListAsync(ct);
+        return rows.Where(d => d.ScheduleEvent != null && Available(d.ScheduleEvent, request.OwnerId))
+            .Select(d => new UpcomingScheduleReminder(d.ScheduledTriggerUtc, d.ScheduleEvent!.Title, d.ScheduleMessage))
+            .ToList();
+    }
+
     public async Task<ScheduleReminderList> ExecuteAsync(string action, long? id, ScheduleReminderRequest request,
         CancellationToken ct = default)
     {

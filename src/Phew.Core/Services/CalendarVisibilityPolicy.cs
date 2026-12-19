@@ -152,6 +152,7 @@ public static class CalendarVisibilityPolicy
             IsDetailsRedacted = true,
             Title = BusyOnlyRedactedTitle,
             Location = null,
+            ReminderMinutesBefore = null,
             Notes = null
         };
     }

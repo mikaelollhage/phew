@@ -20,6 +20,11 @@
         <span>Hem</span>
     </NavLink>
 
+    <NavLink class="nav-link-custom" href="family" @onclick="NotifyNavigateAsync">
+        <FluentIcon Value="@(new Icons.Regular.Size20.People())" Color="Color.Custom" CustomColor="currentColor" />
+        <span>Familjen</span>
+    </NavLink>
+
     <NavLink class="nav-link-custom" href="calendar" @onclick="NotifyNavigateAsync">
         <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Custom" CustomColor="currentColor" />
         <span>Kalender</span>

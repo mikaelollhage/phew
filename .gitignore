@@ -499,3 +499,5 @@ $RECYCLE.BIN/
 
 # PowerShell module analysis cache
 /Microsoft/Windows/PowerShell/ModuleAnalysisCache
+
+/docs

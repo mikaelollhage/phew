@@ -1,0 +1,236 @@
+@using Phew.Client.Components.Schedule
+@using static Phew.Client.Components.Calendar.CalendarDisplayHelper
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject TimeProvider Time
+
+<div class="planner">
+    <div>
+        <h2>Idag <small>· @CalendarWeek.GetSwedishDayName(Today) @FormatShortDateSwedish(Today)</small></h2>
+        <ul class="plan">
+            @foreach (var entry in day)
+            {
+                if (entry.Lesson is { } lesson)
+                {
+                    @LessonRow(lesson)
+                }
+                else if (entry.Event is { } activity)
+                {
+                    @ActivityRow(activity)
+                }
+            }
+        </ul>
+        @if (day.Count == 0 && Complete)
+        {
+            <p>En lugn dag! Inga lektioner eller aktiviteter inplanerade.</p>
+        }
+        @if (HasSchool)
+        {
+            <h2>Läxor och uppgifter</h2>
+            @if (homework.Count > 0)
+            {
+                <ul class="plan">
+                    @foreach (var task in homework.Take(showAll ? homework.Count : 3))
+                    {
+                        @LessonRow(task)
+                    }
+                </ul>
+                @if (homework.Count > 3)
+                {
+                    <button class="more" aria-expanded="@showAll.ToString().ToLowerInvariant()" @onclick="() => showAll = !showAll">
+                        @(showAll ? "Visa färre" : $"Visa alla {homework.Count} uppgifter")
+                    </button>
+                }
+            }
+            else
+            {
+                <p>Inga läxor de närmaste sju dagarna.</p>
+            }
+        }
+        @if (upcoming.Count > 0)
+        {
+            <h2>Kommande aktiviteter</h2>
+            @foreach (var group in upcoming.GroupBy(o => o.Date))
+            {
+                <h3>@ShortDay(group.Key)</h3>
+                <ul class="plan">
+                    @foreach (var activity in group)
+                    {
+                        @ActivityRow(activity)
+                    }
+                </ul>
+            }
+        }
+    </div>
+    <div>
+        @if (alerts.Count > 0)
+        {
+            <h2>Påminnelser</h2>
+            <ul class="panel">
+                @foreach (var alert in alerts)
+                {
+                    <li>
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Alert())" Color="Color.Custom" CustomColor="var(--rb-accent)" />
+                        <div>
+                            <small>@ShortDay(DateOnly.FromDateTime(alert.At)) @alert.At.ToString("HH:mm") · @alert.Kind</small>
+                            <strong>@alert.Title</strong>
+                            @if (!string.IsNullOrWhiteSpace(alert.Message)) { <span>@alert.Message</span> }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+        <h2>Kommande sju dagar</h2>
+        <div class="panel">
+            @for (int i = 0; i < 7; i++)
+            {
+                var date = Today.AddDays(i);
+                var count = Lessons.Count(l => l.Item.Date == date && !l.Item.IsCancelled && !l.IsAssignment);
+                var events = Activities.Count(o => o.Date == date);
+                var tasks = homework.Count(l => l.Item.Date == date && !l.Item.IsCancelled);
+                @if (count + events + tasks > 0)
+                {
+                    <div class="date">
+                        <strong>@GetShortSwedishDayName(date) @date.Day/@date.Month</strong>
+                        <div>
+                            @if (count + tasks > 0)
+                            {
+                                <a href="@SchoolLink(date)">@string.Join(" · ", new[] { CountLabel(count, "lektion", "lektioner"), CountLabel(tasks, "uppgift", "uppgifter") }.OfType<string>())</a>
+                            }
+                            @if (events > 0)
+                            {
+                                <a href="@CalendarLink(date)">@CountLabel(events, "aktivitet", "aktiviteter")</a>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+            @if (HasSchool)
+            {
+                <a class="shortcut" href="@SchoolLink(Today)">Veckans schema <span aria-hidden="true">›</span></a>
+            }
+            <a class="shortcut" href="@CalendarLink(Today)">Öppna kalendern <span aria-hidden="true">›</span></a>
+        </div>
+    </div>
+</div>
+
+<dialog class="modal-dialog-custom" aria-labelledby="lesson-title" @ref="dialog" @onclose="CloseAsync">
+    @if (selected != null)
+    {
+        <ScheduleDetails Lesson="selected" />
+    }
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public FamilyMemberSummaryDto Member { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyDictionary<int, FamilyMemberSummaryDto> Members { get; set; } = default!;
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public List<CalendarOccurrenceDto> Activities { get; set; } = [];
+    [Parameter] public List<CalendarOccurrenceDto> CalendarAlerts { get; set; } = [];
+    [Parameter] public List<ScheduleLesson> Lessons { get; set; } = [];
+    [Parameter] public List<UpcomingScheduleReminder> Reminders { get; set; } = [];
+    [Parameter] public bool HasSchool { get; set; }
+    [Parameter] public bool Complete { get; set; }
+    [Parameter] public EventCallback OnDetailsClosed { get; set; }
+
+    private record Entry(TimeOnly? Start, ScheduleLesson? Lesson = null, CalendarOccurrenceDto? Event = null);
+    private record Alert(DateTime At, string Kind, string Title, string? Message = null);
+    private List<Entry> day = [];
+    private List<ScheduleLesson> homework = [];
+    private List<CalendarOccurrenceDto> upcoming = [];
+    private List<Alert> alerts = [];
+    private ScheduleLesson? selected;
+    private bool showAll, open;
+    private string? expanded;
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+
+    protected override void OnParametersSet()
+    {
+        day = Lessons.Where(l => !l.IsAssignment && l.Item.Date == Today).Select(l => new Entry(l.Item.StartTime, l))
+            .Concat(Activities.Where(o => o.Date == Today).Select(o => new Entry(o.StartTime, Event: o)))
+            .OrderBy(e => e.Start).ToList();
+        upcoming = Activities.Where(o => o.Date > Today).ToList();
+        homework = Lessons.Where(l => l.IsAssignment).ToList();
+        alerts = [];
+        var zone = SwedishLocalDateProvider.GetSwedishTimeZone();
+        var now = Time.GetUtcNow();
+        var end = Today.AddDays(6);
+        foreach (var o in CalendarAlerts)
+        {
+            var local = CalendarReminderOptions.GetReminderLocalDateTime(o.Date, o.IsAllDay, o.StartTime, o.ReminderMinutesBefore);
+            if (local.HasValue && DateOnly.FromDateTime(local.Value) <= end &&
+                SwedishLocalDateProvider.ConvertSwedishLocalToUtc(local.Value, zone) > now)
+                alerts.Add(new(local.Value, "Kalender", o.Title));
+        }
+        foreach (var r in Reminders)
+        {
+            var local = TimeZoneInfo.ConvertTime(r.TriggerUtc, zone).DateTime;
+            if (r.TriggerUtc > now && DateOnly.FromDateTime(local) <= end)
+                alerts.Add(new(local, ScheduleAssignment.Matches(r.Title) ? "Läxa" : "Lektion", r.Title.Split('\n')[0], r.Message));
+        }
+        alerts.Sort((a, b) => a.At.CompareTo(b.At));
+    }
+
+    private static string ShortDay(DateOnly date) => $"{GetShortSwedishDayName(date)} {FormatShortDateSwedish(date)}";
+    private string SchoolLink(DateOnly date) => $"schedule?datum={date:yyyy-MM-dd}&member={Member.Id}";
+    private static string CalendarLink(DateOnly date) => $"calendar?datum={date:yyyy-MM-dd}";
+    private static string? CountLabel(int n, string one, string many) => n == 0 ? null : $"{n} {(n == 1 ? one : many)}";
+
+    private RenderFragment ActivityRow(CalendarOccurrenceDto activity) => @<CalendarEventCard
+        Occurrence="activity" MemberLookup="Members" IsExpanded="@(expanded == GetOccurrenceKey(activity))"
+        OnToggleExpanded="key => expanded = key == expanded ? null : key" />;
+
+    private RenderFragment LessonRow(ScheduleLesson lesson) => @<li>
+        <button class="lesson" style="--subject:@(lesson.IsAssignment ? "var(--rb-accent)" : lesson.Color)"
+                aria-haspopup="dialog" @onclick="() => Select(lesson)">
+            @if (lesson.IsAssignment)
+            {
+                <span>@ShortDay(lesson.Item.Date)</span>
+            }
+            else
+            {
+                <span>@lesson.Time</span>
+            }
+            <span>
+                <strong>@lesson.Subject</strong>
+                @if (lesson.IsAssignment)
+                {
+                    @if (!lesson.Item.IsAllDay) { <small>@lesson.Time</small> }
+                    @if (ScheduleAssignment.SourceTime(lesson.Item.Description) is { } time)
+                    {
+                        <small>Tid i källan · @time.ToString("HH:mm")</small>
+                    }
+                }
+                else { <small>@(lesson.Item.Location ?? lesson.Staff)</small> }
+                @if (lesson.Status.Length > 0) { <small>@lesson.Status</small> }
+            </span>
+            <span aria-hidden="true">›</span>
+        </button>
+    </li>;
+
+    private void Select(ScheduleLesson lesson)
+    {
+        selected = lesson;
+        open = true;
+    }
+
+    private Task CloseAsync()
+    {
+        selected = null;
+        return OnDetailsClosed.InvokeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!open) return;
+        open = false;
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/schedule.js");
+        await module.InvokeVoidAsync("showLesson", dialog);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null) await module.DisposeAsync();
+    }
+}

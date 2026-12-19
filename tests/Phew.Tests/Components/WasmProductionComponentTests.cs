@@ -286,6 +286,8 @@ public class WasmProductionComponentTests : TestContext
     public void NavMenu_UsesEnglishKebabCaseRoutes_WithSwedishLabels()
     {
         var cut = RenderComponent<NavMenu>();
+        cut.Find("a[href='family']").TextContent.Should().Contain("Familjen");
+        cut.Find(".sidebar-nav a[href='']").TextContent.Should().Contain("Hem");
         var hrefs = cut.FindAll("a").Select(a => a.GetAttribute("href")).ToList();
 
         hrefs.Should().Contain("calendar");

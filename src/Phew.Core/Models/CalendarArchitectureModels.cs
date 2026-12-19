@@ -349,6 +349,8 @@ public sealed class ExternalCalendarEventInput
 /// </summary>
 public sealed record CalendarTimelineItem
 {
+    public DateOnly? OriginalDate { get; init; }
+    public int? ReminderMinutesBefore { get; init; }
     public CalendarEventOrigin Origin { get; init; }
     public int? NativeCalendarEventId { get; init; }
     public int? ExternalCalendarEventId { get; init; }

@@ -477,6 +477,21 @@ public class CalendarReminderSchedulerTests : IDisposable
             sub.Auth, ScheduleReminderTiming.OneDay, Message: "Packa"), item, import);
     }
 
+    [Fact]
+    public async Task UpcomingIsDeviceScopedAndDoesNotCreateDeliveries()
+    {
+        var (request, _, _) = await SchoolAsync(true);
+        var reminders = new ScheduleReminderService(_dbFactory, _timeProvider);
+        var upcoming = new UpcomingScheduleRequest(request.OwnerId, request.Endpoint, request.Auth);
+        await reminders.ExecuteAsync("create", null, request);
+        (await reminders.UpcomingAsync(upcoming, default)).Should().BeEmpty();
+        _timeProvider.SetUtcNow(new DateTimeOffset(2027, 3, 25, 8, 0, 0, TimeSpan.Zero));
+        (await reminders.UpcomingAsync(upcoming, default)).Should().ContainSingle();
+        (await reminders.UpcomingAsync(upcoming with { Auth = "incorrect" }, default)).Should().BeEmpty();
+        (await reminders.UpcomingAsync(upcoming with { OwnerId = -1 }, default)).Should().BeEmpty();
+        (await reminders.ExecuteAsync("list", null, request)).Items.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

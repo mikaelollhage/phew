@@ -142,6 +142,8 @@ public class CalendarQueryService
             EffectiveVisibility = effectiveVisibility,
             IsProviderPrivate = false,
             Date = occ.Date,
+            OriginalDate = occ.OriginalDate,
+            ReminderMinutesBefore = occ.ReminderMinutesBefore,
             IsAllDay = occ.IsAllDay,
             StartTime = occ.StartTime,
             EndTime = occ.EndTime,

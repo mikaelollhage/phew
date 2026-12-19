@@ -26,6 +26,13 @@ public sealed class CalendarAndMenuClient
         _connectivity = connectivity;
     }
 
+    public async Task<List<UpcomingScheduleReminder>> GetUpcomingRemindersAsync(UpcomingScheduleRequest request, CancellationToken ct)
+    {
+        using var response = await _http.PostAsJsonAsync("/api/v1/calendar/schedules/upcoming-reminders", request, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<UpcomingScheduleReminder>>(ct) ?? [];
+    }
+
     public async Task<ScheduleReminderList> ScheduleRemindersAsync(string action, long? id, ScheduleReminderRequest request)
     {
         var url = $"/api/v1/calendar/schedules/reminders/{action}" + (id.HasValue ? $"?id={id}" : "");
@@ -795,7 +802,7 @@ public sealed class CalendarAndMenuClient
             HasAnyCachedData: hasAnyWeekCache || pendingOffline.Count > 0);
     }
 
-    private static CalendarOccurrenceDto MapTimelineItemToOccurrence(
+    internal static CalendarOccurrenceDto MapTimelineItemToOccurrence(
         CalendarTimelineItem item,
         IReadOnlyDictionary<int, string> memberNamesById,
         IReadOnlyDictionary<int, CalendarSourceDto> sourcesById)
@@ -826,7 +833,8 @@ public sealed class CalendarAndMenuClient
                 ? (item.NativeCalendarEventId ?? 0)
                 : -(item.ExternalCalendarEventId ?? 1) - 100000,
             Date = item.Date,
-            OriginalDate = item.Date,
+            OriginalDate = item.OriginalDate ?? item.Date,
+            ReminderMinutesBefore = item.ReminderMinutesBefore,
             IsRecurring = false,
             IsException = false,
             IsMoved = false,

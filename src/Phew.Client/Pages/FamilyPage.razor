@@ -1,0 +1,105 @@
+@page "/family"
+@page "/family/{MemberId:int}"
+@using Phew.Client.Components.Family
+@implements IDisposable
+@inject CalendarAndMenuClient Api
+@inject AdminClient Admin
+@inject LocalDateSyncService Clock
+@inject RealtimeEventService Events
+@inject IJSRuntime JS
+
+<PageTitle>@(member?.Name ?? "Familjen") – PHEW!</PageTitle>
+<section class="family">
+    @if (MemberId.HasValue)
+    {
+        <a class="back" href="family">
+            <FluentIcon Value="@(new Icons.Regular.Size20.ChevronLeft())" Color="Color.Custom" CustomColor="currentColor" />
+            Familjen
+        </a>
+    }
+    else
+    {
+        <h1>Familjen</h1>
+    }
+    @if (loading)
+    {
+        <p role="status">Hämtar familjens planering…</p>
+    }
+    @if (errors.Count > 0)
+    {
+        <div class="warning" role="alert">
+            Kunde inte hämta @string.Join(", ", errors).
+            <button disabled="@loading" @onclick="LoadAsync">Försök igen</button>
+        </div>
+    }
+    @if (members != null && !MemberId.HasValue)
+    {
+        @if (members.Count == 0)
+        {
+            <p>Här visas familjen när du har lagt till en profil.</p>
+            <a href="settings">Öppna inställningar</a>
+        }
+        else
+        {
+            <p>Vem vill du titta på?</p>
+            <div class="profiles">
+                @foreach (var person in members.Values)
+                {
+                    <a href="family/@person.Id" style="--profile:@FamilyMemberColorPalette.ResolveOrDefault(person.ColorKey).Hex">
+                        <span class="avatar" aria-hidden="true">@Initial(person)</span>
+                        <strong>@person.Name</strong>
+                        <FluentIcon Value="@(new Icons.Regular.Size20.ChevronRight())" Color="Color.Custom" CustomColor="currentColor" />
+                    </a>
+                }
+            </div>
+            var classes = lessons.Count(l => !l.IsAssignment && !l.Item.IsCancelled);
+            var tasks = lessons.Count(l => l.IsAssignment && !l.Item.IsCancelled);
+            @if (activities.Count + classes + tasks > 0)
+            {
+                <h2>Snabböversikt · idag</h2>
+                <div class="summary">
+                    @if (activities.Count > 0)
+                    {
+                        <a href="calendar?datum=@today.ToString("yyyy-MM-dd")">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.CalendarDate())" Color="Color.Custom" CustomColor="var(--rb-accent)" />
+                            @activities.Count @(activities.Count == 1 ? "aktivitet" : "aktiviteter") i familjekalendern
+                        </a>
+                    }
+                    @if (classes > 0)
+                    {
+                        <a href="schedule?datum=@today.ToString("yyyy-MM-dd")">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.HatGraduation())" Color="Color.Custom" CustomColor="var(--rb-accent)" />
+                            @classes @(classes == 1 ? "lektion" : "lektioner") idag
+                        </a>
+                    }
+                    @if (tasks > 0)
+                    {
+                        <a href="schedule?datum=@today.ToString("yyyy-MM-dd")">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="var(--rb-accent)" />
+                            @tasks @(tasks == 1 ? "uppgift" : "uppgifter") idag
+                        </a>
+                    }
+                </div>
+            }
+            else if (errors.Count == 0)
+            {
+                <p>Inget inplanerat idag.</p>
+            }
+        }
+    }
+    else if (member != null)
+    {
+        <header style="--profile:@FamilyMemberColorPalette.ResolveOrDefault(member.ColorKey).Hex">
+            <span class="avatar" aria-hidden="true">@Initial(member)</span>
+            <div><h1>@member.Name</h1>Mitt hem</div>
+        </header>
+        <PersonalHome @key="member.Id" Member="member" Members="members!" Today="today" Activities="activities"
+                      Lessons="lessons" HasSchool="hasSchool" Reminders="reminders" CalendarAlerts="calendarAlerts"
+                      Complete="@(errors.Count == 0)"
+                      OnDetailsClosed="RefreshRemindersAsync" />
+    }
+    else if (members != null)
+    {
+        <p>Profilen finns inte eller är inaktiv.</p>
+    }
+</section>
