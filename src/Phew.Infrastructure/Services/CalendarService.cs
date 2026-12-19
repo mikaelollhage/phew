@@ -137,6 +137,9 @@ public class CalendarService
             RecurrenceIntervalWeeks = input.RecurrenceIntervalWeeks,
             RecurrenceDaysOfWeekMask = (int)input.RecurrenceDaysOfWeekMask,
             RecurrenceEndDate = input.RecurrenceIntervalWeeks > 0 ? input.RecurrenceEndDate : null,
+            CalendarSourceId = input.CalendarSourceId,
+            OwnerFamilyMemberId = input.OwnerFamilyMemberId,
+            Visibility = input.Visibility,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -170,6 +173,7 @@ public class CalendarService
         }
 
         await ValidateParticipantMemberIdsAsync(db, participantMemberIds, cancellationToken);
+        await ValidateOwnershipAndSourceAsync(db, input.OwnerFamilyMemberId, input.CalendarSourceId, cancellationToken);
         foreach (var memberId in participantMemberIds)
         {
             entity.Participants.Add(new CalendarEventParticipant
@@ -215,6 +219,7 @@ public class CalendarService
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         await ValidateParticipantMemberIdsAsync(db, participantMemberIds, cancellationToken);
+        await ValidateOwnershipAndSourceAsync(db, input.OwnerFamilyMemberId, input.CalendarSourceId, cancellationToken);
 
         var entity = await db.CalendarEvents
             .AsSplitQuery()
@@ -237,6 +242,9 @@ public class CalendarService
         entity.RecurrenceIntervalWeeks = input.RecurrenceIntervalWeeks;
         entity.RecurrenceDaysOfWeekMask = (int)input.RecurrenceDaysOfWeekMask;
         entity.RecurrenceEndDate = input.RecurrenceIntervalWeeks > 0 ? input.RecurrenceEndDate : null;
+        entity.CalendarSourceId = input.CalendarSourceId;
+        entity.OwnerFamilyMemberId = input.OwnerFamilyMemberId;
+        entity.Visibility = input.Visibility;
         entity.UpdatedAt = now;
 
         SyncEventParticipants(db, entity, participantMemberIds);
@@ -700,6 +708,40 @@ public class CalendarService
 
         if (existingIds.Count != memberIds.Count)
             throw new ArgumentException("En eller flera valda familjemedlemmar hittades inte.", nameof(memberIds));
+    }
+
+    private static async Task ValidateOwnershipAndSourceAsync(
+        AppDbContext db,
+        int? ownerFamilyMemberId,
+        int? calendarSourceId,
+        CancellationToken cancellationToken)
+    {
+        if (ownerFamilyMemberId.HasValue)
+        {
+            if (ownerFamilyMemberId.Value <= 0)
+                throw new ArgumentException("Ogiltigt ägar-ID för familjemedlem.", nameof(ownerFamilyMemberId));
+
+            var ownerExists = await db.FamilyMembers
+                .AsNoTracking()
+                .AnyAsync(m => m.Id == ownerFamilyMemberId.Value, cancellationToken);
+
+            if (!ownerExists)
+                throw new ArgumentException($"Familjemedlem med ID {ownerFamilyMemberId.Value} hittades inte.", nameof(ownerFamilyMemberId));
+        }
+
+        if (calendarSourceId.HasValue)
+        {
+            if (calendarSourceId.Value <= 0)
+                throw new ArgumentException("Ogiltigt kalenderkälle-ID.", nameof(calendarSourceId));
+
+            var source = await db.CalendarSources
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == calendarSourceId.Value, cancellationToken)
+                ?? throw new ArgumentException($"Kalenderkälla med ID {calendarSourceId.Value} hittades inte.", nameof(calendarSourceId));
+
+            if (source.IsExternalProvider)
+                throw new ArgumentException("Inbyggda PHEW!-händelser kan inte kopplas till en extern kalenderkälla.", nameof(calendarSourceId));
+        }
     }
 
     private static void SyncEventParticipants(

@@ -66,6 +66,26 @@ public class CalendarEvent
     /// </summary>
     public DateOnly? RecurrenceEndDate { get; set; }
 
+    /// <summary>
+    /// Optional calendar source this native event belongs to.
+    /// Deleting a <see cref="CalendarSource"/> sets this to null and never deletes the native event.
+    /// </summary>
+    public int? CalendarSourceId { get; set; }
+    public CalendarSource? CalendarSource { get; set; }
+
+    /// <summary>
+    /// Optional personal owner of this native event (separate from <see cref="Participants"/>).
+    /// Null indicates a shared household event (or legacy unowned event).
+    /// Deleting a <see cref="FamilyMember"/> sets this to null to preserve historical events.
+    /// </summary>
+    public int? OwnerFamilyMemberId { get; set; }
+    public FamilyMember? OwnerFamilyMember { get; set; }
+
+    /// <summary>
+    /// Presentation/filtering visibility for this native event. Defaults to <see cref="CalendarVisibility.Family"/>.
+    /// </summary>
+    public CalendarVisibility Visibility { get; set; } = CalendarVisibility.Family;
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

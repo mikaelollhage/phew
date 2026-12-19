@@ -1,0 +1,269 @@
+using FluentAssertions;
+using Phew.Core.Models;
+using Phew.Core.Services;
+
+namespace Phew.Tests.Core;
+
+public class CalendarArchitecturePolicyTests
+{
+    private static CalendarTimelineItem MakeItem(
+        CalendarEventOrigin origin = CalendarEventOrigin.Native,
+        int? calendarSourceId = null,
+        CalendarSourceProvider provider = CalendarSourceProvider.NativePhew,
+        CalendarOwnershipScope scope = CalendarOwnershipScope.Household,
+        int? ownerId = null,
+        IReadOnlyList<int>? participantIds = null,
+        CalendarVisibility visibility = CalendarVisibility.Family,
+        bool isProviderPrivate = false,
+        bool isSourceEnabled = true,
+        bool isCancelled = false,
+        string title = "Händelse",
+        string? location = "Hemma",
+        string? notes = "Detaljer") =>
+        new()
+        {
+            Origin = origin,
+            NativeCalendarEventId = origin == CalendarEventOrigin.Native ? 1 : null,
+            ExternalCalendarEventId = origin == CalendarEventOrigin.External ? 10 : null,
+            CalendarSourceId = calendarSourceId,
+            SourceProvider = provider,
+            IsSourceEnabled = isSourceEnabled,
+            OwnershipScope = scope,
+            OwnerFamilyMemberId = ownerId,
+            ParticipantMemberIds = participantIds ?? [],
+            EffectiveVisibility = visibility,
+            IsProviderPrivate = isProviderPrivate,
+            Date = new DateOnly(2026, 12, 20),
+            IsAllDay = false,
+            StartTime = new TimeOnly(10, 0),
+            EndTime = new TimeOnly(11, 0),
+            Title = title,
+            Location = location,
+            Notes = notes,
+            IsCancelled = isCancelled
+        };
+
+    [Fact]
+    public void ProviderCatalog_ShouldExposeAllFiveProvidersWithExpectedCapabilities()
+    {
+        CalendarProviderCatalog.All.Should().HaveCount(5);
+
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.NativePhew).Should().BeFalse();
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.SharedFamily).Should().BeFalse();
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.GoogleCalendar).Should().BeTrue();
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.MicrosoftOutlook).Should().BeTrue();
+        CalendarProviderCatalog.IsExternal(CalendarSourceProvider.AppleICloud).Should().BeTrue();
+
+        CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.GoogleCalendar)
+            .RequiresServerSideCredentials.Should().BeTrue();
+        CalendarProviderCatalog.GetDescriptor(CalendarSourceProvider.NativePhew)
+            .RequiresServerSideCredentials.Should().BeFalse();
+    }
+
+    [Fact]
+    public void VisibilityPolicy_FamilyVisibility_ShouldShowFullDetailsToOtherViewer()
+    {
+        var item = MakeItem(scope: CalendarOwnershipScope.Personal, ownerId: 1, visibility: CalendarVisibility.Family, title: "Tandläkare");
+
+        var result = CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 2);
+
+        result.Should().NotBeNull();
+        result!.IsDetailsRedacted.Should().BeFalse();
+        result.Title.Should().Be("Tandläkare");
+        result.Location.Should().Be("Hemma");
+        result.Notes.Should().Be("Detaljer");
+    }
+
+    [Fact]
+    public void VisibilityPolicy_BusyOnly_ShouldRedactDetailsForNonOwnerAndShowFullDetailsForOwner()
+    {
+        var item = MakeItem(
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: 1,
+            visibility: CalendarVisibility.BusyOnly,
+            title: "Läkarmöte",
+            location: "Vårdcentralen",
+            notes: "Privat anteckning");
+
+        var forOwner = CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 1);
+        forOwner.Should().NotBeNull();
+        forOwner!.IsDetailsRedacted.Should().BeFalse();
+        forOwner.Title.Should().Be("Läkarmöte");
+        forOwner.Location.Should().Be("Vårdcentralen");
+        forOwner.Notes.Should().Be("Privat anteckning");
+
+        var forOther = CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 2);
+        forOther.Should().NotBeNull();
+        forOther!.IsDetailsRedacted.Should().BeTrue();
+        forOther.Title.Should().Be(CalendarVisibilityPolicy.BusyOnlyRedactedTitle);
+        forOther.Location.Should().BeNull();
+        forOther.Notes.Should().BeNull();
+
+        var forUnselected = CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: null);
+        forUnselected.Should().NotBeNull();
+        forUnselected!.IsDetailsRedacted.Should().BeTrue();
+        forUnselected.Title.Should().Be(CalendarVisibilityPolicy.BusyOnlyRedactedTitle);
+    }
+
+    [Fact]
+    public void VisibilityPolicy_OwnerOnly_ShouldHideFromNonOwnersAndUnselectedViewer()
+    {
+        var item = MakeItem(
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: 1,
+            visibility: CalendarVisibility.OwnerOnly,
+            title: "Överraskningsfest");
+
+        CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 1).Should().NotBeNull();
+        CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 2).Should().BeNull();
+        CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: null).Should().BeNull();
+    }
+
+    [Fact]
+    public void VisibilityPolicy_ProviderPrivateEvent_ShouldNeverExposeDetailsToNonOwnersEvenIfSourceIsFamily()
+    {
+        var effective = CalendarVisibilityPolicy.ResolveEffectiveVisibility(
+            eventVisibilityOverride: null,
+            sourceDefaultVisibility: CalendarVisibility.Family,
+            ownerDefaultVisibility: CalendarVisibility.Family,
+            isProviderPrivate: true);
+
+        effective.Should().Be(CalendarVisibility.BusyOnly);
+
+        var item = MakeItem(
+            origin: CalendarEventOrigin.External,
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: 1,
+            visibility: CalendarVisibility.Family,
+            isProviderPrivate: true,
+            title: "Konfidentiellt möte");
+
+        var forOther = CalendarVisibilityPolicy.Apply(item, viewerFamilyMemberId: 2);
+        forOther.Should().NotBeNull();
+        forOther!.IsDetailsRedacted.Should().BeTrue();
+        forOther.Title.Should().Be(CalendarVisibilityPolicy.BusyOnlyRedactedTitle);
+        forOther.Location.Should().BeNull();
+        forOther.Notes.Should().BeNull();
+    }
+
+    [Fact]
+    public void FilterEngine_MyAndSharedEvents_ShouldHideOtherMembersWhileKeepingOwnParticipatingAndShared()
+    {
+        const int anna = 1;
+        const int erik = 2;
+
+        var annaOwned = MakeItem(
+            origin: CalendarEventOrigin.External,
+            calendarSourceId: 10,
+            provider: CalendarSourceProvider.GoogleCalendar,
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: anna,
+            title: "Annas Google-möte");
+
+        var erikOwned = MakeItem(
+            origin: CalendarEventOrigin.External,
+            calendarSourceId: 20,
+            provider: CalendarSourceProvider.MicrosoftOutlook,
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: erik,
+            title: "Eriks Teams-möte");
+
+        var erikOwnedAnnaParticipates = MakeItem(
+            origin: CalendarEventOrigin.External,
+            calendarSourceId: 20,
+            provider: CalendarSourceProvider.MicrosoftOutlook,
+            scope: CalendarOwnershipScope.Personal,
+            ownerId: erik,
+            participantIds: [anna, erik],
+            title: "Gemensamt föräldramöte");
+
+        var sharedFamily = MakeItem(
+            origin: CalendarEventOrigin.Native,
+            scope: CalendarOwnershipScope.Household,
+            ownerId: null,
+            title: "Fredagsmiddag");
+
+        var allItems = new[] { annaOwned, erikOwned, erikOwnedAnnaParticipates, sharedFamily };
+
+        var criteria = CalendarFilterCriteria.MyAndSharedEvents(anna, includeParticipating: true);
+        var filtered = CalendarFilterEngine.Filter(allItems, criteria);
+
+        filtered.Select(i => i.Title).Should().BeEquivalentTo(
+            "Annas Google-möte",
+            "Gemensamt föräldramöte",
+            "Fredagsmiddag");
+
+        var strictCriteria = CalendarFilterCriteria.MyAndSharedEvents(anna, includeParticipating: false);
+        var strictFiltered = CalendarFilterEngine.Filter(allItems, strictCriteria);
+
+        strictFiltered.Select(i => i.Title).Should().BeEquivalentTo(
+            "Annas Google-möte",
+            "Fredagsmiddag");
+    }
+
+    [Fact]
+    public void FilterEngine_ShouldCombineOriginAndCalendarSourceFilters()
+    {
+        var nativeItem = MakeItem(origin: CalendarEventOrigin.Native, calendarSourceId: 1, title: "Inbyggd");
+        var googleItem = MakeItem(origin: CalendarEventOrigin.External, calendarSourceId: 2, provider: CalendarSourceProvider.GoogleCalendar, title: "Google");
+        var outlookItem = MakeItem(origin: CalendarEventOrigin.External, calendarSourceId: 3, provider: CalendarSourceProvider.MicrosoftOutlook, title: "Outlook");
+        var disabledSourceItem = MakeItem(origin: CalendarEventOrigin.External, calendarSourceId: 4, isSourceEnabled: false, title: "Avstängd");
+
+        var all = new[] { nativeItem, googleItem, outlookItem, disabledSourceItem };
+
+        // External only, excluding Outlook source 3
+        var externalWithoutOutlook = CalendarFilterEngine.Filter(all, new CalendarFilterCriteria
+        {
+            IncludeNativeEvents = false,
+            IncludeExternalEvents = true,
+            ExcludedCalendarSourceIds = new HashSet<int> { 3 }
+        });
+        externalWithoutOutlook.Select(i => i.Title).Should().ContainSingle().Which.Should().Be("Google");
+
+        // Native only
+        var nativeOnly = CalendarFilterEngine.Filter(all, new CalendarFilterCriteria
+        {
+            IncludeNativeEvents = true,
+            IncludeExternalEvents = false
+        });
+        nativeOnly.Select(i => i.Title).Should().ContainSingle().Which.Should().Be("Inbyggd");
+
+        // Specific source allow-list
+        var onlyOutlook = CalendarFilterEngine.Filter(all, new CalendarFilterCriteria
+        {
+            IncludedCalendarSourceIds = new HashSet<int> { 3 }
+        });
+        onlyOutlook.Select(i => i.Title).Should().ContainSingle().Which.Should().Be("Outlook");
+    }
+
+    [Fact]
+    public void ActiveFamilyMemberContext_ShouldManageSelectionReconcileAndSerializeSafely()
+    {
+        var context = new ActiveFamilyMemberContext();
+        int? lastNotification = -1;
+        context.OnChanged += id => lastNotification = id;
+
+        context.HasActiveMember.Should().BeFalse();
+        context.ActiveFamilyMemberId.Should().BeNull();
+
+        context.SetActiveMember(3);
+        context.HasActiveMember.Should().BeTrue();
+        context.ActiveFamilyMemberId.Should().Be(3);
+        lastNotification.Should().Be(3);
+
+        // Reconcile keeps valid member
+        context.Reconcile([1, 2, 3]).Should().BeFalse();
+        context.ActiveFamilyMemberId.Should().Be(3);
+
+        // Reconcile clears removed/inactive member
+        context.Reconcile([1, 2]).Should().BeTrue();
+        context.ActiveFamilyMemberId.Should().BeNull();
+        lastNotification.Should().BeNull();
+
+        // Preference serialization round-trip
+        var json = ActiveFamilyMemberContext.SerializePreference(2);
+        ActiveFamilyMemberContext.ParsePreference(json, [1, 2]).Should().Be(2);
+        ActiveFamilyMemberContext.ParsePreference(json, [1]).Should().BeNull();
+        ActiveFamilyMemberContext.ParsePreference("not-valid-json", [1, 2]).Should().BeNull();
+    }
+}

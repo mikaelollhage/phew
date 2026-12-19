@@ -361,5 +361,53 @@ public class MigrationTests : IDisposable
         expenses[3].MerchantId.Should().BeNull();
         expenses.Sum(e => e.Amount).Should().Be(1150.00m);
     }
+
+    [Fact]
+    public async Task Migrate_AddCalendarArchitectureAndPersonalProfiles_WhenExistingCalendarDataPresent_ShouldPreserveAllDataAndEnableNewTables()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_dbPath}")
+            .Options;
+
+        await using var context = new AppDbContext(options);
+
+        var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync("20261219110000_AddHouseholdBudgets");
+
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO FamilyMembers (Id, Name, ColorKey, IsActive, SortOrder, CreatedAt, UpdatedAt)
+            VALUES (1, 'Anna', 'lavender', 1, 1, 639297000000000000, 639297000000000000);
+
+            INSERT INTO CalendarEvents (Id, Title, StartDate, IsAllDay, StartTime, EndTime, RecurrenceIntervalWeeks, RecurrenceDaysOfWeekMask, CreatedAt, UpdatedAt)
+            VALUES (10, 'Befintlig kalenderhändelse', '2026-12-20', 0, '10:00:00', '11:00:00', 0, 0, 639297000000000000, 639297000000000000);
+
+            INSERT INTO CalendarEventParticipants (CalendarEventId, FamilyMemberId)
+            VALUES (10, 1);
+            """);
+
+        await context.Database.MigrateAsync();
+
+        var appliedAfter = (await context.Database.GetAppliedMigrationsAsync()).ToList();
+        appliedAfter.Should().Contain(m => m.Contains("AddCalendarArchitectureAndPersonalProfiles"));
+
+        var member = await context.FamilyMembers.AsNoTracking().SingleAsync(m => m.Id == 1);
+        member.Name.Should().Be("Anna");
+        member.ColorKey.Should().Be("lavender");
+        member.DefaultCalendarVisibility.Should().Be(Phew.Core.Models.CalendarVisibility.Family);
+
+        var ev = await context.CalendarEvents
+            .AsNoTracking()
+            .Include(e => e.Participants)
+            .SingleAsync(e => e.Id == 10);
+        ev.Title.Should().Be("Befintlig kalenderhändelse");
+        ev.CalendarSourceId.Should().BeNull();
+        ev.OwnerFamilyMemberId.Should().BeNull();
+        ev.Visibility.Should().Be(Phew.Core.Models.CalendarVisibility.Family);
+        ev.Participants.Should().ContainSingle(p => p.FamilyMemberId == 1);
+
+        (await context.CalendarSources.CountAsync()).Should().Be(0);
+        (await context.ExternalCalendarEvents.CountAsync()).Should().Be(0);
+        (await context.ExternalCalendarEventParticipants.CountAsync()).Should().Be(0);
+    }
 }
 

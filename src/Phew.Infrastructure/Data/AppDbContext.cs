@@ -32,6 +32,9 @@ public class AppDbContext : DbContext
     public DbSet<CalendarEventException> CalendarEventExceptions => Set<CalendarEventException>();
     public DbSet<CalendarEventParticipant> CalendarEventParticipants => Set<CalendarEventParticipant>();
     public DbSet<CalendarEventExceptionParticipant> CalendarEventExceptionParticipants => Set<CalendarEventExceptionParticipant>();
+    public DbSet<CalendarSource> CalendarSources => Set<CalendarSource>();
+    public DbSet<ExternalCalendarEvent> ExternalCalendarEvents => Set<ExternalCalendarEvent>();
+    public DbSet<ExternalCalendarEventParticipant> ExternalCalendarEventParticipants => Set<ExternalCalendarEventParticipant>();
     public DbSet<PushSubscriptionEntity> PushSubscriptions => Set<PushSubscriptionEntity>();
     public DbSet<CalendarReminderDelivery> CalendarReminderDeliveries => Set<CalendarReminderDelivery>();
     public DbSet<CalendarReminderSystemState> CalendarReminderSystemStates => Set<CalendarReminderSystemState>();
@@ -257,11 +260,26 @@ public class AppDbContext : DbContext
             entity.Property(e => e.IsAllDay).HasDefaultValue(false);
             entity.Property(e => e.RecurrenceIntervalWeeks).HasDefaultValue(0);
             entity.Property(e => e.RecurrenceDaysOfWeekMask).HasDefaultValue(0);
+            entity.Property(e => e.Visibility).HasDefaultValue(CalendarVisibility.Family);
 
             entity.HasIndex(e => new { e.StartDate, e.RecurrenceEndDate })
                 .HasDatabaseName("IX_CalendarEvents_StartDate_RecurrenceEndDate");
             entity.HasIndex(e => e.RecurrenceIntervalWeeks)
                 .HasDatabaseName("IX_CalendarEvents_RecurrenceIntervalWeeks");
+            entity.HasIndex(e => e.CalendarSourceId)
+                .HasDatabaseName("IX_CalendarEvents_CalendarSourceId");
+            entity.HasIndex(e => e.OwnerFamilyMemberId)
+                .HasDatabaseName("IX_CalendarEvents_OwnerFamilyMemberId");
+
+            entity.HasOne(e => e.CalendarSource)
+                .WithMany()
+                .HasForeignKey(e => e.CalendarSourceId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasOne(e => e.OwnerFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.OwnerFamilyMemberId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasMany(e => e.Exceptions)
                 .WithOne(ex => ex.CalendarEvent)
@@ -442,6 +460,7 @@ public class AppDbContext : DbContext
                 .HasDefaultValue(FamilyMemberColorPalette.DefaultKey);
             entity.Property(e => e.IsActive).HasDefaultValue(true);
             entity.Property(e => e.SortOrder).HasDefaultValue(0);
+            entity.Property(e => e.DefaultCalendarVisibility).HasDefaultValue(CalendarVisibility.Family);
 
             entity.HasIndex(e => e.Name)
                 .IsUnique()
@@ -828,6 +847,123 @@ public class AppDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.CategoryId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // CalendarSource (CAL-2.1)
+        modelBuilder.Entity<CalendarSource>(entity =>
+        {
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint(
+                    "CK_CalendarSources_OwnershipScope",
+                    "(OwnershipScope = 0 AND OwnerFamilyMemberId IS NULL) OR (OwnershipScope = 1 AND OwnerFamilyMemberId IS NOT NULL)");
+                t.HasCheckConstraint(
+                    "CK_CalendarSources_SharedFamilyProvider",
+                    "Provider <> 4 OR OwnershipScope = 0");
+            });
+
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Provider).IsRequired();
+            entity.Property(e => e.OwnershipScope).IsRequired();
+            entity.Property(e => e.ExternalCalendarId).HasMaxLength(CalendarSource.MaxExternalCalendarIdLength);
+            entity.Property(e => e.DisplayName).IsRequired().HasMaxLength(CalendarSource.MaxDisplayNameLength);
+            entity.Property(e => e.ColorKey).HasMaxLength(CalendarSource.MaxColorKeyLength);
+            entity.Property(e => e.IsEnabled).HasDefaultValue(true);
+            entity.Property(e => e.DefaultVisibility).HasDefaultValue(CalendarVisibility.Family);
+            entity.Property(e => e.SyncStatus).HasDefaultValue(CalendarSyncStatus.NotApplicable);
+            entity.Property(e => e.LastSyncError).HasMaxLength(CalendarSource.MaxLastSyncErrorLength);
+            entity.Property(e => e.SyncMetadataJson).HasMaxLength(CalendarSource.MaxSyncMetadataJsonLength);
+            entity.Property(e => e.ProviderAccountHint).HasMaxLength(CalendarSource.MaxProviderAccountHintLength);
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => new { e.OwnershipScope, e.OwnerFamilyMemberId })
+                .HasDatabaseName("IX_CalendarSources_OwnershipScope_OwnerFamilyMemberId");
+            entity.HasIndex(e => e.Provider)
+                .HasDatabaseName("IX_CalendarSources_Provider");
+            entity.HasIndex(e => e.IsEnabled)
+                .HasDatabaseName("IX_CalendarSources_IsEnabled");
+
+            entity.HasIndex(e => new { e.Provider, e.OwnerFamilyMemberId, e.ExternalCalendarId })
+                .IsUnique()
+                .HasFilter("\"OwnerFamilyMemberId\" IS NOT NULL AND \"ExternalCalendarId\" IS NOT NULL")
+                .HasDatabaseName("IX_CalendarSources_Personal_Provider_ExternalCalendarId");
+
+            entity.HasIndex(e => new { e.Provider, e.ExternalCalendarId })
+                .IsUnique()
+                .HasFilter("\"OwnerFamilyMemberId\" IS NULL AND \"ExternalCalendarId\" IS NOT NULL")
+                .HasDatabaseName("IX_CalendarSources_Household_Provider_ExternalCalendarId");
+
+            entity.HasOne(e => e.OwnerFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.OwnerFamilyMemberId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasMany(e => e.ExternalEvents)
+                .WithOne(ev => ev.CalendarSource)
+                .HasForeignKey(ev => ev.CalendarSourceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ExternalCalendarEvent (CAL-2.1)
+        modelBuilder.Entity<ExternalCalendarEvent>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ExternalEventId).IsRequired().HasMaxLength(ExternalCalendarEvent.MaxExternalEventIdLength);
+            entity.Property(e => e.ExternalSeriesMasterId).HasMaxLength(ExternalCalendarEvent.MaxExternalSeriesMasterIdLength);
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(ExternalCalendarEvent.MaxTitleLength);
+            entity.Property(e => e.Description).HasMaxLength(ExternalCalendarEvent.MaxDescriptionLength);
+            entity.Property(e => e.StartUtc).IsRequired();
+            entity.Property(e => e.EndUtc).IsRequired();
+            entity.Property(e => e.TimeZoneId)
+                .IsRequired()
+                .HasMaxLength(ExternalCalendarEvent.MaxTimeZoneIdLength)
+                .HasDefaultValue(ExternalCalendarEvent.DefaultTimeZoneId);
+            entity.Property(e => e.IsAllDay).HasDefaultValue(false);
+            entity.Property(e => e.Location).HasMaxLength(ExternalCalendarEvent.MaxLocationLength);
+            entity.Property(e => e.IsCancelled).HasDefaultValue(false);
+            entity.Property(e => e.IsDeletedAtProvider).HasDefaultValue(false);
+            entity.Property(e => e.RecurrenceRule).HasMaxLength(ExternalCalendarEvent.MaxRecurrenceRuleLength);
+            entity.Property(e => e.ProviderRecurrenceReference).HasMaxLength(ExternalCalendarEvent.MaxProviderRecurrenceReferenceLength);
+            entity.Property(e => e.ProviderETag).HasMaxLength(ExternalCalendarEvent.MaxProviderETagLength);
+            entity.Property(e => e.IsProviderPrivate).HasDefaultValue(false);
+            entity.Property(e => e.LastSyncedAtUtc).IsRequired();
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.Property(e => e.UpdatedAt).IsRequired();
+
+            entity.HasIndex(e => new { e.CalendarSourceId, e.ExternalEventId })
+                .IsUnique()
+                .HasDatabaseName("IX_ExternalCalendarEvents_CalendarSourceId_ExternalEventId");
+            entity.HasIndex(e => new { e.StartUtc, e.EndUtc })
+                .HasDatabaseName("IX_ExternalCalendarEvents_StartUtc_EndUtc");
+            entity.HasIndex(e => new { e.CalendarSourceId, e.IsCancelled, e.IsDeletedAtProvider })
+                .HasDatabaseName("IX_ExternalCalendarEvents_Source_ActiveState");
+            entity.HasIndex(e => e.OwnerFamilyMemberId)
+                .HasDatabaseName("IX_ExternalCalendarEvents_OwnerFamilyMemberId");
+
+            entity.HasOne(e => e.OwnerFamilyMember)
+                .WithMany()
+                .HasForeignKey(e => e.OwnerFamilyMemberId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // ExternalCalendarEventParticipant (CAL-2.1 Join Table)
+        modelBuilder.Entity<ExternalCalendarEventParticipant>(entity =>
+        {
+            entity.HasKey(p => new { p.ExternalCalendarEventId, p.FamilyMemberId });
+
+            entity.HasIndex(p => p.FamilyMemberId)
+                .HasDatabaseName("IX_ExternalCalendarEventParticipants_FamilyMemberId");
+
+            entity.HasOne(p => p.ExternalCalendarEvent)
+                .WithMany(e => e.Participants)
+                .HasForeignKey(p => p.ExternalCalendarEventId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(p => p.FamilyMember)
+                .WithMany()
+                .HasForeignKey(p => p.FamilyMemberId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

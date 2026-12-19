@@ -38,6 +38,7 @@ builder.Services.AddScoped<ShoppingListClient>();
 builder.Services.AddScoped<TodoClient>();
 builder.Services.AddScoped<RecipeAndHomeClient>();
 builder.Services.AddScoped<CalendarAndMenuClient>();
+builder.Services.AddScoped<ActiveFamilyMemberContext>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddScoped<FinanceClient>();
 

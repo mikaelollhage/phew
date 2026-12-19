@@ -189,7 +189,10 @@ public static class CalendarRecurrenceExpander
                 ReminderMinutesBefore = ev.ReminderMinutesBefore,
                 RecurrenceIntervalWeeks = ev.RecurrenceIntervalWeeks,
                 RecurrenceDaysOfWeekMask = (IsoWeekdayMask)ev.RecurrenceDaysOfWeekMask,
-                RecurrenceEndDate = ev.RecurrenceEndDate
+                RecurrenceEndDate = ev.RecurrenceEndDate,
+                CalendarSourceId = ev.CalendarSourceId,
+                OwnerFamilyMemberId = ev.OwnerFamilyMemberId,
+                Visibility = ev.Visibility
             };
         }
 
@@ -260,7 +263,10 @@ public static class CalendarRecurrenceExpander
             ReminderMinutesBefore = reminderMinutesBefore,
             RecurrenceIntervalWeeks = ev.RecurrenceIntervalWeeks,
             RecurrenceDaysOfWeekMask = (IsoWeekdayMask)ev.RecurrenceDaysOfWeekMask,
-            RecurrenceEndDate = ev.RecurrenceEndDate
+            RecurrenceEndDate = ev.RecurrenceEndDate,
+            CalendarSourceId = ev.CalendarSourceId,
+            OwnerFamilyMemberId = ev.OwnerFamilyMemberId,
+            Visibility = ev.Visibility
         };
     }
 

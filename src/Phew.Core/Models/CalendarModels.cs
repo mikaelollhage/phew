@@ -24,6 +24,9 @@ public sealed record CalendarOccurrenceDto
     public int RecurrenceIntervalWeeks { get; init; }
     public IsoWeekdayMask RecurrenceDaysOfWeekMask { get; init; }
     public DateOnly? RecurrenceEndDate { get; init; }
+    public int? CalendarSourceId { get; init; }
+    public int? OwnerFamilyMemberId { get; init; }
+    public CalendarVisibility Visibility { get; init; } = CalendarVisibility.Family;
     public string? PendingOpId { get; init; }
     public bool CanMutateLocally { get; init; }
 }
@@ -46,6 +49,9 @@ public sealed class CalendarEventInput
     public int RecurrenceIntervalWeeks { get; set; }
     public IsoWeekdayMask RecurrenceDaysOfWeekMask { get; set; }
     public DateOnly? RecurrenceEndDate { get; set; }
+    public int? CalendarSourceId { get; set; }
+    public int? OwnerFamilyMemberId { get; set; }
+    public CalendarVisibility Visibility { get; set; } = CalendarVisibility.Family;
 }
 
 /// <summary>

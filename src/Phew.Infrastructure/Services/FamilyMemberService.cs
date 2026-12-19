@@ -220,6 +220,46 @@ public class FamilyMemberService
     }
 
     /// <summary>
+    /// Updates the default calendar visibility preference for a family member profile.
+    /// Note: Presentation/filtering preference only, not an authentication-backed security boundary.
+    /// </summary>
+    public virtual async Task<FamilyMember> UpdateCalendarVisibilityAsync(
+        int id,
+        CalendarVisibility defaultVisibility,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(defaultVisibility))
+        {
+            throw new ArgumentOutOfRangeException(nameof(defaultVisibility), "Ogiltig synlighetsnivå för kalender.");
+        }
+
+        await WriteLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var member = await db.FamilyMembers.FirstOrDefaultAsync(m => m.Id == id, cancellationToken)
+                ?? throw new KeyNotFoundException($"Familjemedlem med ID {id} hittades inte.");
+
+            if (member.DefaultCalendarVisibility == defaultVisibility)
+            {
+                return member;
+            }
+
+            member.DefaultCalendarVisibility = defaultVisibility;
+            member.UpdatedAt = _timeProvider.GetUtcNow();
+
+            await db.SaveChangesAsync(cancellationToken);
+            _notifier.NotifyChanged();
+            _calendarNotifier?.NotifyChanged();
+            return member;
+        }
+        finally
+        {
+            WriteLock.Release();
+        }
+    }
+
+    /// <summary>
     /// Atomically updates a family member's name and personal color with field-level optimistic
     /// concurrency checks when expected original values are supplied.
     /// </summary>
@@ -470,11 +510,25 @@ public class FamilyMemberService
             var member = await db.FamilyMembers.FirstOrDefaultAsync(m => m.Id == id, cancellationToken)
                 ?? throw new KeyNotFoundException($"Familjemedlem med ID {id} hittades inte.");
 
+            var hasOwnedCalendarSources = await db.CalendarSources
+                .AsNoTracking()
+                .AnyAsync(s => s.OwnerFamilyMemberId == id, cancellationToken);
+
+            if (hasOwnedCalendarSources)
+            {
+                throw new InvalidOperationException(
+                    $"Familjemedlemmen \"{member.Name}\" äger en eller flera kalenderkällor. Ta bort kalenderkällorna innan familjemedlemmen raderas.");
+            }
+
             await db.CalendarEventParticipants
                 .Where(p => p.FamilyMemberId == id)
                 .ExecuteDeleteAsync(cancellationToken);
 
             await db.CalendarEventExceptionParticipants
+                .Where(p => p.FamilyMemberId == id)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            await db.ExternalCalendarEventParticipants
                 .Where(p => p.FamilyMemberId == id)
                 .ExecuteDeleteAsync(cancellationToken);
 
